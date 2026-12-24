@@ -86,6 +86,19 @@ class AnyTerm:
             if time.monotonic() >= end or self.exit_code() is not None:
                 return bool(regex.search(self.text()))
 
+    def wait_for_output(self, text: str, timeout: float = 15.0) -> bool:
+        """Wait until the program wrote ``text``, also when it is not on the screen any more.
+
+        ``wait_for`` looks at the screen each 0.1 seconds. It misses a line that the program prints
+        some milliseconds before it opens its full-screen view."""
+        end = time.monotonic() + timeout
+        while True:
+            self.pump(0.1)
+            if text.encode() in (self._win or self._posix).raw:
+                return True
+            if time.monotonic() >= end or self.exit_code() is not None:
+                return text.encode() in (self._win or self._posix).raw
+
     # ---- input --------------------------------------------------------------------------
     def send(self, data: str) -> None:
         (self._win or self._posix).send(data)
@@ -181,6 +194,7 @@ class _WinTerm:
 
         self.screen = pyte.Screen(cols, rows)
         self.stream = pyte.Stream(self.screen)
+        self.raw = b""
         self._tail = ""
         self._chunks: queue.Queue[str | None] = queue.Queue()
         self.proc = PtyProcess.spawn(argv, cwd=cwd, env=env, dimensions=(rows, cols))
@@ -213,6 +227,7 @@ class _WinTerm:
                 continue
             if data is None:
                 break
+            self.raw += data.encode()
             window = self._tail + data
             for query, answer in QUERIES:
                 if query.decode() in window:

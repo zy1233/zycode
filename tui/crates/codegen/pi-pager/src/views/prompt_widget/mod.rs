@@ -1482,7 +1482,10 @@ impl PromptWidget {
                 e.kind == KIND_FILE_REF && cursor >= e.range.start && cursor <= e.range.end
             });
 
-        if on_element {
+        // The files are on another computer (`zypi attach --remote`): the ones here are no answer.
+        let elsewhere = crate::acp::spawn::remote_target().is_some();
+
+        if on_element || elsewhere {
             self.file_search.clear_context();
         } else {
             self.file_search

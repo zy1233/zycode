@@ -151,6 +151,10 @@ impl AgentView {
         // a permanent spinner.
         let mut oversized: Option<Vec<u8>> = None;
         if !self.inline_media_cache.contains_key(path) {
+            // A file of another computer is not here.
+            if crate::acp::spawn::remote_target().is_some() {
+                return None;
+            }
             // A missing file keeps polling cheaply (generation may still be
             // writing it) and never reaches the decode/ffmpeg work below.
             let meta = std::fs::metadata(path).ok()?;

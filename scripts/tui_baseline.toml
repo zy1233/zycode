@@ -184,8 +184,12 @@ package = "pi-pager-bin"
 # `process-wrap` left; one local run on Linux). Then 825, raised on purpose (Phase 4, `zypi
 # attach`: `pi-pager` depends on `zycode-client` to reach the local `zycode-daemon`; its other
 # dependencies were in the graph already; one local run on Linux, 824 on the same base without
-# the change).
-x86_64-unknown-linux-gnu = 825
+# the change). Then 837, raised on purpose (Phase 4, `zypi attach --remote`): the encrypted channel
+# to a paired computer is `zycode-remote`, and its Noise library `snow` with X25519,
+# ChaCha20-Poly1305 and BLAKE2s only. These 12 are new: `zycode-remote`, `snow`,
+# `curve25519-dalek`, `chacha20poly1305`, `poly1305`, `universal-hash`, `aead`, `cipher`, `inout`,
+# `blake2`, `ctutils` and `cmov`. One local run on Linux, 825 on the same base without the change.
+x86_64-unknown-linux-gnu = 837
 
 [check]
 # Consumer build: everything that ships (`zypi`, the minimal pager).

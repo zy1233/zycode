@@ -29,6 +29,7 @@ pub(crate) use logo::shimmer_frame;
 use logo::{logo_line_count, render_logo};
 use menu::render_menu;
 pub(crate) use toast::paint_welcome_toast;
+pub(crate) use top_bar::place;
 use top_bar::render_top_bar;
 
 /// True for VS Code and xterm.js embeds (VS Code-family IDEs and Zed) where

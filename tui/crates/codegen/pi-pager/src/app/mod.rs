@@ -15,6 +15,7 @@ pub(crate) mod agent_modes;
 pub(crate) mod agent_settings;
 pub mod agent_view;
 pub mod app_view;
+pub mod attach_cmd;
 pub(crate) mod cancel_latency;
 pub mod cli;
 pub use crate::link_opener;
@@ -52,6 +53,7 @@ mod status_line_policy;
 mod turn_completion;
 mod xt_filter;
 pub(crate) use crate::terminal::{kitty_flags_pushed, kitty_releases_reported};
+pub use attach_cmd::{AttachTarget, RemoteTarget, attach_target};
 pub use cli::{AttachArgs, Command, OutputFormat, PagerArgs, WrapArgs};
 use crossterm::cursor::{self, SetCursorStyle};
 use crossterm::event;
@@ -533,7 +535,8 @@ pub async fn run(args: PagerArgs) -> anyhow::Result<()> {
     }
     let raw_config = pi_shell::config::load_effective_config()
         .map_err(|e| anyhow::anyhow!("Failed to load config: {e}"))?;
-    if args.trust {
+    // The folder of a remote session is not here, and only the other computer can trust it.
+    if args.trust && crate::acp::spawn::remote_target().is_none() {
         match std::env::current_dir() {
             Ok(cwd) => pi_shell::agent::folder_trust::grant_folder_trust(&cwd),
             Err(e) => {
@@ -548,7 +551,7 @@ pub async fn run(args: PagerArgs) -> anyhow::Result<()> {
         .session_startup_intent()
         .map_err(|e| anyhow::anyhow!("{e}"))?;
     let startup_cwd =
-        std::env::current_dir().map_err(|e| anyhow::anyhow!("Failed to get cwd: {e}"))?;
+        crate::acp::spawn::start_folder().map_err(|e| anyhow::anyhow!("Failed to get cwd: {e}"))?;
     let env_hunk_tracker_mode = std::env::var("GROK_HUNK_TRACKER").ok();
     let config_hunk_tracker_mode = raw_config
         .get("ui")
@@ -795,6 +798,7 @@ pub async fn run(args: PagerArgs) -> anyhow::Result<()> {
                     print_relaunch_failure_hint(
                         &e,
                         &relaunch.session_id,
+                        crate::acp::spawn::attach_target(),
                         relaunch.minimal,
                         &mut io::stderr(),
                     );
@@ -803,7 +807,8 @@ pub async fn run(args: PagerArgs) -> anyhow::Result<()> {
             }
             if let Some(info) = run_result.exit_info {
                 let width = crossterm::terminal::size().map_or(80, |(cols, _)| cols as usize);
-                print_exit_resume_hint(&info, width, &mut io::stderr());
+                let attach = crate::acp::spawn::attach_target();
+                print_exit_resume_hint(&info, attach, width, &mut io::stderr());
             }
             Ok(())
         }
@@ -816,7 +821,12 @@ pub async fn run(args: PagerArgs) -> anyhow::Result<()> {
 /// each, width-truncated — precedes the command so a glance at the pane
 /// shows which session lives there and where it left off.
 /// Best-effort: closed-pane EIO/BrokenPipe must not panic (`panic = "abort"`).
-fn print_exit_resume_hint(info: &ExitInfo, max_width: usize, w: &mut impl Write) {
+fn print_exit_resume_hint(
+    info: &ExitInfo,
+    attach: Option<&AttachTarget>,
+    max_width: usize,
+    w: &mut impl Write,
+) {
     use crate::render::line_utils::truncate_str;
     let _ = writeln!(w);
     if let Some(summary) = &info.summary {
@@ -834,26 +844,32 @@ fn print_exit_resume_hint(info: &ExitInfo, max_width: usize, w: &mut impl Write)
         let _ = writeln!(w);
     }
     let _ = writeln!(w, "Resume this session with:");
-    if info.minimal {
-        let _ = writeln!(
-            w,
-            "  {} --minimal --resume {}",
-            crate::brand::CLI_NAME,
-            info.session_id
-        );
-    } else {
-        let _ = writeln!(
-            w,
-            "  {} --resume {}",
-            crate::brand::CLI_NAME,
-            info.session_id
-        );
+    let flags: &[&str] = if info.minimal { &["--minimal"] } else { &[] };
+    let _ = writeln!(w, "  {}", resume_command(flags, attach, &info.session_id));
+}
+
+/// The command that opens a session again. A session in a daemon opens in the daemon again: it can
+/// still run there, and one process writes to its file.
+fn resume_command(flags: &[&str], attach: Option<&AttachTarget>, session_id: &str) -> String {
+    let mut words = vec![crate::brand::CLI_NAME.to_owned()];
+    words.extend(flags.iter().map(|flag| (*flag).to_owned()));
+    match attach {
+        Some(target) => {
+            let args = target.args(session_id);
+            words.extend(
+                args.iter()
+                    .map(|arg| crate::backend::daemon::shell_word(arg)),
+            );
+        }
+        None => words.extend(["--resume".to_owned(), session_id.to_owned()]),
     }
+    words.join(" ")
 }
 /// Screen-mode relaunch failure fallback (same quit tail as plain resume).
 fn print_relaunch_failure_hint(
     error: &impl std::fmt::Display,
     session_id: &str,
+    attach: Option<&AttachTarget>,
     want_minimal: bool,
     w: &mut impl Write,
 ) {
@@ -862,7 +878,7 @@ fn print_relaunch_failure_hint(
     let _ = writeln!(
         w,
         "  {}",
-        screen_mode_relaunch::screen_mode_relaunch_resume_hint(session_id, want_minimal),
+        screen_mode_relaunch::screen_mode_relaunch_resume_hint(session_id, attach, want_minimal),
     );
 }
 /// Write raw CSI sequences to disable mouse tracking and bracketed paste.
@@ -1818,7 +1834,7 @@ mod tests {
     #[test]
     fn print_exit_resume_hint_writes_expected_lines() {
         let mut buf = Vec::new();
-        print_exit_resume_hint(&bare_exit_info("sess-abc", false), 80, &mut buf);
+        print_exit_resume_hint(&bare_exit_info("sess-abc", false), None, 80, &mut buf);
         assert_eq!(
             String::from_utf8(buf).unwrap(),
             "\nResume this session with:\n  zypi --resume sess-abc\n"
@@ -1827,11 +1843,36 @@ mod tests {
     #[test]
     fn print_exit_resume_hint_includes_minimal_flag() {
         let mut buf = Vec::new();
-        print_exit_resume_hint(&bare_exit_info("sess-abc", true), 80, &mut buf);
+        print_exit_resume_hint(&bare_exit_info("sess-abc", true), None, 80, &mut buf);
         assert_eq!(
             String::from_utf8(buf).unwrap(),
             "\nResume this session with:\n  zypi --minimal --resume sess-abc\n"
         );
+    }
+    #[test]
+    fn a_daemon_session_opens_in_the_daemon_again() {
+        let desk = AttachTarget::Remote(RemoteTarget {
+            computer: "Ann's Mac".to_owned(),
+            directory: Some("/srv/my app".into()),
+        });
+        for (attach, minimal, command) in [
+            (&AttachTarget::Local, false, "  zypi attach s-1\n"),
+            (&AttachTarget::Local, true, "  zypi --minimal attach s-1\n"),
+            (
+                &desk,
+                false,
+                "  zypi attach --remote 'Ann'\\''s Mac' --cwd '/srv/my app' s-1\n",
+            ),
+        ] {
+            let mut buf = Vec::new();
+            let info = bare_exit_info("s-1", minimal);
+            print_exit_resume_hint(&info, Some(attach), 80, &mut buf);
+            let text = String::from_utf8(buf).unwrap();
+            assert!(
+                text.ends_with(command),
+                "{command:?} is not the end of {text:?}"
+            );
+        }
     }
     #[test]
     fn print_exit_resume_hint_includes_session_summary() {
@@ -1845,7 +1886,7 @@ mod tests {
             }),
         };
         let mut buf = Vec::new();
-        print_exit_resume_hint(&info, 80, &mut buf);
+        print_exit_resume_hint(&info, None, 80, &mut buf);
         assert_eq!(
             String::from_utf8(buf).unwrap(),
             concat!(
@@ -1871,7 +1912,7 @@ mod tests {
             }),
         };
         let mut buf = Vec::new();
-        print_exit_resume_hint(&info, 20, &mut buf);
+        print_exit_resume_hint(&info, None, 20, &mut buf);
         let out = String::from_utf8(buf).unwrap();
         assert!(out.contains(&format!("\n{}…\n", "t".repeat(19))));
         assert!(out.contains(&format!("\n> {}…\n", "p".repeat(17))));
@@ -1881,8 +1922,8 @@ mod tests {
     #[test]
     fn print_relaunch_failure_hint_writes_expected_lines() {
         let mut buf = Vec::new();
-        print_relaunch_failure_hint(&"exec failed", "sess-xyz", false, &mut buf);
-        let hint = screen_mode_relaunch::screen_mode_relaunch_resume_hint("sess-xyz", false);
+        print_relaunch_failure_hint(&"exec failed", "sess-xyz", None, false, &mut buf);
+        let hint = screen_mode_relaunch::screen_mode_relaunch_resume_hint("sess-xyz", None, false);
         assert_eq!(
             String::from_utf8(buf).unwrap(),
             format!(
@@ -1905,10 +1946,10 @@ mod tests {
     #[test]
     fn print_hints_survive_eio() {
         let mut w = AlwaysFailWrite;
-        print_exit_resume_hint(&bare_exit_info("sess-abc", false), 80, &mut w);
-        print_exit_resume_hint(&bare_exit_info("sess-abc", true), 80, &mut w);
-        print_exit_resume_hint(&full_exit_info("sess-abc"), 80, &mut w);
-        print_relaunch_failure_hint(&"exec failed", "sess-xyz", true, &mut w);
+        print_exit_resume_hint(&bare_exit_info("sess-abc", false), None, 80, &mut w);
+        print_exit_resume_hint(&bare_exit_info("sess-abc", true), None, 80, &mut w);
+        print_exit_resume_hint(&full_exit_info("sess-abc"), None, 80, &mut w);
+        print_relaunch_failure_hint(&"exec failed", "sess-xyz", None, true, &mut w);
     }
     /// Close the *read* end so writes on the write end get EPIPE
     /// (SIGPIPE is SIG_IGN → BrokenPipe, not process death).
@@ -1923,10 +1964,10 @@ mod tests {
             libc::close(fds[0]);
         }
         let mut writer = unsafe { std::fs::File::from_raw_fd(fds[1]) };
-        print_exit_resume_hint(&bare_exit_info("pipe-sid", false), 80, &mut writer);
-        print_exit_resume_hint(&bare_exit_info("pipe-sid", true), 80, &mut writer);
-        print_exit_resume_hint(&full_exit_info("pipe-sid"), 80, &mut writer);
-        print_relaunch_failure_hint(&"exec failed", "pipe-sid", false, &mut writer);
+        print_exit_resume_hint(&bare_exit_info("pipe-sid", false), None, 80, &mut writer);
+        print_exit_resume_hint(&bare_exit_info("pipe-sid", true), None, 80, &mut writer);
+        print_exit_resume_hint(&full_exit_info("pipe-sid"), None, 80, &mut writer);
+        print_relaunch_failure_hint(&"exec failed", "pipe-sid", None, false, &mut writer);
     }
 
     type Looked = anyhow::Result<session_startup::MaterializedStartup>;

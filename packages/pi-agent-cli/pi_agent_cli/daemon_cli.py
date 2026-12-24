@@ -66,23 +66,20 @@ def read_discovery(home: Path) -> tuple[dict[str, Any], str] | None:
     return discovery, token
 
 
-def locate_daemon_binary(explicit: Path | str | None = None) -> str:
-    """Resolve `zycode-daemon` executable path or fall back to executable name."""
-    if explicit is not None:
-        raw = str(explicit).strip()
-        if raw:
-            return str(Path(raw).expanduser())
-    env_bin = os.environ.get("ZYCODE_DAEMON_BIN", "").strip()
-    if env_bin:
-        return env_bin
-    on_path = shutil.which("zycode-daemon")
-    if on_path:
-        return on_path
-    if os.name == "nt":
-        win_on_path = shutil.which("zycode-daemon.exe")
-        if win_on_path:
-            return win_on_path
-    return "zycode-daemon.exe" if os.name == "nt" else "zycode-daemon"
+def locate_daemon_binary(explicit: Path | str | None = None) -> str | None:
+    """The path of ``zycode-daemon``: *explicit* > ``ZYCODE_DAEMON_BIN`` > next to this program (as
+    in the bundle) > ``PATH``. None: it is not there. A service manager does not look in the
+    ``PATH`` of the user, so the path is always absolute."""
+    named = str(explicit or "").strip() or os.environ.get("ZYCODE_DAEMON_BIN", "").strip()
+    if named:
+        return str(Path(named).expanduser().absolute())
+    name = "zycode-daemon.exe" if os.name == "nt" else "zycode-daemon"
+    program = Path(sys.executable)
+    for folder in (program.parent, program.resolve().parent):
+        if (folder / name).is_file():
+            return str((folder / name).absolute())
+    on_path = shutil.which(name)
+    return str(Path(on_path).absolute()) if on_path else None
 
 
 def _detect_platform(requested: str) -> str:
@@ -170,7 +167,7 @@ def render_launchd_plist(daemon_bin: str, home: Path, *, ahp: bool = False) -> s
 
 
 def render_windows_task_xml(daemon_bin: str, home: Path, *, ahp: bool = False) -> str:
-    """Render Windows Task Scheduler XML (UTF-16/UTF-8 compatible) with `--idle-timeout-secs 0`."""
+    """Render Windows Task Scheduler XML (to be written as UTF-16) with `--idle-timeout-secs 0`."""
     args = [f'--home "{home}"', "--idle-timeout-secs 0"]
     if ahp:
         args.append("--ahp")
@@ -396,9 +393,17 @@ def _cmd_stop(args: argparse.Namespace) -> int:
 
 
 def _cmd_install_service(args: argparse.Namespace) -> int:
-    home = resolve_daemon_home(args.home)
+    # The service starts in another folder.
+    home = resolve_daemon_home(args.home).absolute()
     platform = _detect_platform(args.platform)
     daemon_bin = locate_daemon_binary(args.daemon_bin)
+    if daemon_bin is None:
+        print(
+            "zycode daemon install-service: found no zycode-daemon next to this program or on "
+            "PATH. Give its path with --daemon-bin.",
+            file=sys.stderr,
+        )
+        return 1
     target = service_target_path(platform, home)
     content = render_service_definition(platform, daemon_bin, home, ahp=bool(args.ahp))
     if args.dry_run:
@@ -407,7 +412,8 @@ def _cmd_install_service(args: argparse.Namespace) -> int:
         return 0
 
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(content, encoding="utf-8")
+    # The task file of Windows says that it is UTF-16.
+    target.write_text(content, encoding="utf-16" if platform == "windows" else "utf-8")
     print(f"Wrote service file: {target}")
 
     if platform == "linux" and shutil.which("systemctl"):
@@ -429,6 +435,8 @@ def _cmd_install_service(args: argparse.Namespace) -> int:
                 str(target),
             ]
         )
+        # The task waits for the next login. The services of the other systems start now.
+        _run_best_effort(["schtasks", "/Run", "/TN", WINDOWS_TASK_NAME])
     return 0
 
 

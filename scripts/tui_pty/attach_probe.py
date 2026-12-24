@@ -42,6 +42,9 @@ COMMAND = "echo probe > probe.txt; sleep 8"
 def agent_program(root: Path, python: str) -> Path:
     """One program that starts the test agent: ``ZYCODE_AGENT_BIN`` takes no arguments."""
     script = env.AGENT_TESTS / "_tool_agent.py"
+    if Path(python).exists():
+        # The agent starts in another folder. (Not `resolve`: that leaves a virtual environment.)
+        python = str(Path(python).absolute())
     if smoke.WINDOWS:
         program = root / "agent.cmd"
         program.write_text(f'@"{python}" "{script}" %*\r\n', encoding="utf-8")

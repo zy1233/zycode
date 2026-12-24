@@ -499,6 +499,9 @@ fn handle_ext_notification(notif: &acp::ExtNotification, app: &mut AppView) -> b
     if method == crate::backend::daemon::QUESTIONS_WITHDRAWN {
         return handle_questions_withdrawn(notif, app);
     }
+    if method == crate::backend::daemon::SESSION_NOTICE {
+        return handle_session_notice(notif, app);
+    }
     false
 }
 
@@ -511,6 +514,8 @@ struct ResyncParams {
     running: bool,
     #[serde(default)]
     tool_call_ids: Vec<String>,
+    #[serde(default)]
+    text: String,
 }
 
 fn resync_agent<'a>(
@@ -588,6 +593,24 @@ fn handle_questions_withdrawn(notif: &acp::ExtNotification, app: &mut AppView) -
         crate::app::dispatch::resolve_permission_queue_transition(agent);
     }
     agent.show_toast("A question was closed: another client answered it, or it is gone");
+    true
+}
+
+/// `zypi attach`: something about the session that is not from the agent, such as a lost connection
+/// (`backend::daemon`). A line of its own: the answer that comes in at this moment goes on.
+fn handle_session_notice(notif: &acp::ExtNotification, app: &mut AppView) -> bool {
+    let Ok(params) = serde_json::from_str::<ResyncParams>(notif.params.get()) else {
+        return false;
+    };
+    // It can be about a session that is still on its way to its view.
+    let session = acp::SessionId::new(params.session_id);
+    let Some(agent) = find_session_match(app, &session).and_then(|id| app.agents.get_mut(&id))
+    else {
+        return false;
+    };
+    agent
+        .scrollback
+        .push_block(crate::scrollback::block::RenderBlock::system(params.text));
     true
 }
 

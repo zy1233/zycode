@@ -9,17 +9,16 @@ use tokio::sync::{Mutex, broadcast, oneshot};
 use zycode_protocol::{
     ApprovalKind, ApprovalOption, ApprovalOrigin, AttachResponse, CommittedMessage,
     DEFAULT_COMMITTED_WINDOW, DEFAULT_RING_MAX_BYTES, DEFAULT_RING_MAX_EVENTS, EventEnvelope,
-    HistoryPageResponse, InFlightAssistant, MAX_RUNNING_TOOL_OUTPUT_BYTES, ModelChoice,
-    PendingApproval, PendingQuestion, PendingSteer, RunningTool, SessionEventKind, SessionMeta,
-    SessionStateSnapshot, SessionStatus, SlashCommand, ToolCallRecord, attach_needs_snapshot,
+    HistoryPageResponse, InFlightAssistant, MAX_RETAINED_MESSAGES, MAX_RUNNING_TOOL_OUTPUT_BYTES,
+    ModelChoice, PendingApproval, PendingQuestion, PendingSteer, RunningTool, SessionEventKind,
+    SessionMeta, SessionStateSnapshot, SessionStatus, SlashCommand, ToolCallRecord,
+    attach_needs_snapshot,
 };
 
 use crate::lifecycle::now_unix_ms;
 
 /// Capacity of the live `tokio::sync::broadcast` channel per session (2x the 2,048 ring budget).
 const LIVE_BROADCAST_CAPACITY: usize = 4096;
-/// Authoritative daemon retention cap for committed conversation turns per session.
-pub const MAX_RETAINED_MESSAGES: usize = 5000;
 const MAX_TOOL_RECORD_OUTPUT_BYTES: usize = 128 * 1024;
 const MAX_TOOL_PROGRESS_LINES: usize = 64;
 
@@ -123,6 +122,8 @@ impl SessionState {
                 tool_name,
                 raw_input,
             } => {
+                // A client reads `null` as no arguments. Its state and this one must agree.
+                let raw_input = raw_input.as_ref().filter(|input| !input.is_null());
                 self.running_tools.insert(
                     tool_call_id.clone(),
                     RunningTool {
@@ -142,7 +143,7 @@ impl SessionState {
                         rec.tool_name = tool_name.clone();
                     }
                     if raw_input.is_some() {
-                        rec.raw_input = raw_input.clone();
+                        rec.raw_input = raw_input.cloned();
                     }
                     rec.status = "running".to_owned();
                 } else {
@@ -150,7 +151,7 @@ impl SessionState {
                         tool_call_id: tool_call_id.clone(),
                         title: name.clone(),
                         tool_name: tool_name.clone(),
-                        raw_input: raw_input.clone(),
+                        raw_input: raw_input.cloned(),
                         status: "running".to_owned(),
                         exit_code: None,
                         output: String::new(),

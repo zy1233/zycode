@@ -59,6 +59,7 @@ fn test_app() -> AppView {
         cwd: PathBuf::from("/tmp"),
         cwd_has_git_ancestor: false,
         backend: tx.into(),
+        yolo_answers: true,
         scratch: crate::scrollback::render::ScratchBuffer::new(),
         cursor: crate::render::draw::CursorState::new(),
         pending_action: None,

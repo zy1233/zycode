@@ -20,6 +20,10 @@ pub const ACP_TOOL_NAME_META: &str = "pi/toolName";
 /// Default committed message window size in `SessionStateSnapshot`.
 pub const DEFAULT_COMMITTED_WINDOW: usize = 200;
 
+/// The most messages of one session that the daemon keeps. Then the oldest one goes, and the
+/// numbers of the others (`history_start_index`) go down by one.
+pub const MAX_RETAINED_MESSAGES: usize = 5000;
+
 /// Coarse runtime status of a session.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "snake_case")]

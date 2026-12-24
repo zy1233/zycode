@@ -512,8 +512,14 @@ fn main() {
     }
     set_release_channel(ReleaseChannel::from_label(NO_CHANNEL_LABEL));
     let mut args = PagerArgs::parse_cli();
-    if args.take_attach() {
-        pi_pager::acp::spawn::use_daemon_attach();
+    if let Some(attach) = args.take_attach() {
+        match pi_pager::app::attach_target(attach) {
+            Ok(target) => pi_pager::acp::spawn::use_daemon_attach(target),
+            Err(error) => {
+                eprintln!("{} attach: {error}", pi_pager::brand::CLI_NAME);
+                std::process::exit(1);
+            }
+        }
     }
     if dispatch_version_if_requested(&args) || dispatch_doctor_if_requested(&args) {
         return;

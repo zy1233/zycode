@@ -25,6 +25,8 @@
 //! Auto (`--permission-mode auto`, or `[ui] permission_mode = "auto"` saved by an earlier pick).
 //! The interactive soft default of the vendored resolver is Auto; [`launch_auto`] does not use it.
 
+use pi_shell::util::config::EffectiveYolo;
+
 /// The agent honours Plan: it handles `session/set_mode` and plan mode restricts its tools.
 pub(crate) const PLAN: bool = true;
 
@@ -66,9 +68,54 @@ pub(crate) fn launch_auto(
     )
 }
 
+/// Whether this launch starts in Always-Approve. `block` is the reason when the sessions are on
+/// another computer that does not let a remote client use the mode
+/// ([`crate::backend::SessionBackend::always_approve_block`]): it counts as a policy of this
+/// computer does, so the mode is not on the Shift+Tab ring and a saved one starts in Ask.
+pub(crate) fn launch_yolo(launch: EffectiveYolo, block: Option<&'static str>) -> EffectiveYolo {
+    match block {
+        Some(block) if launch.policy_block.is_none() => EffectiveYolo {
+            yolo: false,
+            blocked_warning: launch.yolo.then_some(block),
+            policy_block: Some(block),
+        },
+        _ => launch,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn another_computer_can_block_always_approve() {
+        let launch = |yolo, blocked_warning, policy_block| EffectiveYolo {
+            yolo,
+            blocked_warning,
+            policy_block,
+        };
+        for (here, there, expected) in [
+            (launch(true, None, None), None, launch(true, None, None)),
+            (
+                launch(true, None, None),
+                Some("no"),
+                launch(false, Some("no"), Some("no")),
+            ),
+            // The user did not ask for it, so there is nothing to tell.
+            (
+                launch(false, None, None),
+                Some("no"),
+                launch(false, None, Some("no")),
+            ),
+            (
+                launch(false, Some("policy"), Some("policy")),
+                Some("no"),
+                launch(false, Some("policy"), Some("policy")),
+            ),
+        ] {
+            assert_eq!(launch_yolo(here, there), expected, "{here:?}, {there:?}");
+        }
+    }
 
     /// The shipped agents honour Ask, Always-Approve, Auto and Plan. If this fails because a
     /// constant was flipped on purpose, the mode's own tests and `--permission-mode` change with it.

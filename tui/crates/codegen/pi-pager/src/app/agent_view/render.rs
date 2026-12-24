@@ -902,14 +902,8 @@ impl AgentView {
         let areas = status.render(buf, layout.status_bar);
         self.hit_context.rect = areas.get("context").copied();
         self.hit_plan_button.rect = areas.get("plan").copied();
-        let home = std::env::var("HOME").ok();
-        let display = self.session.cwd.display().to_string();
-        let short = match &home {
-            Some(h) if display.starts_with(h.as_str()) => {
-                format!("~{}", &display[h.len()..])
-            }
-            _ => display,
-        };
+        let computer = crate::acp::spawn::remote_target().map(|remote| &*remote.computer);
+        let short = crate::views::welcome::place(computer, &self.session.cwd);
         let cwd_style = Style::default().fg(theme.gray_dim).bg(theme.bg_base);
         use unicode_width::UnicodeWidthStr;
         let mut parts: Vec<Span> = Vec::new();
@@ -1300,7 +1294,11 @@ impl AgentView {
             "▲",
             &mut self.hit_response_top_indicator,
         );
-        if let Some(msg) = self.active_toast_message() {
+        let on_the_list = matches!(
+            self.active_modal,
+            Some(crate::views::modal::ActiveModal::SessionPicker { .. })
+        );
+        if let Some(msg) = self.active_toast_message().filter(|_| !on_the_list) {
             let sb = layout.scrollback;
             if let Some(toast_text) = fit_toast_text(msg, sb.width) {
                 let w = toast_text.chars().count() as u16;
@@ -2538,6 +2536,7 @@ impl AgentView {
         }
         if self.active_modal.is_some() {
             self.draw_active_modal(area, buf, theme, compact);
+            self.draw_session_picker_toast(buf);
             self.pane_areas = layout.pane_areas();
             return (None, crate::terminal::overlay::clear().map(Into::into));
         }
@@ -3529,6 +3528,24 @@ fn draw_scroll_arrow(
     }
     hit.set(Some(Rect::new(center_x.saturating_sub(1), y, 3, 1)));
 }
+impl AgentView {
+    /// The toast, above the footer of the list of sessions. The list covers the place that a
+    /// toast has in the conversation, and it stays open when a delete fails.
+    fn draw_session_picker_toast(&self, buf: &mut Buffer) {
+        let Some(crate::views::modal::ActiveModal::SessionPicker { window, .. }) =
+            &self.active_modal
+        else {
+            return;
+        };
+        if let (Some((msg, _)), Some(popup)) = (&self.toast, window.popup_area)
+            && popup.height > 3
+        {
+            let inner = popup.inner(ratatui::layout::Margin::new(1, 1));
+            let footer = Rect::new(inner.x, inner.bottom() - 1, inner.width, 1);
+            crate::views::welcome::paint_welcome_toast(buf, inner, msg, Some(footer));
+        }
+    }
+}
 /// Pad `msg` for the toast slot, truncating with a trailing ellipsis when it
 /// cannot fit in `avail_width` columns (long clipboard toasts embed backup
 /// file paths — dropping the whole toast would hide the copy feedback
@@ -3680,13 +3697,18 @@ mod overlay_post_flush_tests {
     use ratatui::buffer::Buffer;
     use ratatui::layout::Rect;
     fn draw(agent: &mut super::AgentView) -> Option<crate::terminal::overlay::PostFlush> {
-        let area = Rect::new(0, 0, 100, 40);
-        let mut buf = Buffer::empty(area);
+        let mut buf = Buffer::empty(Rect::new(0, 0, 100, 40));
+        draw_into(agent, &mut buf)
+    }
+    fn draw_into(
+        agent: &mut super::AgentView,
+        buf: &mut Buffer,
+    ) -> Option<crate::terminal::overlay::PostFlush> {
         let mut scratch = ScratchBuffer::new();
         agent
             .draw(
-                area,
-                &mut buf,
+                buf.area,
+                buf,
                 &ActionRegistry::defaults(),
                 &mut scratch,
                 None,
@@ -3725,6 +3747,33 @@ mod overlay_post_flush_tests {
         post_flush.write_to(&mut Vec::new()).unwrap();
         let after_emit = crate::terminal::overlay::static_image(&png(), 20, 10, 0, 0, 42).unwrap();
         assert!(after_emit.as_str().contains("a=t"));
+    }
+    /// A delete that fails leaves the list of sessions open. The list covers the conversation,
+    /// where a toast usually is, so the reason must be on the list.
+    #[test]
+    fn the_list_of_sessions_shows_a_toast() {
+        let mut agent = make_agent();
+        agent.active_modal = Some(crate::views::modal::ActiveModal::SessionPicker {
+            state: crate::views::picker::PickerState::default(),
+            entries: Some(Vec::new()),
+            loading: false,
+            previous_palette: None,
+            window: crate::views::modal_window::ModalWindowState::new(),
+            pending_delete: None,
+        });
+        agent.show_toast("The session stays");
+        let mut buf = Buffer::empty(Rect::new(0, 0, 100, 40));
+        draw_into(&mut agent, &mut buf);
+        let rows: Vec<String> = (0..40)
+            .map(|y| (0..100).map(|x| buf[(x, y)].symbol()).collect())
+            .collect();
+        let shown = rows.iter().filter(|row| row.contains("session stays"));
+        let row = shown.clone().next().map_or("", String::as_str).trim();
+        assert!(
+            shown.count() == 1 && row.starts_with('│') && row.ends_with(" The session stays  │"),
+            "the toast is not one time in the list:\n{}",
+            rows.join("\n")
+        );
     }
 }
 #[cfg(test)]

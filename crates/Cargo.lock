@@ -3476,8 +3476,10 @@ version = "1.10.0"
 dependencies = [
  "futures-util",
  "libc",
+ "proptest",
  "serde",
  "serde_json",
+ "socket2",
  "tempfile",
  "thiserror",
  "tokio",
@@ -3485,6 +3487,7 @@ dependencies = [
  "windows-sys 0.61.2",
  "zycode-daemon",
  "zycode-pi-protocol",
+ "zycode-remote",
 ]
 
 [[package]]

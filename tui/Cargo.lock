@@ -6936,6 +6936,7 @@ dependencies = [
  "dirs 5.0.1",
  "dunce",
  "enum_delegate",
+ "gethostname",
  "git2",
  "image",
  "indexmap",
@@ -7004,6 +7005,7 @@ dependencies = [
  "zycode-pi-llm",
  "zycode-pi-protocol",
  "zycode-pi-session",
+ "zycode-remote",
 ]
 
 [[package]]
@@ -12553,10 +12555,12 @@ dependencies = [
  "libc",
  "serde",
  "serde_json",
+ "socket2",
  "thiserror 2.0.18",
  "tokio",
  "windows-sys 0.61.2",
  "zycode-pi-protocol",
+ "zycode-remote",
 ]
 
 [[package]]

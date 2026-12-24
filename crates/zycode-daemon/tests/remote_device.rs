@@ -427,6 +427,32 @@ async fn a_revoked_device_is_cut_off_at_once_and_stays_out() {
     daemon.server.shutdown().await;
 }
 
+/// A device sends its first request before it knows that it is refused. With unread bytes, the
+/// daemon's system answers the end of the connection with a reset, and some systems of a device
+/// (Windows) then drop the reason that waits to be read. So the daemon reads until the device
+/// closes.
+#[tokio::test]
+async fn a_refused_device_can_finish_what_it_sends() {
+    let daemon = Daemon::start().await;
+    let stranger = Device {
+        keys: Keypair::generate().unwrap(),
+        link: daemon.link().await,
+    };
+    // The pipe holds less than the device sends.
+    let mut rpc = stranger.connect_on(daemon.dial_with(256)).await;
+    let request = format!("{}\n", "x".repeat(4096));
+    let sent = async {
+        rpc.stream.write_all(request.as_bytes()).await?;
+        rpc.stream.flush().await
+    };
+    let sent = tokio::time::timeout(WAIT, sent)
+        .await
+        .expect("the daemon reads");
+    assert!(sent.is_ok(), "the daemon closed first: {sent:?}");
+    assert_eq!(reason(rpc.line().await), "device_unknown");
+    daemon.server.shutdown().await;
+}
+
 #[tokio::test]
 async fn a_device_that_never_paired_is_unknown() {
     let daemon = Daemon::start().await;

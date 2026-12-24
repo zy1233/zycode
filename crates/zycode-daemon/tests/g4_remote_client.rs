@@ -155,6 +155,16 @@ impl Daemon {
         rpc
     }
 
+    /// What a new remote connection hears about always-approve.
+    async fn offers_always_approve(&self) -> bool {
+        let mut rpc = Rpc::connect(&self.server.discovery().ipc_endpoint).await;
+        let token = self.state().token.clone();
+        let answer = rpc.handshake(&token, Some("remote")).await;
+        answer.expect("handshake")["remote_always_approve"]
+            .as_bool()
+            .expect("yes or no")
+    }
+
     async fn session(&self, id: &str) -> String {
         self.state()
             .create_session(CreateSessionRequest {
@@ -313,8 +323,11 @@ async fn g4_remote_client_cannot_turn_on_always_approve_unless_the_daemon_allows
     d.write_agent_toml("remote_always_approve = true\n[daemon]\nremote_always_approve = \"yes\"\n");
     assert_forbidden(remote.call("zycode/session/create", create.clone()).await);
 
+    assert!(!d.offers_always_approve().await);
+
     // The daemon's own switch opens it, with no restart.
     d.write_agent_toml("[daemon]\nremote_always_approve = true\n");
+    assert!(d.offers_always_approve().await);
     let created = remote
         .call("zycode/session/create", create)
         .await

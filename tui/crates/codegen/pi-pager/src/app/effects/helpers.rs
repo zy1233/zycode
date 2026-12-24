@@ -549,7 +549,8 @@ pub(super) fn session_picker_entries_from_acp(
     parse_session_picker_entries(&serde_json::json!({ "sessions": sessions }))
 }
 
-/// Ask the agent for `session/list` of `cwd`, page after page, and return the picker rows.
+/// Ask the agent for `session/list` of `cwd`, page after page, and return the picker rows. On
+/// another computer, the rows of every folder.
 ///
 /// The paging (cursors, the stop on a repeated cursor, the page cap) is
 /// [`walk_session_list`]; the pages read before a cut are shown. An error on any page is the
@@ -559,7 +560,9 @@ pub(super) async fn fetch_session_list(
     cwd: &Path,
 ) -> Result<Vec<crate::app::app_view::SessionPickerEntry>, acp::Error> {
     let mut entries = Vec::new();
-    walk_session_list(&**tx, Some(cwd), |page| {
+    // The folder here says little about the folders of another computer: list them all.
+    let cwd = Some(cwd).filter(|_| tx.computer().is_none());
+    walk_session_list(&**tx, cwd, |page| {
         entries.extend(session_picker_entries_from_acp(page));
         std::ops::ControlFlow::Continue(())
     })

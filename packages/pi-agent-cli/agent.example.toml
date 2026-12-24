@@ -135,7 +135,8 @@ paths = ["~/.zycode/skills", ".pi/skills"]
 # network that you trust, for example the Tailscale address of this computer; all addresses
 # (0.0.0.0) and host names are refused. The daemon reads this when it starts (`zycode daemon stop`;
 # the next client starts it), and with this section it does not exit when it is idle. Then:
-# `zycode daemon pair`, `zycode daemon devices`, `zycode daemon revoke <device>`.
+# `zycode daemon pair`, `zycode daemon devices`, `zycode daemon revoke <device>`. All the steps:
+# https://github.com/zy1233/zycode/blob/main/docs/REMOTE-ACCESS.md
 # [daemon.remote]
 # listen = "100.64.0.10:47800"
 

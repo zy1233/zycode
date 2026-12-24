@@ -18,6 +18,8 @@ use std::ffi::{OsStr, OsString};
 use std::io::{self, Write};
 use std::sync::OnceLock;
 
+use super::attach_cmd::AttachTarget;
+
 /// Env var that forces screen-mode resolution regardless of CLI flag / config.
 ///
 /// Set only on the re-exec path so a config `[terminal] minimal = true` cannot
@@ -89,6 +91,7 @@ fn flag_takes_value(flag: &str) -> bool {
 pub(crate) fn build_screen_mode_relaunch_args(
     current_args: impl IntoIterator<Item = impl AsRef<OsStr>>,
     session_id: &str,
+    attach: Option<&AttachTarget>,
     want_minimal: bool,
 ) -> Vec<OsString> {
     let mut iter = current_args
@@ -101,6 +104,12 @@ pub(crate) fn build_screen_mode_relaunch_args(
     let mut out: Vec<OsString> = Vec::new();
     while let Some(arg) = iter.next() {
         let s = arg.to_string_lossy();
+
+        // The subcommand of `zypi attach` ends the flags of zypi. What came after it (the session,
+        // a pairing link that works one time) is written anew below.
+        if attach.is_some() && s == "attach" {
+            break;
+        }
 
         // `--` ends flag parsing: everything after it is positional, i.e. the
         // prompt, which must not re-fire on resume. Drop the separator too —
@@ -181,13 +190,18 @@ pub(crate) fn build_screen_mode_relaunch_args(
         continue;
     }
 
-    out.push(OsString::from("--resume"));
-    out.push(OsString::from(session_id));
     // Keep a CLI mode flag for hand-pasted resume hints that omit GROK_SCREEN_MODE.
-    if want_minimal {
-        out.push(OsString::from("--minimal"));
+    let mode = OsString::from(if want_minimal {
+        "--minimal"
     } else {
-        out.push(OsString::from("--fullscreen"));
+        "--fullscreen"
+    });
+    match attach {
+        Some(target) => {
+            out.push(mode);
+            out.extend(target.args(session_id).into_iter().map(OsString::from));
+        }
+        None => out.extend([OsString::from("--resume"), OsString::from(session_id), mode]),
     }
     out
 }
@@ -202,17 +216,19 @@ pub(crate) fn screen_mode_env_value(want_minimal: bool) -> &'static str {
 }
 
 /// Pasteable shell command when auto re-exec fails (env + flag + `--resume`).
-pub(crate) fn screen_mode_relaunch_resume_hint(session_id: &str, want_minimal: bool) -> String {
+pub(crate) fn screen_mode_relaunch_resume_hint(
+    session_id: &str,
+    attach: Option<&AttachTarget>,
+    want_minimal: bool,
+) -> String {
     let mode = screen_mode_env_value(want_minimal);
     let flag = if want_minimal {
         "--minimal"
     } else {
         "--fullscreen"
     };
-    format!(
-        "{GROK_SCREEN_MODE_ENV}={mode} {} {flag} --resume {session_id}",
-        crate::brand::CLI_NAME
-    )
+    let command = super::resume_command(&[flag], attach, session_id);
+    format!("{GROK_SCREEN_MODE_ENV}={mode} {command}")
 }
 
 /// Replace the current process with a relaunch into the requested screen mode.
@@ -223,7 +239,9 @@ pub(crate) fn screen_mode_relaunch_resume_hint(session_id: &str, want_minimal: b
 /// fall back to a resume hint.
 pub(crate) fn exec_screen_mode_relaunch(session_id: &str, want_minimal: bool) -> io::Result<()> {
     let exe = std::env::current_exe()?;
-    let args = build_screen_mode_relaunch_args(std::env::args_os(), session_id, want_minimal);
+    let attach = crate::acp::spawn::attach_target();
+    let args =
+        build_screen_mode_relaunch_args(std::env::args_os(), session_id, attach, want_minimal);
 
     let mut cmd = std::process::Command::new(&exe);
     cmd.args(&args);
@@ -409,6 +427,11 @@ mod tests {
         parts.iter().map(|s| OsString::from(*s)).collect()
     }
 
+    /// The arguments that open a session again that is not in a daemon.
+    fn resumed(current: Vec<OsString>, session_id: &str, minimal: bool) -> Vec<OsString> {
+        build_screen_mode_relaunch_args(current, session_id, None, minimal)
+    }
+
     fn as_strs(v: &[OsString]) -> Vec<String> {
         v.iter().map(|s| s.to_string_lossy().into_owned()).collect()
     }
@@ -428,18 +451,61 @@ mod tests {
 
     #[test]
     fn adds_minimal_and_resume() {
-        let out = build_screen_mode_relaunch_args(args(&["grok", "--no-plan"]), "abc", true);
+        let out = resumed(args(&["grok", "--no-plan"]), "abc", true);
         assert_eq!(
             as_strs(&out),
             vec!["--no-plan", "--resume", "abc", "--minimal"]
         );
     }
 
+    /// A session in a daemon opens in that daemon again. The pairing link works one time, so the
+    /// name of the computer takes its place.
+    #[test]
+    fn an_attached_session_attaches_again() {
+        use crate::app::attach_cmd::RemoteTarget;
+        let desk = AttachTarget::Remote(RemoteTarget {
+            computer: "desk".to_owned(),
+            directory: Some("/srv/app".into()),
+        });
+        let local = ["zypi", "--no-plan", "attach", "old"];
+        let out =
+            build_screen_mode_relaunch_args(args(&local), "new", Some(&AttachTarget::Local), true);
+        assert_eq!(as_strs(&out), ["--no-plan", "--minimal", "attach", "new"]);
+
+        let pair = [
+            "zypi",
+            "--fullscreen",
+            "attach",
+            "--pair",
+            "zycode://x",
+            "--cwd=/srv/app",
+        ];
+        let out = build_screen_mode_relaunch_args(args(&pair), "new", Some(&desk), false);
+        assert_eq!(
+            as_strs(&out),
+            [
+                "--fullscreen",
+                "attach",
+                "--remote",
+                "desk",
+                "--cwd",
+                "/srv/app",
+                "new"
+            ]
+        );
+        let argv = ["zypi".to_owned()].into_iter().chain(as_strs(&out));
+        use clap::Parser as _;
+        let mut parsed = crate::app::PagerArgs::try_parse_from(argv).expect("zypi takes them");
+        let attach = parsed.take_attach().expect("attach");
+        assert_eq!(attach.remote.as_deref(), Some("desk"));
+        assert_eq!(attach.session_id.as_deref(), Some("new"));
+    }
+
     /// The fullscreen direction appends an explicit `--fullscreen` so mode
     /// resolution still works without the env override.
     #[test]
     fn adds_fullscreen_and_resume() {
-        let out = build_screen_mode_relaunch_args(args(&["grok", "--no-plan"]), "abc", false);
+        let out = resumed(args(&["grok", "--no-plan"]), "abc", false);
         assert_eq!(
             as_strs(&out),
             vec!["--no-plan", "--resume", "abc", "--fullscreen"]
@@ -452,7 +518,7 @@ mod tests {
     /// session.
     #[test]
     fn strips_session_id_flag() {
-        let out = build_screen_mode_relaunch_args(
+        let out = resumed(
             args(&[
                 "grok",
                 "--session-id",
@@ -467,7 +533,7 @@ mod tests {
             vec!["--no-plan", "--resume", "new", "--minimal"]
         );
 
-        let out = build_screen_mode_relaunch_args(
+        let out = resumed(
             args(&["grok", "-s", "11111111-1111-1111-1111-111111111111"]),
             "new",
             false,
@@ -480,7 +546,7 @@ mod tests {
     /// keeping them would create a second worktree / re-checkout on relaunch.
     #[test]
     fn strips_worktree_and_restore_code() {
-        let out = build_screen_mode_relaunch_args(
+        let out = resumed(
             args(&[
                 "grok",
                 "-w",
@@ -504,7 +570,7 @@ mod tests {
     /// `--flag=value` spellings of the dropped one-shot flags.
     #[test]
     fn strips_eq_forms_of_one_shot_flags() {
-        let out = build_screen_mode_relaunch_args(
+        let out = resumed(
             args(&[
                 "grok",
                 "--session-id=u1",
@@ -526,11 +592,7 @@ mod tests {
     /// following flag token.
     #[test]
     fn strips_bare_worktree_without_eating_next_flag() {
-        let out = build_screen_mode_relaunch_args(
-            args(&["grok", "--worktree", "--no-plan"]),
-            "new",
-            false,
-        );
+        let out = resumed(args(&["grok", "--worktree", "--no-plan"]), "new", false);
         assert_eq!(
             as_strs(&out),
             vec!["--no-plan", "--resume", "new", "--fullscreen"]
@@ -539,7 +601,7 @@ mod tests {
 
     #[test]
     fn strips_prior_minimal_and_resume() {
-        let out = build_screen_mode_relaunch_args(
+        let out = resumed(
             args(&["grok", "--minimal", "--resume", "old", "--no-plan"]),
             "new",
             false,
@@ -557,7 +619,7 @@ mod tests {
     /// at arg parsing.
     #[test]
     fn strips_prior_fullscreen_flag() {
-        let out = build_screen_mode_relaunch_args(
+        let out = resumed(
             args(&["grok", "--fullscreen", "--resume", "old", "--no-plan"]),
             "new",
             true,
@@ -571,11 +633,7 @@ mod tests {
 
     #[test]
     fn strips_short_resume_and_continue() {
-        let out = build_screen_mode_relaunch_args(
-            args(&["grok", "-r", "old", "-c", "--no-plan"]),
-            "sid",
-            true,
-        );
+        let out = resumed(args(&["grok", "-r", "old", "-c", "--no-plan"]), "sid", true);
         // `-c` and `-r old` gone; `--minimal --resume sid` added; `--no-plan` kept.
         assert_eq!(
             as_strs(&out),
@@ -585,7 +643,7 @@ mod tests {
 
     #[test]
     fn strips_resume_equals_form() {
-        let out = build_screen_mode_relaunch_args(
+        let out = resumed(
             args(&["grok", "--resume=old-id", "--no-plan"]),
             "sid",
             false,
@@ -598,11 +656,7 @@ mod tests {
 
     #[test]
     fn strips_positional_prompt() {
-        let out = build_screen_mode_relaunch_args(
-            args(&["grok", "--no-plan", "fix the bug"]),
-            "sid",
-            true,
-        );
+        let out = resumed(args(&["grok", "--no-plan", "fix the bug"]), "sid", true);
         assert_eq!(
             as_strs(&out),
             vec!["--no-plan", "--resume", "sid", "--minimal"]
@@ -615,7 +669,7 @@ mod tests {
         // `grok --no-plan -- "fix the bug"`: everything after `--` is the
         // prompt. The separator itself must go too, or the appended
         // `--resume <id>` would be parsed as positional prompt words.
-        let out = build_screen_mode_relaunch_args(
+        let out = resumed(
             args(&["grok", "--no-plan", "--", "fix the bug"]),
             "sid",
             false,
@@ -630,7 +684,7 @@ mod tests {
     fn keeps_value_tokens_for_common_flags() {
         // Space-separated values must travel with their flags — not be treated
         // as the bare positional prompt (regression: relaunch argv drops flag values).
-        let out = build_screen_mode_relaunch_args(
+        let out = resumed(
             args(&[
                 "grok",
                 "--model",
@@ -665,7 +719,7 @@ mod tests {
 
     #[test]
     fn keeps_equals_form_and_short_model_flag() {
-        let out = build_screen_mode_relaunch_args(
+        let out = resumed(
             args(&["grok", "-m", "grok-4", "--cwd=/tmp/proj", "--no-plan"]),
             "sid",
             false,
@@ -688,11 +742,7 @@ mod tests {
     fn boolean_flag_does_not_eat_following_positional() {
         // `--no-plan` is boolean; the bare word after it is the prompt and
         // must be dropped, not attached as a spurious value.
-        let out = build_screen_mode_relaunch_args(
-            args(&["grok", "--no-plan", "fix the bug"]),
-            "sid",
-            false,
-        );
+        let out = resumed(args(&["grok", "--no-plan", "fix the bug"]), "sid", false);
         assert_eq!(
             as_strs(&out),
             vec!["--no-plan", "--resume", "sid", "--fullscreen"]
@@ -702,8 +752,7 @@ mod tests {
     #[test]
     fn resume_without_value_then_flag_is_not_eaten() {
         // `grok --resume --no-plan` (resume most-recent; next token is a flag).
-        let out =
-            build_screen_mode_relaunch_args(args(&["grok", "--resume", "--no-plan"]), "sid", false);
+        let out = resumed(args(&["grok", "--resume", "--no-plan"]), "sid", false);
         assert_eq!(
             as_strs(&out),
             vec!["--no-plan", "--resume", "sid", "--fullscreen"]
@@ -813,11 +862,11 @@ mod tests {
         // hint after a failed `/fullscreen` does not reopen minimal/inline. The
         // explicit flag keeps the resume in the right mode if the env is dropped.
         assert_eq!(
-            screen_mode_relaunch_resume_hint("abc-sid", false),
+            screen_mode_relaunch_resume_hint("abc-sid", None, false),
             "GROK_SCREEN_MODE=fullscreen zypi --fullscreen --resume abc-sid"
         );
         assert_eq!(
-            screen_mode_relaunch_resume_hint("abc-sid", true),
+            screen_mode_relaunch_resume_hint("abc-sid", None, true),
             "GROK_SCREEN_MODE=minimal zypi --minimal --resume abc-sid"
         );
     }

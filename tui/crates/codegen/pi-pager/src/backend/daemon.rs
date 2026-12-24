@@ -1,4 +1,5 @@
-//! A session in the local `zycode-daemon` (`zypi attach`, roadmap §5.2 Phase 4):
+//! A session in a `zycode-daemon` (`zypi attach`, roadmap §5.2 Phase 4), on this computer or on
+//! another one that this device is paired with (`--remote`):
 //! [`DaemonClientBackend`] sends the pager's requests to the daemon through `zycode-client`, and
 //! a pump task per session turns the daemon's events into the ACP messages that the pager takes
 //! (`AcpClientMessage`), so the event loop handles this backend as the others.
@@ -20,6 +21,21 @@
 //! When the connection closes, the pump connects again (`discover_or_spawn`, so a daemon that
 //! stopped starts again) and loads the session again if the new daemon does not have it open.
 //! It tries for [`RECONNECT_WINDOW`], then tells the user in the chat and stops.
+//!
+//! # Another computer
+//!
+//! Here the network goes, and the daemon and its session go on. So the pump tells the user, and
+//! tries until the network is back: there is no window. It stops only when a person has to do
+//! something first (the daemon refuses this device, the protocols do not fit). No connection to
+//! another computer starts a daemon.
+//!
+//! - **A prompt whose answer is lost.** The daemon may have the prompt or not. The pump looks at
+//!   the session when it is attached again: the turn goes on, or it ended, or the daemon never got
+//!   the prompt. Nothing is sent twice.
+//! - **The answer to a question** goes to the daemon as soon as there is a connection. The daemon
+//!   takes the first answer only, so it can be sent again.
+//! - **What a remote client may not do** (`docs/specs/2026-12-22-phase4-remote-protocol-design.md`
+//!   §5) has a reason that names the other computer. The daemon decides; the text is from here.
 //!
 //! # Turns
 //!
@@ -46,6 +62,7 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::future::Future;
+use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -57,13 +74,16 @@ use pi_acp_lib::extensions::{btw, context, steer};
 use pi_acp_lib::{AcpArgs, AcpClientMessage, AcpClientTx, AcpRequest, AcpResult};
 use serde_json::{Value, json};
 use tokio::sync::{Semaphore, mpsc, oneshot};
-use zycode_client::{ClientError, ZycodeClient};
+use tokio::time::Instant;
+use tokio_util::sync::{CancellationToken, DropGuard};
+use zycode_client::{ClientError, RemoteStore, ZycodeClient};
 use zycode_protocol::{
-    ApprovalRespondRequest, ApprovalRespondResponse, AttachRequest, AttachResponse, BtwRequest,
-    BtwResponse, ClientCapabilitiesRequest, CreateSessionRequest, CreateSessionResponse,
-    EventEnvelope, LoadSessionRequest, LoadSessionResponse, PendingApproval, PendingQuestion,
-    PersistedSessionSummary, PromptAttachment, QuestionRespondRequest, QuestionRespondResponse,
-    SessionEventKind, SessionMeta, SessionStateSnapshot, SteerRequest, SteerResponse, error_codes,
+    ApprovalKind, ApprovalRespondRequest, ApprovalRespondResponse, AttachRequest, AttachResponse,
+    BtwRequest, BtwResponse, ClientCapabilitiesRequest, CommittedMessage, CreateSessionRequest,
+    CreateSessionResponse, EventEnvelope, LoadSessionRequest, LoadSessionResponse,
+    NO_SUCH_FOLDER_REASON, PendingApproval, PendingQuestion, PersistedSessionSummary,
+    PromptAttachment, QuestionRespondRequest, QuestionRespondResponse, SessionEventKind,
+    SessionMeta, SessionStateSnapshot, SteerRequest, SteerResponse, error_codes,
 };
 
 use super::daemon_map::{self, Out, Translator};
@@ -77,13 +97,25 @@ use crate::acp::spawn::program_next_to_exe;
 /// `toolCallIds`. It stays in this process, as [`RESYNC_BEGIN`] does.
 pub const QUESTIONS_WITHDRAWN: &str = "zypi/session/questions_withdrawn";
 
-/// How long a pump tries to reach the daemon again after the connection closed.
+/// `{sessionId, text}`: something that the user has to know about the session and that is not from
+/// the agent, such as a lost connection. The pager shows it as a system line. It stays in this
+/// process, as [`RESYNC_BEGIN`] does.
+pub const SESSION_NOTICE: &str = "zypi/session/notice";
+
+/// How long a pump tries to reach the daemon of this computer again after the connection closed.
 pub const RECONNECT_WINDOW: Duration = Duration::from_secs(60);
 
 /// How long [`DaemonClientBackend::prompt`] waits for the end of its turn after the daemon
 /// answered. The wait ends sooner in all but a broken case: the pump gives the end of the turn
 /// from the event, or from a snapshot after a reconnect.
 const TURN_END_WAIT: Duration = Duration::from_secs(10);
+
+/// The time for a prompt whose answer is lost to show up in the session, once the pump is attached
+/// again. A daemon that got it starts the turn at once.
+const PROMPT_SHOWS_UP: Duration = Duration::from_secs(5);
+
+/// The longest pause between two tries to connect again, or to give an answer again.
+const LONGEST_PAUSE: Duration = Duration::from_secs(2);
 
 /// The calls of `zycode-client` that the backend makes. [`IpcDaemon`] is the real one; the tests
 /// give their own to make holes in the event numbers and closed connections at will.
@@ -93,6 +125,18 @@ pub trait DaemonApi: Send + Sync {
     fn generation(&self) -> u64;
     /// Connect again, unless the connection changed since `generation`.
     async fn reconnect(&self, generation: u64) -> Result<(), ClientError>;
+    /// The name of the computer that the daemon runs on. None: this one.
+    fn computer(&self) -> Option<&str> {
+        None
+    }
+    /// The daemon lets this client choose always-approve.
+    fn may_always_approve(&self) -> bool {
+        true
+    }
+    /// Connect again if the connection is known to be closed.
+    async fn ready(&self) -> Result<(), ClientError> {
+        Ok(())
+    }
 
     async fn create_session(
         &self,
@@ -181,8 +225,10 @@ pub type ConnectFn = Arc<
         + Sync,
 >;
 
-/// The daemon over its local IPC (a Unix socket, a named pipe on Windows).
+/// The daemon of this computer over its local IPC (a Unix socket, a named pipe on Windows), or the
+/// daemon of another one over the network.
 pub struct IpcDaemon {
+    computer: Option<String>,
     client: RwLock<Arc<ZycodeClient>>,
     generation: AtomicU64,
     connect: ConnectFn,
@@ -192,8 +238,19 @@ pub struct IpcDaemon {
 impl IpcDaemon {
     /// Connect with `connect`; the same function makes the later connections.
     pub async fn connect(connect: ConnectFn) -> Result<Self, ClientError> {
+        Self::connect_to(None, connect).await
+    }
+
+    /// Connect to the daemon of the paired `computer`.
+    pub async fn connect_remote(store: RemoteStore, computer: String) -> Result<Self, ClientError> {
+        let connect = remote_connect(store, computer.clone());
+        Self::connect_to(Some(computer), connect).await
+    }
+
+    async fn connect_to(computer: Option<String>, connect: ConnectFn) -> Result<Self, ClientError> {
         let client = connect().await?;
         Ok(Self {
+            computer,
             client: RwLock::new(Arc::new(client)),
             generation: AtomicU64::new(0),
             connect,
@@ -206,6 +263,18 @@ impl IpcDaemon {
             .read()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .clone()
+    }
+
+    /// The connection, made again if it is closed. With no session open there is no pump, and
+    /// nothing else would connect again.
+    async fn live(&self) -> Result<Arc<ZycodeClient>, ClientError> {
+        let generation = self.generation();
+        let client = self.client();
+        if !client.is_closed().await {
+            return Ok(client);
+        }
+        self.reconnect(generation).await?;
+        Ok(self.client())
     }
 }
 
@@ -229,33 +298,45 @@ impl DaemonApi for IpcDaemon {
         Ok(())
     }
 
+    fn computer(&self) -> Option<&str> {
+        self.computer.as_deref()
+    }
+
+    fn may_always_approve(&self) -> bool {
+        self.computer.is_none() || self.client().handshake().remote_always_approve
+    }
+
+    async fn ready(&self) -> Result<(), ClientError> {
+        self.live().await.map(drop)
+    }
+
     async fn create_session(
         &self,
         req: CreateSessionRequest,
     ) -> Result<CreateSessionResponse, ClientError> {
-        self.client().create_session(req).await
+        self.live().await?.create_session(req).await
     }
 
     async fn load_session(
         &self,
         req: LoadSessionRequest,
     ) -> Result<LoadSessionResponse, ClientError> {
-        self.client().load_session(req).await
+        self.live().await?.load_session(req).await
     }
 
     async fn live_sessions(&self) -> Result<Vec<SessionMeta>, ClientError> {
-        self.client().list_sessions().await
+        self.live().await?.list_sessions().await
     }
 
     async fn history(
         &self,
         cwd: Option<String>,
     ) -> Result<Vec<PersistedSessionSummary>, ClientError> {
-        self.client().list_session_history(cwd, None).await
+        self.live().await?.list_session_history(cwd, None).await
     }
 
     async fn delete_session(&self, session_id: &str) -> Result<bool, ClientError> {
-        self.client().delete_session(session_id).await
+        self.live().await?.delete_session(session_id).await
     }
 
     async fn prompt(
@@ -264,21 +345,22 @@ impl DaemonApi for IpcDaemon {
         text: &str,
         attachments: Vec<PromptAttachment>,
     ) -> Result<String, ClientError> {
-        self.client()
+        self.live()
+            .await?
             .prompt_with_attachments(session_id, text, attachments)
             .await
     }
 
     async fn cancel(&self, session_id: &str) -> Result<(), ClientError> {
-        self.client().cancel(session_id).await
+        self.live().await?.cancel(session_id).await
     }
 
     async fn steer(&self, req: SteerRequest) -> Result<SteerResponse, ClientError> {
-        self.client().steer(req).await
+        self.live().await?.steer(req).await
     }
 
     async fn btw(&self, req: BtwRequest) -> Result<BtwResponse, ClientError> {
-        self.client().ask_btw(req).await
+        self.live().await?.ask_btw(req).await
     }
 
     async fn cancel_btw(
@@ -286,7 +368,7 @@ impl DaemonApi for IpcDaemon {
         session_id: &str,
         btw_id: Option<String>,
     ) -> Result<bool, ClientError> {
-        self.client().cancel_btw(session_id, btw_id).await
+        self.live().await?.cancel_btw(session_id, btw_id).await
     }
 
     async fn set_permission_mode(
@@ -294,7 +376,10 @@ impl DaemonApi for IpcDaemon {
         session_id: &str,
         mode: &str,
     ) -> Result<String, ClientError> {
-        self.client().set_permission_mode(session_id, mode).await
+        self.live()
+            .await?
+            .set_permission_mode(session_id, mode)
+            .await
     }
 
     async fn set_base_permission_mode(
@@ -302,13 +387,14 @@ impl DaemonApi for IpcDaemon {
         session_id: &str,
         mode: &str,
     ) -> Result<String, ClientError> {
-        self.client()
+        self.live()
+            .await?
             .change_permission_mode(session_id, mode, true)
             .await
     }
 
     async fn set_model(&self, session_id: &str, model: &str) -> Result<String, ClientError> {
-        self.client().set_model(session_id, model).await
+        self.live().await?.set_model(session_id, model).await
     }
 
     async fn set_thinking_level(
@@ -316,7 +402,10 @@ impl DaemonApi for IpcDaemon {
         session_id: &str,
         level: &str,
     ) -> Result<String, ClientError> {
-        self.client().set_thinking_level(session_id, level).await
+        self.live()
+            .await?
+            .set_thinking_level(session_id, level)
+            .await
     }
 
     async fn session_context(
@@ -324,14 +413,14 @@ impl DaemonApi for IpcDaemon {
         session_id: &str,
         count: Option<String>,
     ) -> Result<Value, ClientError> {
-        self.client().session_context(session_id, count).await
+        self.live().await?.session_context(session_id, count).await
     }
 
     async fn attach(
         &self,
         req: AttachRequest,
     ) -> Result<(AttachResponse, mpsc::Receiver<EventEnvelope>), ClientError> {
-        self.client().attach(req).await
+        self.live().await?.attach(req).await
     }
 
     async fn detach(&self, session_id: &str) -> Result<(), ClientError> {
@@ -342,24 +431,25 @@ impl DaemonApi for IpcDaemon {
         &self,
         req: ApprovalRespondRequest,
     ) -> Result<ApprovalRespondResponse, ClientError> {
-        self.client().respond_approval(req).await
+        self.live().await?.respond_approval(req).await
     }
 
     async fn declare_questions(&self) -> Result<bool, ClientError> {
-        self.client()
+        self.live()
+            .await?
             .declare_capabilities(ClientCapabilitiesRequest { questions: true })
             .await
     }
 
     async fn list_questions(&self, session_id: &str) -> Result<Vec<PendingQuestion>, ClientError> {
-        self.client().list_questions(session_id).await
+        self.live().await?.list_questions(session_id).await
     }
 
     async fn respond_question(
         &self,
         req: QuestionRespondRequest,
     ) -> Result<QuestionRespondResponse, ClientError> {
-        self.client().respond_question(req).await
+        self.live().await?.respond_question(req).await
     }
 }
 
@@ -413,6 +503,11 @@ impl Sink {
         self.send(ext_notification(method, params)).await;
     }
 
+    async fn notice(&self, session_id: &str, text: &str) {
+        let params = json!({"sessionId": session_id, "text": text});
+        self.ext(SESSION_NOTICE, &params).await;
+    }
+
     /// Wait until the event loop has handled every message sent so far. The semaphore is fair,
     /// so the wait for all its permits ends after the messages that hold them now.
     async fn settled(&self) {
@@ -458,12 +553,58 @@ enum Command {
     /// The pager starts a prompt: the next `TurnFinished` is its end.
     Own {
         id: u64,
-        done: oneshot::Sender<TurnEnd>,
+        text: String,
+        done: oneshot::Sender<PromptEnd>,
     },
+    /// The connection ended before the daemon answered the prompt: the daemon may have it or not.
+    Unsure(u64),
     /// The daemon refused the prompt: no turn will end for it.
     Abandon(u64),
+    /// The daemon did not take the answer to this question, so the question is still open.
+    AskAgain(PendingApproval),
     /// Stop the pump and detach from the session.
     Detach(oneshot::Sender<()>),
+}
+
+/// What became of a prompt of the pager.
+enum PromptEnd {
+    Turn(TurnEnd),
+    /// The connection ended, and the daemon never got the prompt.
+    NotReceived,
+    /// The daemon stopped, and the turn with it.
+    DaemonStopped,
+}
+
+/// A prompt of the pager whose turn did not end yet.
+struct Own {
+    id: u64,
+    text: String,
+    done: oneshot::Sender<PromptEnd>,
+    /// The last message of the user in the session before this prompt.
+    after: Option<String>,
+    /// The daemon has the prompt: it is in the session.
+    received: bool,
+    /// The answer of the daemon is lost (see [`Command::Unsure`]).
+    unsure: bool,
+}
+
+impl Own {
+    fn is(&self, message: &CommittedMessage) -> bool {
+        // A prompt of images alone has a text from the daemon.
+        let text = self.text.trim();
+        is_prompt(message) && (text.is_empty() || text == message.text.trim())
+    }
+
+    /// Whether the prompt is among the messages that came after it was sent.
+    fn is_in(&self, messages: &[CommittedMessage]) -> bool {
+        let new = |m: &&CommittedMessage| self.after.as_ref() != Some(&m.id);
+        messages.iter().rev().take_while(new).any(|m| self.is(m))
+    }
+}
+
+/// A message of the user that started a turn.
+fn is_prompt(message: &CommittedMessage) -> bool {
+    message.role == "user" && !message.steered
 }
 
 /// How the pump's first attach goes.
@@ -566,12 +707,32 @@ impl DaemonClientBackend {
             })
     }
 
+    /// Why a session does not have the permission mode that this zypi asked for.
+    fn keeps_asking(&self, error: &ClientError) -> String {
+        let mode = "The session does not have the permission mode of this zypi";
+        format!("{mode}: {}", why(error))
+    }
+
+    fn pump_stopped(&self, session_id: &str) -> acp::Error {
+        let command = attach_command(self.api.computer(), session_id);
+        pi_acp_lib::acp_internal_error(format!(
+            "zypi is not attached to this session any more. Run `{command}`"
+        ))
+    }
+
     fn meta(&self, session_id: &str) -> Option<SessionMeta> {
         self.metas.lock().unwrap().get(session_id).cloned()
     }
 
     /// Start the pump of a session and wait for its first attach.
-    async fn open(&self, session_id: &str, cwd: &str, start: Start) -> AcpResult<SessionMeta> {
+    /// `notice`: what the user has to know about the session from the start.
+    async fn open(
+        &self,
+        session_id: &str,
+        cwd: &str,
+        start: Start,
+        notice: Option<String>,
+    ) -> AcpResult<SessionMeta> {
         let old = self.sessions.lock().unwrap().remove(session_id);
         if let Some(old) = old {
             let (done, done_rx) = oneshot::channel();
@@ -581,22 +742,16 @@ impl DaemonClientBackend {
         }
         let (commands, commands_rx) = mpsc::unbounded_channel();
         let (opened, opened_rx) = oneshot::channel();
-        let pump = Pump {
-            session_id: session_id.to_owned(),
-            cwd: cwd.to_owned(),
-            api: self.api.clone(),
-            sink: self.sink.clone(),
-            metas: self.metas.clone(),
-            translator: Translator::new(session_id),
-            epoch: None,
-            last_seq: 0,
-            asked: HashMap::new(),
-            asked_forms: HashMap::new(),
-            own: VecDeque::new(),
-            advertised: false,
-            commands: commands_rx,
-            events: None,
-        };
+        let mut pump = Pump::new(
+            session_id,
+            cwd,
+            self.api.clone(),
+            self.sink.clone(),
+            commands_rx,
+        );
+        pump.metas = self.metas.clone();
+        pump.tell = Some(commands.downgrade());
+        pump.first_notice = notice;
         tokio::spawn(pump.run(start, opened));
         let opened = opened_rx
             .await
@@ -684,16 +839,80 @@ fn client_error(error: ClientError) -> acp::Error {
     }
 }
 
+/// Why a new session did not start. Without `--cwd`, its folder there has the path of the current
+/// folder here, and the other computer seldom has that one.
+fn not_created(error: ClientError, computer: Option<&str>, cwd: &str) -> acp::Error {
+    match (error, computer) {
+        (ClientError::Rpc(rpc), Some(computer))
+            if rpc
+                .data
+                .as_ref()
+                .is_some_and(|data| data["reason"] == NO_SUCH_FOLDER_REASON) =>
+        {
+            let text = format!("{computer} has no folder {cwd}. Choose a folder there with --cwd");
+            acp::Error::new(rpc.code, text)
+        }
+        (error, _) => client_error(error),
+    }
+}
+
+/// The reason alone, for a sentence.
+fn why(error: &ClientError) -> String {
+    match error {
+        ClientError::Rpc(rpc) => rpc.message.clone(),
+        other => other.to_string(),
+    }
+}
+
+/// Something that only works on the computer of the daemon.
+fn not_from_afar(text: String) -> acp::Error {
+    acp::Error::new(error_codes::REMOTE_CLIENT_FORBIDDEN, text)
+}
+
 fn is_not_found(error: &ClientError) -> bool {
     matches!(error, ClientError::Rpc(rpc) if rpc.code == error_codes::SESSION_NOT_FOUND)
 }
 
+fn is_forbidden(error: &ClientError) -> bool {
+    matches!(error, ClientError::Rpc(rpc) if rpc.code == error_codes::REMOTE_CLIENT_FORBIDDEN)
+}
+
 /// The connection is gone: connecting again may help.
 fn is_disconnect(error: &ClientError) -> bool {
-    matches!(
-        error,
-        ClientError::Closed | ClientError::Io(_) | ClientError::NotRunning
-    )
+    match error {
+        ClientError::Closed
+        | ClientError::Interrupted
+        | ClientError::Io(_)
+        | ClientError::NotRunning => true,
+        ClientError::Remote(error) => error.can_pass(),
+        _ => false,
+    }
+}
+
+/// Another try cannot reach the daemon of another computer before a person does something.
+fn is_final(error: &ClientError) -> bool {
+    match error {
+        ClientError::Remote(error) => !error.can_pass(),
+        ClientError::IncompatibleVersion { .. } => true,
+        _ => false,
+    }
+}
+
+/// `word` as one argument of a shell command that the user can copy.
+pub(crate) fn shell_word(word: &str) -> String {
+    let plain = |c: char| c.is_alphanumeric() || "-_.:/@".contains(c);
+    if !word.is_empty() && word.chars().all(plain) {
+        return word.to_owned();
+    }
+    format!("'{}'", word.replace('\'', r"'\''"))
+}
+
+/// The command that attaches to a session. `computer`: the other computer that it is on.
+pub fn attach_command(computer: Option<&str>, session_id: &str) -> String {
+    match computer {
+        None => format!("zypi attach {session_id}"),
+        Some(computer) => format!("zypi attach --remote {} {session_id}", shell_word(computer)),
+    }
 }
 
 fn from_value<R: serde::de::DeserializeOwned>(value: Value) -> AcpResult<R> {
@@ -704,6 +923,17 @@ fn from_value<R: serde::de::DeserializeOwned>(value: Value) -> AcpResult<R> {
 impl SessionBackend for DaemonClientBackend {
     fn kind(&self) -> BackendKind {
         BackendKind::DaemonClient
+    }
+
+    fn computer(&self) -> Option<&str> {
+        self.api.computer()
+    }
+
+    fn always_approve_block(&self) -> Option<&'static str> {
+        (!self.api.may_always_approve()).then_some(
+            "The other computer does not let a remote connection use always-approve \
+             ([daemon] remote_always_approve in its agent.toml)",
+        )
     }
 
     async fn initialize(
@@ -740,28 +970,38 @@ impl SessionBackend for DaemonClientBackend {
     ) -> AcpResult<acp::NewSessionResponse> {
         let meta = request.meta.as_ref();
         let cwd = request.cwd.to_string_lossy().into_owned();
-        let created = self
-            .api
-            .create_session(CreateSessionRequest {
-                cwd: cwd.clone(),
-                session_id: meta
-                    .and_then(|m| m.get("sessionId"))
-                    .and_then(Value::as_str)
-                    .map(str::to_owned),
-                engine: self.engine.clone(),
-                permission_mode: permission_mode(meta),
-                workspace_root: None,
-                worktree_path: None,
-            })
-            .await
-            .map_err(client_error)?;
+        let mut create = CreateSessionRequest {
+            cwd: cwd.clone(),
+            session_id: meta
+                .and_then(|m| m.get("sessionId"))
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+            engine: self.engine.clone(),
+            permission_mode: permission_mode(meta),
+            workspace_root: None,
+            worktree_path: None,
+        };
+        let mut notice = None;
+        let created = match self.api.create_session(create.clone()).await {
+            // The mode of this zypi (its configuration can have it) is not one that a remote
+            // client may choose. The session asks then, and the user knows why.
+            Err(error)
+                if is_forbidden(&error) && create.permission_mode.as_deref() != Some("ask") =>
+            {
+                notice = Some(self.keeps_asking(&error));
+                create.permission_mode = Some("ask".to_owned());
+                self.api.create_session(create).await
+            }
+            created => created,
+        }
+        .map_err(|error| not_created(error, self.api.computer(), &cwd))?;
         let id = created.session_id;
         if let Some(model) = meta.and_then(|m| m.get("modelId")).and_then(Value::as_str)
             && let Err(error) = self.api.set_model(&id, model).await
         {
             tracing::warn!(session_id = %id, %error, "the daemon did not take the model");
         }
-        let opened = self.open(&id, &cwd, Start::New).await?;
+        let opened = self.open(&id, &cwd, Start::New, notice).await?;
         from_value(session_answer(Some(&id), &opened))
     }
 
@@ -772,21 +1012,28 @@ impl SessionBackend for DaemonClientBackend {
         let id = request.session_id.0.to_string();
         let cwd = request.cwd.to_string_lossy().into_owned();
         let attached = self.sessions.lock().unwrap().contains_key(&id);
-        let loaded = self
-            .api
-            .load_session(LoadSessionRequest {
-                session_id: id.clone(),
-                cwd: Some(cwd.clone()),
-                permission_mode: if attached {
-                    None
-                } else {
-                    permission_mode(request.meta.as_ref())
-                },
-                engine: None,
-            })
-            .await
-            .map_err(client_error)?;
-        let opened = self.open(&id, &loaded.cwd, Start::Load).await?;
+        let mut load = LoadSessionRequest {
+            session_id: id.clone(),
+            cwd: Some(cwd.clone()),
+            permission_mode: if attached {
+                None
+            } else {
+                permission_mode(request.meta.as_ref())
+            },
+            engine: None,
+        };
+        let mut notice = None;
+        let loaded = match self.api.load_session(load.clone()).await {
+            // As in `new_session`. A session that is open keeps the mode that it has.
+            Err(error) if is_forbidden(&error) && load.permission_mode.is_some() => {
+                notice = Some(self.keeps_asking(&error));
+                load.permission_mode = None;
+                self.api.load_session(load).await
+            }
+            loaded => loaded,
+        }
+        .map_err(client_error)?;
+        let opened = self.open(&id, &loaded.cwd, Start::Load, notice).await?;
         self.sink.settled().await;
         from_value(session_answer(None, &opened))
     }
@@ -829,6 +1076,10 @@ impl SessionBackend for DaemonClientBackend {
     }
 
     async fn delete_session(&self, request: DeleteSessionRequest) -> AcpResult<()> {
+        if let Some(computer) = self.api.computer() {
+            // Before the pump detaches: the session stays open here.
+            return Err(not_from_afar(format!("only possible on {computer} itself")));
+        }
         let entry = self.sessions.lock().unwrap().remove(&request.session_id);
         if let Some(entry) = entry {
             let (done, _) = oneshot::channel();
@@ -850,25 +1101,42 @@ impl SessionBackend for DaemonClientBackend {
         commands
             .send(Command::Own {
                 id: prompt_id,
+                text: text.clone(),
                 done,
             })
-            .map_err(|_| pi_acp_lib::acp_internal_error("the session pump stopped"))?;
-        let answer = self.api.prompt(&id, &text, attachments).await;
-        let answer = match answer {
-            Ok(answer) => answer,
+            .map_err(|_| self.pump_stopped(&id))?;
+        let end = match self.api.prompt(&id, &text, attachments).await {
+            Ok(answer) => match tokio::time::timeout(TURN_END_WAIT, done_rx).await {
+                Ok(Ok(end)) => end,
+                _ => {
+                    tracing::warn!(session_id = %id, "no end of turn from the daemon's events");
+                    PromptEnd::Turn(TurnEnd {
+                        stop_reason: answer,
+                        usage: None,
+                    })
+                }
+            },
+            Err(ClientError::Interrupted) => {
+                // The turn can go on in the daemon. The pump finds out.
+                let _ = commands.send(Command::Unsure(prompt_id));
+                done_rx.await.map_err(|_| self.pump_stopped(&id))?
+            }
             Err(error) => {
                 let _ = commands.send(Command::Abandon(prompt_id));
                 return Err(client_error(error));
             }
         };
-        let end = match tokio::time::timeout(TURN_END_WAIT, done_rx).await {
-            Ok(Ok(end)) => end,
-            _ => {
-                tracing::warn!(session_id = %id, "no end of turn from the daemon's events");
-                TurnEnd {
-                    stop_reason: answer,
-                    usage: None,
-                }
+        let end = match end {
+            PromptEnd::Turn(end) => end,
+            PromptEnd::NotReceived => {
+                return Err(pi_acp_lib::acp_internal_error(
+                    "the connection ended before the daemon got this message. Send it again",
+                ));
+            }
+            PromptEnd::DaemonStopped => {
+                return Err(pi_acp_lib::acp_internal_error(
+                    "the daemon stopped, and this turn with it",
+                ));
             }
         };
         Ok(acp::PromptResponse::new(stop_reason(&end.stop_reason)).usage(end.usage))
@@ -1011,6 +1279,12 @@ impl SessionBackend for DaemonClientBackend {
         &self,
         request: context::ContextBreakdownRequest,
     ) -> AcpResult<context::ContextBreakdownResponse> {
+        if let Some(computer) = self.api.computer() {
+            return Err(not_from_afar(format!(
+                "A remote connection cannot show the context part by part. Use /context on \
+                 {computer}"
+            )));
+        }
         let answer = self
             .api
             .session_context(&request.session_id, request.count)
@@ -1028,6 +1302,10 @@ impl SessionBackend for DaemonClientBackend {
                 .await
             {
                 tracing::warn!(session_id = %id, %error, "the daemon did not take the mode");
+                if self.api.computer().is_some() {
+                    let text = format!("The permission mode did not change: {}", why(&error));
+                    self.sink.notice(&id, &text).await;
+                }
             }
         }
         Ok(())
@@ -1103,6 +1381,42 @@ async fn answer_of<T>(
     answer
 }
 
+/// Give an answer of the user to the daemon, again after the connection is back: the pager took the
+/// question away, so nobody would answer it a second time. The daemon takes the first answer to a
+/// question and drops the others. `None`: the pump stopped.
+async fn deliver<T, F>(
+    stopped: &CancellationToken,
+    give: impl Fn() -> F,
+) -> Option<Result<T, ClientError>>
+where
+    F: Future<Output = Result<T, ClientError>>,
+{
+    let mut pause = Duration::from_millis(100);
+    loop {
+        let given = tokio::select! {
+            given = give() => given,
+            () = stopped.cancelled() => return None,
+        };
+        match given {
+            Err(error) if is_disconnect(&error) => {}
+            given => return Some(given),
+        }
+        tokio::select! {
+            () = tokio::time::sleep(pause) => {}
+            () = stopped.cancelled() => return None,
+        }
+        pause = (pause * 2).min(LONGEST_PAUSE);
+    }
+}
+
+/// Wait until `when`; none: for ever.
+async fn until(when: Option<Instant>) {
+    match when {
+        Some(when) => tokio::time::sleep_until(when).await,
+        None => std::future::pending().await,
+    }
+}
+
 /// Moves one session's events and questions to the pager (see the module's documentation).
 struct Pump {
     session_id: String,
@@ -1120,14 +1434,57 @@ struct Pump {
     /// tool call that the pager's question view has as its name.
     asked_forms: HashMap<String, (String, Asked)>,
     /// The pager's prompts whose turns did not end yet, oldest first.
-    own: VecDeque<(u64, oneshot::Sender<TurnEnd>)>,
+    own: VecDeque<Own>,
+    /// The id of the last message of the user that started a turn.
+    last_prompt: Option<String>,
+    /// When a prompt whose answer is lost, and that is not in the session, counts as not received.
+    shows_up_until: Option<Instant>,
     /// Whether the command list went to the pager after it knew the session.
     advertised: bool,
+    /// What to tell the user about the session once it is open.
+    first_notice: Option<String>,
     commands: mpsc::UnboundedReceiver<Command>,
+    /// For the tasks that wait for an answer of the user. It does not keep the pump alive.
+    tell: Option<mpsc::WeakUnboundedSender<Command>>,
+    /// Ends when the pump does.
+    stopped: CancellationToken,
+    _stop: DropGuard,
     events: Option<mpsc::Receiver<EventEnvelope>>,
 }
 
 impl Pump {
+    fn new(
+        session_id: &str,
+        cwd: &str,
+        api: Arc<dyn DaemonApi>,
+        sink: Sink,
+        commands: mpsc::UnboundedReceiver<Command>,
+    ) -> Self {
+        let stopped = CancellationToken::new();
+        Self {
+            session_id: session_id.to_owned(),
+            cwd: cwd.to_owned(),
+            api,
+            sink,
+            metas: Arc::default(),
+            translator: Translator::new(session_id),
+            epoch: None,
+            last_seq: 0,
+            asked: HashMap::new(),
+            asked_forms: HashMap::new(),
+            own: VecDeque::new(),
+            last_prompt: None,
+            shows_up_until: None,
+            advertised: false,
+            first_notice: None,
+            commands,
+            tell: None,
+            _stop: stopped.clone().drop_guard(),
+            stopped,
+            events: None,
+        }
+    }
+
     async fn run(mut self, start: Start, opened: oneshot::Sender<Result<Opened, ClientError>>) {
         match self.first_attach(start).await {
             Ok(meta) => {
@@ -1142,24 +1499,14 @@ impl Pump {
             }
         }
         while let Some(events) = self.events.as_mut() {
+            let shows_up_until = self.shows_up_until;
             tokio::select! {
                 biased;
-                command = self.commands.recv() => match command {
-                    Some(Command::Own { id, done }) => {
-                        self.own.push_back((id, done));
-                        self.advertise().await;
-                    }
-                    Some(Command::Abandon(id)) => self.own.retain(|(own, _)| *own != id),
-                    Some(Command::Detach(done)) => {
-                        self.detach().await;
-                        let _ = done.send(());
+                command = self.commands.recv() => {
+                    if self.on_command(command).await.is_break() {
                         return;
                     }
-                    None => {
-                        self.detach().await;
-                        return;
-                    }
-                },
+                }
                 event = events.recv() => match event {
                     Some(envelope) => {
                         if let Err(again) = self.on_event(&envelope).await
@@ -1174,6 +1521,10 @@ impl Pump {
                         }
                     }
                 },
+                () = until(shows_up_until) => {
+                    self.shows_up_until = None;
+                    self.end_own(|own| own.unsure && !own.received, || PromptEnd::NotReceived);
+                }
                 () = self.sink.out.closed() => {
                     self.detach().await;
                     return;
@@ -1181,12 +1532,98 @@ impl Pump {
             }
         }
         // The daemon could not be reached again: the pager's prompts get an end.
-        for (_, done) in self.own.drain(..) {
-            let _ = done.send(TurnEnd {
-                stop_reason: "cancelled".to_owned(),
-                usage: None,
-            });
+        self.end_own(
+            |_| true,
+            || {
+                PromptEnd::Turn(TurnEnd {
+                    stop_reason: "cancelled".to_owned(),
+                    usage: None,
+                })
+            },
+        );
+    }
+
+    /// One command of the pager. `Break`: the pump stops.
+    async fn on_command(&mut self, command: Option<Command>) -> ControlFlow<()> {
+        match command {
+            Some(Command::Own { id, text, done }) => {
+                self.own.push_back(Own {
+                    id,
+                    text,
+                    done,
+                    after: self.last_prompt.clone(),
+                    received: false,
+                    unsure: false,
+                });
+                self.advertise().await;
+            }
+            Some(Command::Unsure(id)) => {
+                for own in self.own.iter_mut().filter(|own| own.id == id) {
+                    own.unsure = true;
+                }
+                self.watch_unsure();
+            }
+            Some(Command::Abandon(id)) => self.own.retain(|own| own.id != id),
+            Some(Command::AskAgain(approval)) => {
+                // Not there: it was resolved in the meantime.
+                if self.asked.remove(&approval.request_id).is_some() {
+                    self.ask(approval).await;
+                }
+            }
+            Some(Command::Detach(done)) => {
+                self.detach().await;
+                let _ = done.send(());
+                return ControlFlow::Break(());
+            }
+            None => {
+                self.detach().await;
+                return ControlFlow::Break(());
+            }
         }
+        ControlFlow::Continue(())
+    }
+
+    /// Wait for `work`, and do what the pager asks meanwhile. `None`: the pump stops.
+    async fn meanwhile<T>(&mut self, work: impl Future<Output = T>) -> Option<T> {
+        tokio::pin!(work);
+        loop {
+            tokio::select! {
+                biased;
+                command = self.commands.recv() => {
+                    if self.on_command(command).await.is_break() {
+                        return None;
+                    }
+                }
+                done = &mut work => return Some(done),
+                () = self.sink.out.closed() => {
+                    self.detach().await;
+                    return None;
+                }
+            }
+        }
+    }
+
+    /// End the prompts of the pager that `which` names.
+    fn end_own(&mut self, which: impl Fn(&Own) -> bool, end: impl Fn() -> PromptEnd) {
+        for own in std::mem::take(&mut self.own) {
+            if which(&own) {
+                let _ = own.done.send(end());
+            } else {
+                self.own.push_back(own);
+            }
+        }
+    }
+
+    /// Give a prompt whose answer is lost the time to show up in the session.
+    fn watch_unsure(&mut self) {
+        if self.own.iter().any(|own| own.unsure && !own.received) {
+            self.shows_up_until = Some(Instant::now() + PROMPT_SHOWS_UP);
+        }
+    }
+
+    /// Tell the user something about the session.
+    async fn notice(&self, text: String) {
+        self.sink.notice(&self.session_id, &text).await;
     }
 
     async fn detach(&mut self) {
@@ -1234,6 +1671,9 @@ impl Pump {
                 if let Some(meta) = self.translator_meta_mut() {
                     meta.commands.clear();
                 }
+                if let Some(text) = self.first_notice.take() {
+                    self.notice(text).await;
+                }
             }
             Start::Load => {
                 for update in daemon_map::snapshot_updates(snapshot) {
@@ -1241,6 +1681,9 @@ impl Pump {
                 }
                 self.send_queue(snapshot).await;
                 self.advertised = !snapshot.session_meta.commands.is_empty();
+                if let Some(text) = self.first_notice.take() {
+                    self.notice(text).await;
+                }
                 self.ask_pending(snapshot).await;
                 self.ask_open_questions().await;
             }
@@ -1262,6 +1705,11 @@ impl Pump {
     }
 
     fn take_snapshot(&mut self, snapshot: &SessionStateSnapshot) {
+        for own in &mut self.own {
+            own.received |= own.is_in(&snapshot.committed_messages);
+        }
+        let mut messages = snapshot.committed_messages.iter().rev();
+        self.last_prompt = messages.find(|m| is_prompt(m)).map(|m| m.id.clone());
         self.epoch = Some(snapshot.daemon_epoch.clone());
         self.last_seq = snapshot.snapshot_seq;
         self.translator.reset(snapshot);
@@ -1333,12 +1781,24 @@ impl Pump {
                 .unwrap()
                 .insert(self.session_id.clone(), meta.clone());
         }
+        if let SessionEventKind::MessageCommitted { message } = &envelope.event
+            && is_prompt(message)
+        {
+            self.last_prompt = Some(message.id.clone());
+            if let Some(own) = self
+                .own
+                .iter_mut()
+                .find(|own| !own.received && own.is(message))
+            {
+                own.received = true;
+            }
+        }
         for out in self.translator.map(&envelope.event) {
             match out {
                 Out::Update(update) => self.sink.update(&self.session_id, update).await,
                 Out::Ext(method, params) => self.sink.ext(method, &params).await,
-                Out::Ask(approval) => self.ask(*approval),
-                Out::Question(question) => self.ask_question(*question),
+                Out::Ask(approval) => self.ask(*approval).await,
+                Out::Question(question) => self.ask_question(*question).await,
                 Out::TurnFinished(stop_reason) => {
                     if !self.turn_finished(stop_reason) {
                         return Err(Again::Rebuild);
@@ -1359,18 +1819,22 @@ impl Pump {
     /// before it; a foreign turn returns `false` (the view is rebuilt).
     fn turn_finished(&mut self, stop_reason: String) -> bool {
         let usage = self.translator.take_usage();
-        let Some((_, done)) = self.own.pop_front() else {
+        // A prompt that the daemon may not have is not the one that ended.
+        let ended = self.own.iter().position(|own| own.received || !own.unsure);
+        let Some(own) = ended.and_then(|index| self.own.remove(index)) else {
             return false;
         };
         let sink = self.sink.clone();
         tokio::spawn(async move {
             sink.settled().await;
-            let _ = done.send(TurnEnd { stop_reason, usage });
+            let _ = own
+                .done
+                .send(PromptEnd::Turn(TurnEnd { stop_reason, usage }));
         });
         true
     }
 
-    fn ask(&mut self, approval: PendingApproval) {
+    async fn ask(&mut self, approval: PendingApproval) {
         if self.asked.contains_key(&approval.request_id) {
             return;
         }
@@ -1378,9 +1842,22 @@ impl Pump {
         let (waiting, waits) = oneshot::channel::<()>();
         self.asked
             .insert(approval.request_id.clone(), Asked { withdraw, waits });
-        let request = daemon_map::permission_request(&self.session_id, &approval);
+        let mut request = daemon_map::permission_request(&self.session_id, &approval);
+        if let Some(computer) = self.api.computer() {
+            if approval.kind == ApprovalKind::ProjectTrust {
+                let asks = format!("asks if you trust the project in {}", self.cwd);
+                self.answered_there(computer, &asks).await;
+                return;
+            }
+            // The daemon refuses it from a remote client.
+            let always = acp::PermissionOptionKind::AllowAlways;
+            request.options.retain(|option| option.kind != always);
+        }
         let answered = self.sink.ask(request);
         let api = self.api.clone();
+        let sink = self.sink.clone();
+        let tell = self.tell.clone();
+        let stopped = self.stopped.clone();
         let session_id = self.session_id.clone();
         tokio::spawn(async move {
             let decision = match answer_of(answered, withdrawn, waiting).await {
@@ -1388,29 +1865,44 @@ impl Pump {
                 Some(Err(_)) => "cancelled".to_owned(),
                 None => return,
             };
-            let request_id = approval.request_id;
-            match api
-                .respond_approval(ApprovalRespondRequest {
-                    session_id: session_id.clone(),
-                    request_id: request_id.clone(),
-                    decision,
-                })
-                .await
-            {
-                Ok(answer) if !answer.claimed => {
+            let request_id = approval.request_id.clone();
+            let respond = ApprovalRespondRequest {
+                session_id: session_id.clone(),
+                request_id: request_id.clone(),
+                decision,
+            };
+            match deliver(&stopped, || api.respond_approval(respond.clone())).await {
+                Some(Ok(answer)) if !answer.claimed => {
                     tracing::info!(%session_id, %request_id, "the approval was answered elsewhere");
                 }
-                Ok(_) => {}
-                Err(error) => {
+                Some(Ok(_)) | None => {}
+                Some(Err(error)) => {
                     tracing::warn!(%session_id, %request_id, %error, "approval answer failed");
+                    if is_forbidden(&error) {
+                        let text = format!("The answer was not taken: {}", why(&error));
+                        sink.notice(&session_id, &text).await;
+                        if let Some(tell) = tell.and_then(|tell| tell.upgrade()) {
+                            let _ = tell.send(Command::AskAgain(approval));
+                        }
+                    }
                 }
             }
         });
     }
 
+    /// The daemon of `computer` takes no answer to this question from a remote client.
+    async fn answered_there(&self, computer: &str, asks: &str) {
+        let command = attach_command(None, &self.session_id);
+        self.notice(format!(
+            "{computer} {asks}. A remote connection may not answer this, and the session waits. \
+             Answer it on {computer}: run `{command}` there."
+        ))
+        .await;
+    }
+
     /// Show a form question in the pager and send its answer to the daemon. The pager's
     /// session id goes in the request (the agent's own session id may differ).
-    fn ask_question(&mut self, question: PendingQuestion) {
+    async fn ask_question(&mut self, question: PendingQuestion) {
         let request_id = question.request_id;
         if self.asked_forms.contains_key(&request_id) {
             return;
@@ -1433,8 +1925,15 @@ impl Pump {
         let (waiting, waits) = oneshot::channel::<()>();
         self.asked_forms
             .insert(request_id.clone(), (call, Asked { withdraw, waits }));
+        if let Some(computer) = self.api.computer() {
+            let message = params["message"].as_str().unwrap_or_default();
+            let asks = format!("asks {message:?}");
+            self.answered_there(computer, &asks).await;
+            return;
+        }
         let answered = self.sink.elicit(&params);
         let api = self.api.clone();
+        let stopped = self.stopped.clone();
         let session_id = self.session_id.clone();
         tokio::spawn(async move {
             let cancel = || json!({"action": "cancel"});
@@ -1445,19 +1944,17 @@ impl Pump {
                 Some(Err(_)) => cancel(),
                 None => return,
             };
-            match api
-                .respond_question(QuestionRespondRequest {
-                    session_id: session_id.clone(),
-                    request_id: request_id.clone(),
-                    result,
-                })
-                .await
-            {
-                Ok(answer) if !answer.claimed => {
+            let respond = QuestionRespondRequest {
+                session_id: session_id.clone(),
+                request_id: request_id.clone(),
+                result,
+            };
+            match deliver(&stopped, || api.respond_question(respond.clone())).await {
+                Some(Ok(answer)) if !answer.claimed => {
                     tracing::info!(%session_id, %request_id, "the question was answered elsewhere");
                 }
-                Ok(_) => {}
-                Err(error) => {
+                Some(Ok(_)) | None => {}
+                Some(Err(error)) => {
                     tracing::warn!(%session_id, %request_id, %error, "question answer failed");
                 }
             }
@@ -1473,7 +1970,7 @@ impl Pump {
                 self.keep_forms(|asked| questions.iter().any(|q| q.request_id == asked))
                     .await;
                 for question in questions {
-                    self.ask_question(question);
+                    self.ask_question(question).await;
                 }
             }
             Err(error) => {
@@ -1489,7 +1986,7 @@ impl Pump {
         self.keep_questions(|asked| pending.iter().any(|p| p.request_id == asked))
             .await;
         for approval in pending {
-            self.ask(approval.clone());
+            self.ask(approval.clone()).await;
         }
     }
 
@@ -1519,48 +2016,83 @@ impl Pump {
         }
     }
 
-    /// Attach again (see the module's documentation). `false` when the daemon could not be
-    /// reached within [`RECONNECT_WINDOW`].
+    /// Attach again (see the module's documentation). `false`: the pump stops. The daemon of this
+    /// computer could not be reached within [`RECONNECT_WINDOW`], or only a person can help, or the
+    /// pager left.
     async fn attach_again(&mut self, again: Again) -> bool {
         self.events = None;
-        let deadline = tokio::time::Instant::now() + RECONNECT_WINDOW;
-        let mut delay = Duration::from_millis(100);
+        let computer = self.api.computer().map(str::to_owned);
+        let deadline = Instant::now() + RECONNECT_WINDOW;
+        let mut pause = Duration::from_millis(100);
+        let mut told = false;
         loop {
-            let generation = self.api.generation();
-            match self.attach_once(again).await {
-                Ok(()) => return true,
-                Err(error) if is_disconnect(&error) => {
-                    match self.api.reconnect(generation).await {
-                        // Connected again: attach on the new connection at once.
-                        Ok(()) => continue,
-                        Err(reconnect) => {
-                            tracing::warn!(session_id = %self.session_id, error = %reconnect,
-                                "the daemon is not reachable");
-                        }
+            let error = match self.try_again(again).await {
+                None => return false,
+                Some(Ok(())) => {
+                    self.watch_unsure();
+                    if let Some(computer) = computer.filter(|_| told) {
+                        self.notice(format!("Connected to {computer} again.")).await;
                     }
+                    return true;
                 }
-                Err(error) => {
-                    tracing::warn!(session_id = %self.session_id, %error, "attach failed");
+                Some(Err(error)) => error,
+            };
+            tracing::warn!(session_id = %self.session_id, %error, "not attached again yet");
+            let command = attach_command(computer.as_deref(), &self.session_id);
+            match &computer {
+                None if Instant::now() >= deadline => {
+                    self.notice(format!(
+                        "The connection to zycode-daemon is lost ({}). If the daemon runs, the \
+                         session goes on there. Run `{command}` to attach again.",
+                        why(&error)
+                    ))
+                    .await;
+                    return false;
                 }
+                None => {}
+                Some(computer) if is_final(&error) => {
+                    self.notice(format!(
+                        "zypi cannot connect to {computer} again: {}. The session goes on there. \
+                         When this is solved, run `{command}`.",
+                        why(&error)
+                    ))
+                    .await;
+                    return false;
+                }
+                Some(computer) if !told => {
+                    told = true;
+                    self.notice(format!(
+                        "The connection to {computer} is lost: {}. The session goes on there, and \
+                         zypi connects again as soon as it can.",
+                        why(&error)
+                    ))
+                    .await;
+                }
+                Some(_) => {}
             }
-            if tokio::time::Instant::now() >= deadline {
-                let text = format!(
-                    "[zycode-daemon] the connection to the daemon is lost; session {} goes on \
-                     there. Run `zypi attach {}` to attach again.",
-                    self.session_id, self.session_id
-                );
-                let update = daemon_map::from_json(json!({
-                    "sessionUpdate": "agent_message_chunk",
-                    "content": {"type": "text", "text": text},
-                }));
-                if let Ok(update) = update {
-                    self.sink.update(&self.session_id, update).await;
-                }
+            if self.meanwhile(tokio::time::sleep(pause)).await.is_none() {
                 return false;
             }
-            tokio::time::sleep(delay).await;
-            delay = (delay * 2).min(Duration::from_secs(2));
+            pause = (pause * 2).min(LONGEST_PAUSE);
         }
+    }
+
+    /// One try to connect, if that is necessary, and to attach. `None`: the pump stops.
+    async fn try_again(&mut self, again: Again) -> Option<Result<(), ClientError>> {
+        let api = self.api.clone();
+        let generation = api.generation();
+        if let Err(error) = self.meanwhile(api.ready()).await? {
+            return Some(Err(error));
+        }
+        match self.attach_once(again).await {
+            Err(error) if is_disconnect(&error) => {}
+            done => return Some(done),
+        }
+        // The connection ended in this moment. With a new one, attach at once.
+        if let Err(error) = self.meanwhile(api.reconnect(generation)).await? {
+            return Some(Err(error));
+        }
+        Some(self.attach_once(again).await)
     }
 
     async fn attach_once(&mut self, again: Again) -> Result<(), ClientError> {
@@ -1600,6 +2132,17 @@ impl Pump {
         };
         let (response, events) = attached;
         self.events = Some(events);
+        let stopped = self
+            .epoch
+            .as_ref()
+            .is_some_and(|epoch| *epoch != response.current_epoch);
+        if stopped {
+            // A turn does not go on in a new daemon.
+            self.end_own(
+                |own| own.unsure || own.received,
+                || PromptEnd::DaemonStopped,
+            );
+        }
         if response.gap {
             let Some(snapshot) = response.snapshot else {
                 return Err(ClientError::Rpc(zycode_protocol::RpcError::new(
@@ -1633,7 +2176,9 @@ impl Pump {
         }
         self.send_queue(snapshot).await;
         let running = daemon_map::snapshot_running(snapshot);
-        let end = json!({"sessionId": self.session_id, "running": running});
+        // A prompt that is not in the session yet still runs for the pager.
+        let waits = self.own.iter().any(|own| !own.received);
+        let end = json!({"sessionId": self.session_id, "running": running || waits});
         self.sink.ext(RESYNC_END, &end).await;
         self.advertised = true;
         self.ask_pending(snapshot).await;
@@ -1644,12 +2189,15 @@ impl Pump {
                 .last_stop_reason
                 .clone()
                 .unwrap_or_else(|| "end_turn".to_owned());
-            for (_, done) in self.own.drain(..) {
-                let _ = done.send(TurnEnd {
-                    stop_reason: stop_reason.clone(),
-                    usage: None,
-                });
-            }
+            self.end_own(
+                |own| own.received,
+                || {
+                    PromptEnd::Turn(TurnEnd {
+                        stop_reason: stop_reason.clone(),
+                        usage: None,
+                    })
+                },
+            );
         }
     }
 }
@@ -1686,6 +2234,21 @@ pub fn ipc_connect() -> ConnectFn {
             })
             .await
         })
+    })
+}
+
+/// The computers that this one is paired with.
+pub fn paired_computers() -> anyhow::Result<RemoteStore> {
+    let home = zycode_protocol::resolve_home(None)
+        .ok_or_else(|| anyhow::anyhow!("there is no home directory"))?;
+    Ok(RemoteStore::new(&home.write_path))
+}
+
+/// The connection of `zypi attach --remote`: the daemon of a paired computer. It starts none.
+fn remote_connect(store: RemoteStore, computer: String) -> ConnectFn {
+    Arc::new(move || {
+        let (store, computer) = (store.clone(), computer.clone());
+        Box::pin(async move { Ok(store.connect(&computer, "zypi").await?) })
     })
 }
 

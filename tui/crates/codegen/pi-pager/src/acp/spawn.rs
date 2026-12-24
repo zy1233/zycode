@@ -18,6 +18,7 @@ use pi_acp_lib::{
     AcpAgentChannel, AcpAgentTx, AcpClientRx, AcpGatewayReceiver, AcpGatewaySender, acp_channels,
 };
 
+use crate::app::attach_cmd::{AttachTarget, RemoteTarget};
 use crate::backend::Backend;
 use crate::backend::daemon::{self, DaemonClientBackend, IpcDaemon};
 use crate::backend::in_process::{self, InProcessPiRustBackend};
@@ -309,14 +310,22 @@ pub async fn spawn_agent_process(
             (thread, Backend::new(backend), None)
         }
         AgentLaunch::Daemon { engine } => {
-            let api = IpcDaemon::connect(daemon::ipc_connect())
-                .await
-                .map_err(|error| {
-                    anyhow::anyhow!(
-                        "zypi attach: cannot reach zycode-daemon ({error}). Install \
-                         zycode-daemon next to zypi or on PATH, or set ZYCODE_DAEMON_BIN."
-                    )
-                })?;
+            let api = match remote_target() {
+                Some(remote) => {
+                    let store = crate::backend::daemon::paired_computers()?;
+                    IpcDaemon::connect_remote(store, remote.computer.clone())
+                        .await
+                        .map_err(|error| anyhow::anyhow!("zypi attach --remote: {error}"))?
+                }
+                None => IpcDaemon::connect(daemon::ipc_connect())
+                    .await
+                    .map_err(|error| {
+                        anyhow::anyhow!(
+                            "zypi attach: cannot reach zycode-daemon ({error}). Install \
+                             zycode-daemon next to zypi or on PATH, or set ZYCODE_DAEMON_BIN."
+                        )
+                    })?,
+            };
             let backend = std::sync::Arc::new(
                 DaemonClientBackend::new(std::sync::Arc::new(api), acp_agent.tx)
                     .with_engine(engine.map(|engine| engine.as_str().to_owned())),
@@ -687,19 +696,39 @@ pub enum AgentLaunch {
     InProcess,
     /// A child process over ACP.
     Command(AgentCommand),
-    /// A session in the local `zycode-daemon` (`zypi attach`, [`crate::backend::daemon`]). A new
+    /// A session in a `zycode-daemon` (`zypi attach`, [`crate::backend::daemon`]). A new
     /// session runs on `engine`, the engine that `zypi` would run (none for a configured agent
     /// command: the daemon's default).
     Daemon { engine: Option<AgentEngine> },
 }
 
-/// Set by `zypi attach`: the interactive session goes to the local `zycode-daemon`.
-static DAEMON_ATTACH: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+/// Set by `zypi attach`: the interactive session goes to this `zycode-daemon`.
+static DAEMON_ATTACH: std::sync::OnceLock<AttachTarget> = std::sync::OnceLock::new();
 
-/// Make the interactive session of this process a session in the local `zycode-daemon`
-/// (`zypi attach`). Call it before the pager starts.
-pub fn use_daemon_attach() {
-    let _ = DAEMON_ATTACH.set(());
+/// Make the interactive session of this process a session in a `zycode-daemon` (`zypi attach`).
+/// Call it before the pager starts.
+pub fn use_daemon_attach(target: AttachTarget) {
+    let _ = DAEMON_ATTACH.set(target);
+}
+
+/// The daemon of `zypi attach`. None: this process is not `zypi attach`.
+pub fn attach_target() -> Option<&'static AttachTarget> {
+    DAEMON_ATTACH.get()
+}
+
+/// The other computer that the sessions, their folders and their files are on
+/// (`zypi attach --remote`). None: they are here. A path of the agent names no file of this
+/// computer then, also when there is one with the same path.
+pub fn remote_target() -> Option<&'static RemoteTarget> {
+    attach_target()?.remote()
+}
+
+/// The folder that `zypi` starts in: the current one, or the one on the other computer.
+pub fn start_folder() -> std::io::Result<std::path::PathBuf> {
+    match remote_target().and_then(|remote| remote.directory.clone()) {
+        Some(directory) => Ok(directory),
+        None => std::env::current_dir(),
+    }
 }
 
 /// How an interactive session runs its agent: a configured command and the Python engine run as
@@ -707,7 +736,7 @@ pub fn use_daemon_attach() {
 /// ([`agent_transport`]).
 pub fn interactive_agent_launch() -> Result<AgentLaunch, String> {
     let command = interactive_agent_command()?;
-    if DAEMON_ATTACH.get().is_some() {
+    if attach_target().is_some() {
         return Ok(AgentLaunch::Daemon {
             engine: command.engine,
         });

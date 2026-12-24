@@ -49,6 +49,9 @@ pub const REMOTE_CLIENT_FORBIDDEN_REASON: &str = "remote_client_forbidden";
 /// Canonical machine-readable error reason string for RM-3 Project Trust rejection.
 pub const UNTRUSTED_PROJECT_REASON: &str = "untrusted_project";
 
+/// `data.reason` of a new session whose folder is not on the daemon's computer.
+pub const NO_SUCH_FOLDER_REASON: &str = "no_such_folder";
+
 /// `zycode/*` JSON-RPC method names (roadmap §3.2.1 & §3.2.4).
 pub mod methods {
     pub const DAEMON_HANDSHAKE: &str = "zycode/daemon/handshake";

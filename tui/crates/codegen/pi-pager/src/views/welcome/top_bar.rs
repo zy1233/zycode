@@ -8,6 +8,7 @@ use ratatui::widgets::{Paragraph, Widget};
 
 use std::path::{Path, PathBuf};
 
+use crate::acp::spawn::{remote_target, start_folder};
 use crate::git_info;
 use crate::render::line_utils::truncate_line;
 use crate::theme::Theme;
@@ -42,7 +43,10 @@ pub fn render_top_bar(
 /// Build the `{git branch} {worktree} {cwd}` line for the welcome top bar,
 /// reading the live process cwd.
 pub(crate) fn location_line(theme: &Theme) -> Line<'static> {
-    location_line_at(theme, &process_cwd())
+    location_line_at(
+        theme,
+        &start_folder().unwrap_or_else(|_| PathBuf::from(".")),
+    )
 }
 
 /// As [`location_line`], but for an explicit `cwd`. The dashboard header
@@ -92,10 +96,6 @@ pub(crate) fn location_line_at(theme: &Theme, cwd: &Path) -> Line<'static> {
     Line::from(parts)
 }
 
-fn process_cwd() -> PathBuf {
-    std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
-}
-
 /// Format the cwd for the welcome top bar / dashboard header: the actual
 /// working directory (tilde-collapsed), with a `(worktree of …)` suffix
 /// when `info` reports a linked worktree's main repo. Matches the session
@@ -106,7 +106,7 @@ fn process_cwd() -> PathBuf {
 /// raw cwd path with `~` collapsed; the worktree suffix fills in once the
 /// probe lands.
 fn format_cwd_display(cwd: &Path, info: Option<&git_info::CwdGitInfo>) -> String {
-    let display = collapse_home(cwd);
+    let display = place(remote_target().map(|remote| &*remote.computer), cwd);
     let main_repo = info.and_then(|i| i.main_repo.as_deref());
     format_cwd_parts(&display, main_repo)
 }
@@ -120,8 +120,13 @@ fn format_cwd_parts(display: &str, main_repo: Option<&str>) -> String {
     }
 }
 
-fn collapse_home(dir: &std::path::Path) -> String {
+/// A folder as the user sees it: `~/pi`, or `desk:/srv/pi` for one on another `computer`, whose
+/// home is not the one of this computer.
+pub(crate) fn place(computer: Option<&str>, dir: &Path) -> String {
     let path = dir.display().to_string();
+    if let Some(computer) = computer {
+        return format!("{computer}:{path}");
+    }
     match git_info::home_dir() {
         Some(home) => path
             .strip_prefix(&home)
@@ -134,6 +139,18 @@ fn collapse_home(dir: &std::path::Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_folder_of_another_computer_has_its_name() {
+        let home = PathBuf::from(git_info::home_dir().expect("a home"));
+        let folder = home.join("pi");
+        let separator = std::path::MAIN_SEPARATOR;
+        assert_eq!(place(None, &folder), format!("~{separator}pi"));
+        assert_eq!(
+            place(Some("desk"), &folder),
+            format!("desk:{}", folder.display())
+        );
+    }
 
     #[test]
     fn format_cwd_plain_repo() {

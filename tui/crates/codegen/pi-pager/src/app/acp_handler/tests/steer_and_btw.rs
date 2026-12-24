@@ -247,3 +247,33 @@ fn a_resync_clears_the_view_and_replays_the_snapshot() {
     let other = resync(RESYNC_BEGIN, serde_json::json!({"sessionId": "s-other"}));
     assert!(!handle_ext_notification(&other, &mut app));
 }
+
+/// What `zypi attach` has to say about a session (a lost connection, a mode that the other
+/// computer refused) is a line in its view, also when `session/new` did not answer yet.
+#[test]
+fn a_session_notice_is_a_line_of_its_own() {
+    use crate::backend::daemon::SESSION_NOTICE;
+    let notice = |session: &str, text: &str| {
+        let params = serde_json::json!({"sessionId": session, "text": text});
+        resync(SESSION_NOTICE, params)
+    };
+    let mut app = make_app_with_agent("s-notice");
+    let id = AgentId(0);
+    let lines = |app: &AppView| -> Vec<String> {
+        let blocks = app.agents[&id].scrollback.iter_entries();
+        let text = blocks.filter_map(|(_, entry)| match &entry.block {
+            RenderBlock::System(line) => Some(line.text.clone()),
+            _ => None,
+        });
+        text.collect()
+    };
+
+    assert!(handle_ext_notification(&notice("s-notice", "The network is gone."), &mut app));
+    assert_eq!(lines(&app), ["The network is gone."]);
+    assert!(!handle_ext_notification(&notice("s-other", "Not here."), &mut app));
+    assert_eq!(lines(&app), ["The network is gone."]);
+
+    app.agents.get_mut(&id).unwrap().session.session_id = None;
+    assert!(handle_ext_notification(&notice("s-new", "It asks."), &mut app));
+    assert_eq!(lines(&app), ["The network is gone.", "It asks."]);
+}
