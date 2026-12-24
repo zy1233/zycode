@@ -8,7 +8,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use zycode_daemon::{DaemonConfig, DaemonServer, DaemonState};
-use zycode_protocol::{CreateSessionRequest, error_codes};
+use zycode_protocol::CreateSessionRequest;
 
 struct Rpc {
     reader: BufReader<Box<dyn tokio::io::AsyncRead + Unpin + Send>>,
@@ -199,9 +199,21 @@ async fn with_no_client_that_shows_questions_the_agent_hears_not_shown() {
 
 #[tokio::test]
 async fn the_first_answer_of_a_client_that_shows_questions_goes_to_the_agent() {
+    the_first_answer_goes_to_the_agent(None).await;
+}
+
+/// The user, 2026-12-24 (question Q8 of `docs/specs/2026-12-22-phase4-remote-and-mobile-plan.md`).
+/// Before, the daemon refused the three methods to a remote client.
+#[tokio::test]
+async fn a_remote_client_shows_and_answers_questions() {
+    the_first_answer_goes_to_the_agent(Some("remote")).await;
+}
+
+/// The only client that is attached has this scope.
+async fn the_first_answer_goes_to_the_agent(scope: Option<&str>) {
     let d = Daemon::start().await;
     let sid = d.session("ask-answer").await;
-    let mut ui = d.client(None).await;
+    let mut ui = d.client(scope).await;
     let caps = ui
         .call("zycode/daemon/capabilities", json!({"questions": true}))
         .await
@@ -304,26 +316,4 @@ async fn a_cancelled_turn_closes_the_question_and_a_detached_client_no_longer_co
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
     assert!(!bus.has_question_client());
-}
-
-#[tokio::test]
-async fn a_remote_client_cannot_show_or_answer_questions() {
-    let d = Daemon::start().await;
-    let sid = d.session("ask-remote").await;
-    let mut remote = d.client(Some("remote")).await;
-    for (method, params) in [
-        ("zycode/daemon/capabilities", json!({"questions": true})),
-        (
-            "zycode/question/respond",
-            json!({"session_id": sid, "request_id": "x", "result": {"action": "cancel"}}),
-        ),
-        ("zycode/question/list", json!({"session_id": sid})),
-    ] {
-        let err = remote.call(method, params).await.expect_err(method);
-        assert_eq!(
-            err["code"],
-            json!(error_codes::REMOTE_CLIENT_FORBIDDEN),
-            "{method}"
-        );
-    }
 }

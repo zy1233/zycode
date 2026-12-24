@@ -229,6 +229,20 @@ impl Remote {
             .expect("the backend waits");
     }
 
+    /// The user answers "Yes" to the form question that the pager holds.
+    fn answer_yes(&self) {
+        let mut held = self.pager.held.lock().unwrap();
+        let Some(Question::Form(question)) = held.as_mut().unwrap().pop() else {
+            panic!("not a form question");
+        };
+        let answer = json!({"action": "accept", "content": {"q1": "Yes"}});
+        let answer = serde_json::value::to_raw_value(&answer).expect("raw");
+        question
+            .response_tx
+            .send(Ok(acp::ExtResponse::new(Arc::from(answer))))
+            .expect("the backend waits");
+    }
+
     /// The state of the session on the desk, once `is` holds for it.
     async fn on_desk(&self, id: &str, is: impl Fn(&SessionStateSnapshot) -> bool) {
         let server = self.server.as_ref().expect("the daemon runs");
@@ -622,36 +636,106 @@ async fn a_project_trust_question_names_the_computer_that_answers_it() {
     assert_eq!(r.pager.count("ask "), 0, "{:#?}", r.pager.seen());
 }
 
-/// The daemon takes no answer to a form question from a remote client. The pager shows no form
-/// whose answer would be lost, and says where to answer.
+/// The agent asks a form question, and only the pager on the other computer is attached.
 #[tokio::test]
-async fn a_form_question_names_the_computer_that_answers_it() {
+async fn a_form_question_is_answered_from_afar() {
     let mut r = Remote::start().await;
     let id = r.open("r-form", None).await;
+
+    let answer = end(r.prompt(&id, "/ask Ship it?")).await;
+
+    assert_eq!(answer.unwrap(), "EndTurn");
+    let asked = format!("question pi/elicitation {id} Ship it?");
+    r.pager.wait_for(&asked).await;
+    r.pager.wait_for("text The user answered \"Yes\".").await;
+    assert_eq!(r.pager.count(SESSION_NOTICE), 0, "{:#?}", r.pager.seen());
+}
+
+/// The user answers a form question while the network is away, or the network loses the answer, or
+/// the word that the desk has it. The agent gets the answer one time.
+#[tokio::test]
+async fn the_answer_to_a_form_question_gets_to_the_desk() {
+    for (id, net) in [
+        ("r-form-later", Net::Down),
+        ("r-form-lost-answer", Net::LosesRequests),
+        ("r-form-lost-receipt", Net::LosesAnswers),
+    ] {
+        let mut r = Remote::start().await;
+        r.pager.hold_questions();
+        let id = r.open(id, None).await;
+        let prompt = r.prompt(&id, "/ask Ship it?");
+        r.pager.wait_for("held form ").await;
+
+        r.wire.set(net);
+        if net == Net::Down {
+            r.pager.wait_for("is lost").await;
+            r.answer_yes();
+        } else {
+            r.answer_yes();
+            r.wire.loses().await;
+            r.wire.set(Net::Down);
+        }
+        r.wire.set(Net::Up);
+
+        assert_eq!(end(prompt).await.unwrap(), "EndTurn", "{net:?}");
+        r.pager.wait_for("text The user answered \"Yes\".").await;
+        r.on_desk(&id, |s| committed(s, "The user answered") == 1)
+            .await;
+        assert_eq!(
+            r.pager.count("held form "),
+            1,
+            "{net:?}: {:#?}",
+            r.pager.seen()
+        );
+    }
+}
+
+/// The agent asked while the network was away, and the desk sends its state, which has no form
+/// questions. The pager asks for the list. When the desk answers, the question goes.
+#[tokio::test]
+async fn a_form_question_of_the_meantime_comes_and_goes() {
+    let mut r = Remote::start().await;
+    r.pager.hold_questions();
+    let id = r.open("r-form-meantime", None).await;
+    r.wire.set(Net::Down);
+    r.pager.wait_for("is lost").await;
+
+    let desk = ZycodeClient::connect_home(&r.desk_home, "another client").await;
+    let desk = Arc::new(desk.expect("a client on the desk"));
     let shows = ClientCapabilitiesRequest { questions: true };
-    let declared = r.desk.declare_capabilities(shows).await;
+    let declared = desk.declare_capabilities(shows).await;
     declared.expect("the desk shows questions");
     let request = AttachRequest {
         session_id: id.clone(),
         last_epoch: None,
         after_seq: None,
     };
-    let _events = r.desk.attach(request).await.expect("attach on the desk");
-    let prompt = r.prompt(&id, "/ask Ship it?");
+    let _events = desk.attach(request).await.expect("attach on the desk");
+    let (asks, session) = (desk.clone(), id.clone());
+    let turn = tokio::spawn(async move { asks.prompt(&session, "/ask Ship it?").await });
+    let open = in_time("the question", async {
+        loop {
+            let open = desk.list_questions(&id).await.expect("open questions");
+            if let [question] = open.as_slice() {
+                break question.request_id.clone();
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await;
+    r.drop_events(&id).await;
+    r.wire.set(Net::Up);
 
-    let told = r.pager.wait_for(SESSION_NOTICE).await;
-    assert!(
-        told.contains("Ship it?")
-            && told.contains("Answer it on desk: run `zypi attach r-form` there"),
-        "{told}"
-    );
-    let open = r.desk.list_questions(&id).await.expect("open questions");
-    let answer = r.desk.respond_question(yes(&id, &open[0].request_id)).await;
+    r.pager.wait_for(RESYNC_END).await;
+    r.pager.wait_for("held form ").await;
+    assert_eq!(r.pager.questions_open(), [true]);
+
+    let answer = desk.respond_question(yes(&id, &open)).await;
     assert!(answer.expect("the desk answers").claimed);
-
-    assert_eq!(end(prompt).await.unwrap(), "EndTurn");
-    r.pager.wait_for("text The user answered \"Yes\".").await;
-    assert_eq!(r.pager.count("question "), 0, "{:#?}", r.pager.seen());
+    r.pager.wait_for(QUESTIONS_WITHDRAWN).await;
+    assert_eq!(r.pager.questions_open(), [false]);
+    let ended = in_time("the turn", turn).await.expect("the task");
+    assert_eq!(ended.expect("the turn"), "end_turn");
 }
 
 /// The daemon refuses an "allow always" from a remote client, so the pager does not offer it.

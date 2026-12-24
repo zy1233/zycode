@@ -505,10 +505,11 @@ async fn a_device_is_remote_whatever_it_says() {
 
 /// Every method of the protocol that is not in this list is refused. The list is the one of the
 /// design (chat gateway design §13.6), and not the daemon's constant: a method that somebody
-/// opens to remote clients must be put here too, on purpose.
+/// opens to remote clients must be put here too, on purpose. The last three are for the form
+/// questions of the agent (the user, 2026-12-24: Q8 of the Phase 4 plan).
 #[tokio::test]
 async fn a_device_may_call_these_methods_and_no_other() {
-    const OPEN: [&str; 17] = [
+    const OPEN: [&str; 20] = [
         "zycode/daemon/status",
         "zycode/daemon/attach",
         "zycode/daemon/detach",
@@ -526,6 +527,9 @@ async fn a_device_may_call_these_methods_and_no_other() {
         "zycode/session/set_model",
         "zycode/session/set_thinking_level",
         "zycode/approval/respond",
+        "zycode/daemon/capabilities",
+        "zycode/question/list",
+        "zycode/question/respond",
     ];
     let source = include_str!("../../zycode-protocol/src/rpc.rs");
     let methods: BTreeSet<&str> = source

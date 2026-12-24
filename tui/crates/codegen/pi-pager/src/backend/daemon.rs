@@ -1925,12 +1925,6 @@ impl Pump {
         let (waiting, waits) = oneshot::channel::<()>();
         self.asked_forms
             .insert(request_id.clone(), (call, Asked { withdraw, waits }));
-        if let Some(computer) = self.api.computer() {
-            let message = params["message"].as_str().unwrap_or_default();
-            let asks = format!("asks {message:?}");
-            self.answered_there(computer, &asks).await;
-            return;
-        }
         let answered = self.sink.elicit(&params);
         let api = self.api.clone();
         let stopped = self.stopped.clone();

@@ -205,6 +205,10 @@ const REMOTE_CLIENT_METHODS: &[&str] = &[
     methods::SESSION_SET_MODEL,
     methods::SESSION_SET_THINKING_LEVEL,
     methods::APPROVAL_RESPOND,
+    // Form questions of the agent (the user, 2026-12-24: Q8 of the Phase 4 plan).
+    methods::DAEMON_CAPABILITIES,
+    methods::QUESTION_LIST,
+    methods::QUESTION_RESPOND,
 ];
 
 fn is_always_approve(mode: Option<&str>) -> bool {
