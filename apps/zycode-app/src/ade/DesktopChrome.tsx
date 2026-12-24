@@ -559,40 +559,8 @@ export function DesktopTitleBar(props: { store: AdeStore; actions: DesktopAction
       }}
       class="flex-row items-center justify-between border-b border-sidebar-border bg-sidebar"
     >
-      {/* Left: Sidebar toggle + brand emblem + styled dropdown menubar (Windows/Linux) */}
+      {/* Left: brand emblem + styled dropdown menubar (Windows/Linux) */}
       <View class="flex-row items-center gap-2">
-        <View desktop={{ windowDrag: false }}>
-          <Button
-            testID="titlebar-sidebar-btn"
-            selected={!store.sidebarCollapsed()}
-            accessibilityLabel={
-              store.sidebarCollapsed()
-                ? t("titlebar.expandSidebar")
-                : t("titlebar.collapseSidebar")
-            }
-            tooltip={
-              <AppTooltip
-                testID="tooltip-titlebar-sidebar"
-                label={
-                  store.sidebarCollapsed()
-                    ? t("titlebar.expandSidebar")
-                    : t("titlebar.collapseSidebar")
-                }
-                shortcut="mod+b"
-                placement="bottom"
-              />
-            }
-            onPress={() => actions.toggleSidebar()}
-            class="min-h-6 min-w-6 items-center justify-center rounded-md bg-transparent px-1 py-0.5 hover:bg-sidebar-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
-          >
-            <AppIcon
-              testID="icon-titlebar-sidebar"
-              name={store.sidebarCollapsed() ? "panel-left-open" : "panel-left-close"}
-              size={14}
-              class="tint-muted-foreground"
-            />
-          </Button>
-        </View>
         <View class="flex-row items-center gap-1.5 pr-0.5">
           <View class="h-2.5 w-2.5 rounded-full bg-primary" />
           <Text class="text-xs font-semibold text-sidebar-foreground">{t("app.brand")}</Text>
@@ -716,6 +684,36 @@ export function DesktopTitleBar(props: { store: AdeStore; actions: DesktopAction
             <AppIcon name="sparkles" size={13} class="tint-foreground" />
           </Button>
         ) : null}
+        <Button
+          testID="titlebar-sidebar-btn"
+          selected={!store.sidebarCollapsed()}
+          accessibilityLabel={
+            store.sidebarCollapsed()
+              ? t("titlebar.expandSidebar")
+              : t("titlebar.collapseSidebar")
+          }
+          tooltip={
+            <AppTooltip
+              testID="tooltip-titlebar-sidebar"
+              label={
+                store.sidebarCollapsed()
+                  ? t("titlebar.expandSidebar")
+                  : t("titlebar.collapseSidebar")
+              }
+              shortcut="mod+b"
+              placement="bottom"
+            />
+          }
+          onPress={() => actions.toggleSidebar()}
+          class="min-h-6 min-w-6 items-center justify-center rounded-md border border-sidebar-border bg-card px-1.5 py-0.5 hover:bg-sidebar-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <AppIcon
+            testID="icon-titlebar-sidebar"
+            name={store.sidebarCollapsed() ? "panel-left-open" : "panel-left-close"}
+            size={13}
+            class="tint-muted-foreground"
+          />
+        </Button>
         <Button
           testID="titlebar-cmd-palette-btn"
           accessibilityLabel={t("titlebar.openCommandPalette")}

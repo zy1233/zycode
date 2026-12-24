@@ -1,7 +1,8 @@
 // Standalone test harness for ChatNavigation.test.tsx covering ChatWorkspace key-content anchors
 // (user, swarm, error, diff, code, tools, notice) and masked ThemedInput context menus.
 
-import { mount, signal, View } from "nsh";
+import { mount, signal, Text, View } from "nsh";
+import { Button } from "nsh/base";
 import { ChatWorkspace } from "./ChatWorkspace";
 import { createAdeStore } from "./store";
 import { ThemedInput } from "./ThemedInput";
@@ -128,16 +129,45 @@ function Harness() {
   store.sessions.set([snap.session_meta]);
   store.snapshots.set({ "sess-nav-test": snap });
 
+  let thinkingChunk = 0;
+  const pushThinkingDelta = () => {
+    thinkingChunk += 1;
+    const prev = store.snapshots()["sess-nav-test"] ?? snap;
+    const prevThinking = prev.in_flight_assistant?.thinking ?? "";
+    const nextThinking = prevThinking
+      ? `${prevThinking}\nstep-${thinkingChunk} reasoning line`
+      : `step-${thinkingChunk} reasoning line`;
+    store.snapshots.set({
+      "sess-nav-test": {
+        ...prev,
+        snapshot_seq: prev.snapshot_seq + 1,
+        session_meta: { ...prev.session_meta, status: "busy" },
+        in_flight_assistant: {
+          text: prev.in_flight_assistant?.text ?? "",
+          thinking: nextThinking,
+          partial_tool_calls: [],
+        },
+      },
+    });
+  };
+
   return (
     <View class="flex-1 bg-background">
-      <View class="border-b border-border bg-card px-3 py-2">
+      <View class="flex-row items-center gap-2 border-b border-border bg-card px-3 py-2">
         <ThemedInput
           testID="harness-masked-input"
           masked
           value={maskedVal()}
           onChange={({ value }) => maskedVal.set(value)}
-          class="rounded border border-input bg-background px-2 py-1 text-xs text-foreground"
+          class="flex-1 rounded border border-input bg-background px-2 py-1 text-xs text-foreground"
         />
+        <Button
+          testID="harness-stream-thinking-btn"
+          onPress={pushThinkingDelta}
+          class="rounded border border-border bg-background px-2 py-1"
+        >
+          <Text class="text-xs text-foreground">Stream Thinking</Text>
+        </Button>
       </View>
       <View class="flex-1 min-h-0">
         <ChatWorkspace store={store} />

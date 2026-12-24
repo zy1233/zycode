@@ -2,7 +2,8 @@
 // pair one, and the list with "Revoke". The logic is in remoteAccess.ts.
 
 import { effect, signal, Text, View } from "nsh";
-import { Button, TextView } from "nsh/base";
+import { Button } from "nsh/base";
+import { ThemedTextView as TextView } from "./ThemedTextView";
 import { currentLocaleTag, t } from "./i18n";
 import { AppIcon } from "./icons";
 import type { RemoteAccess, RemoteNotice } from "./remoteAccess";

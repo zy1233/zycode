@@ -233,6 +233,70 @@ describe("Chat anchor UI & narrow viewport", () => {
     await app.keyboard.press("escape");
     await app.waitFor("id:input-context-menu", { state: "gone" });
   });
+
+  test("right-clicking chat output opens themed Paper & Ink context menu with Copy All and Copy Markdown", async () => {
+    const app = await open(HARNESS, DESKTOP);
+    await app.waitFor("id:chat-msg-text-m3");
+
+    await app.rightClick("id:chat-msg-text-m3");
+    await app.waitFor("id:textview-context-menu");
+    expect(
+      (app.viewStyle("id:textview-context-menu")?.backgroundColor ?? "").toLowerCase(),
+    ).toContain("#faf8f3");
+    expect(app.enabled("id:textview-ctx-copy")).toBe(false);
+    expect(app.enabled("id:textview-ctx-copy-all")).toBe(true);
+    expect(app.enabled("id:textview-ctx-copy-markdown")).toBe(true);
+
+    // Copy Markdown
+    await app.press("id:textview-ctx-copy-markdown");
+    await app.waitFor("id:textview-context-menu", { state: "gone" });
+    await app.waitUntil(() => (app.clipboard() ?? "").includes("## Architecture Notes"), {
+      timeout: 5000,
+    });
+
+    // Copy All (plain text)
+    await app.rightClick("id:chat-msg-text-m3");
+    await app.waitFor("id:textview-context-menu");
+    await app.press("id:textview-ctx-copy-all");
+    await app.waitFor("id:textview-context-menu", { state: "gone" });
+    await app.waitUntil(() => (app.clipboard() ?? "").includes("Architecture Notes"), {
+      timeout: 5000,
+    });
+
+    // Dark mode styling + Escape dismissal
+    await app.setColorScheme("dark");
+    await app.rightClick("id:chat-msg-text-m3");
+    await app.waitFor("id:textview-context-menu");
+    await app.waitUntil(
+      () =>
+        (app.viewStyle("id:textview-context-menu")?.backgroundColor ?? "").toLowerCase().includes(
+          "#222019",
+        ),
+      { timeout: 5000 },
+    );
+    await app.keyboard.press("escape");
+    await app.waitFor("id:textview-context-menu", { state: "gone" });
+  });
+
+  test("keeps expanded streaming thinking disclosure open without remounting on thinking deltas", async () => {
+    const app = await open(HARNESS, DESKTOP);
+    await app.waitFor("id:harness-stream-thinking-btn");
+
+    await app.press("id:harness-stream-thinking-btn");
+    await app.waitFor("id:chat-inflight-thinking-toggle");
+    await app.press("id:chat-inflight-thinking-toggle");
+    await app.waitUntil(() => app.texts().some((t) => t.includes("step-1 reasoning line")), {
+      timeout: 5000,
+    });
+
+    // Push additional thinking_delta snapshots: expanded disclosure must stay open and update in place.
+    await app.press("id:harness-stream-thinking-btn");
+    await app.press("id:harness-stream-thinking-btn");
+    await app.waitUntil(() => app.texts().some((t) => t.includes("step-3 reasoning line")), {
+      timeout: 5000,
+    });
+    expect(app.shows("id:chat-inflight-thinking-scroll")).toBe(true);
+  });
 });
 
 describe("Scrollbar visibility and themed input context menu in App.tsx", () => {

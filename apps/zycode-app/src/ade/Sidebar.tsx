@@ -535,6 +535,22 @@ export function Sidebar(props: { store: AdeStore; onNavigate?: () => void }) {
                       </Text>
                     </Button>
                     <Button
+                      testID={`ws-new-session-${tail}`}
+                      accessibilityLabel={t("sidebar.workspaces.newSessionA11y", { name: tail })}
+                      tooltip={
+                        <AppTooltip label={t("sidebar.workspaces.newSessionA11y", { name: tail })} />
+                      }
+                      disabled={store.creatingSession()}
+                      onPress={() => {
+                        if (store.creatingSession()) return;
+                        void store.createSessionInWorkspace(ws.path);
+                        selectTab("chat");
+                      }}
+                      class="shrink-0 min-h-6 min-w-6 items-center justify-center rounded border border-sidebar-border bg-card px-1 py-0.5 hover:bg-sidebar-accent disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      <AppIcon name="plus" size={12} class="tint-muted-foreground" />
+                    </Button>
+                    <Button
                       testID={`ws-trust-toggle-${tail}`}
                       accessibilityLabel={
                         ws.trusted
