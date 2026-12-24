@@ -2,7 +2,7 @@
 //! `docs/specs/2026-12-22-phase4-remote-protocol-design.md` §9), with a real daemon on a real port
 //! of this computer. The device has a home of its own, as another computer has.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -636,6 +636,7 @@ async fn a_damaged_file_stays_and_does_not_use_the_link_up() {
 #[tokio::test]
 async fn only_the_user_can_read_the_files() {
     use std::os::unix::fs::PermissionsExt;
+    use std::path::Path;
     let desk = Desk::start("desk").await;
     let (laptop, _) = Laptop::paired(&desk).await;
     let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
