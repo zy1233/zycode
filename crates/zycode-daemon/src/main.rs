@@ -32,6 +32,34 @@ OPTIONS:
     -V, --version               Print version information and exit
     -h, --help                  Print this help message and exit";
 
+/// Close the console window when no other process uses it. The task that `zycode daemon
+/// install-service` makes gets such a window, and the daemon would stop when the user closes it. A
+/// daemon that a person starts in a terminal shares the console with the shell, and keeps it.
+#[cfg(windows)]
+fn close_own_console() {
+    use windows_sys::Win32::System::Console::{
+        FreeConsole, GetConsoleMode, GetConsoleProcessList, GetStdHandle, STD_ERROR_HANDLE,
+        STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, SetStdHandle,
+    };
+    let mut processes = [0_u32; 2];
+    let mut mode = 0;
+    // SAFETY: the list has room for the two ids that its length says, and `mode` lives for the
+    // calls. No other thread uses the standard handles yet: the daemon has not started.
+    unsafe {
+        if GetConsoleProcessList(processes.as_mut_ptr(), 2) != 1 {
+            return;
+        }
+        for std in [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
+            // A handle of the closed console could later name something else. A file or a pipe that
+            // the caller gave stays.
+            if GetConsoleMode(GetStdHandle(std), &raw mut mode) != 0 {
+                SetStdHandle(std, std::ptr::null_mut());
+            }
+        }
+        FreeConsole();
+    }
+}
+
 #[tokio::main]
 async fn main() -> ExitCode {
     let mut cfg = DaemonConfig::default();
@@ -128,6 +156,9 @@ async fn main() -> ExitCode {
             }
         }
     }
+
+    #[cfg(windows)]
+    close_own_console();
 
     tracing_subscriber::fmt()
         .with_env_filter(

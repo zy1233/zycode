@@ -13,6 +13,7 @@ Subcommands:
 from __future__ import annotations
 
 import argparse
+import getpass
 import json
 import os
 import shutil
@@ -166,8 +167,19 @@ def render_launchd_plist(daemon_bin: str, home: Path, *, ahp: bool = False) -> s
     )
 
 
+def _windows_user() -> str:
+    """The user as Windows names them: `DOMAIN\\user`, where the domain can be the computer."""
+    user = os.environ.get("USERNAME") or getpass.getuser()
+    domain = os.environ.get("USERDOMAIN")
+    return f"{domain}\\{user}" if domain else user
+
+
 def render_windows_task_xml(daemon_bin: str, home: Path, *, ahp: bool = False) -> str:
-    """Render Windows Task Scheduler XML (to be written as UTF-16) with `--idle-timeout-secs 0`."""
+    """Render Windows Task Scheduler XML (to be written as UTF-16) with `--idle-timeout-secs 0`.
+
+    The task belongs to the user who installs it: Windows takes a logon trigger for all users only
+    from an administrator. Without the two battery settings, it does not start on battery."""
+    user = xml_escape(_windows_user())
     args = [f'--home "{home}"', "--idle-timeout-secs 0"]
     if ahp:
         args.append("--ahp")
@@ -181,10 +193,20 @@ def render_windows_task_xml(daemon_bin: str, home: Path, *, ahp: bool = False) -
         "  <Triggers>\n"
         "    <LogonTrigger>\n"
         "      <Enabled>true</Enabled>\n"
+        f"      <UserId>{user}</UserId>\n"
         "    </LogonTrigger>\n"
         "  </Triggers>\n"
+        "  <Principals>\n"
+        '    <Principal id="Author">\n'
+        f"      <UserId>{user}</UserId>\n"
+        "      <LogonType>InteractiveToken</LogonType>\n"
+        "      <RunLevel>LeastPrivilege</RunLevel>\n"
+        "    </Principal>\n"
+        "  </Principals>\n"
         "  <Settings>\n"
         "    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>\n"
+        "    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>\n"
+        "    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>\n"
         "    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>\n"
         "    <AllowStartOnDemand>true</AllowStartOnDemand>\n"
         "    <Enabled>true</Enabled>\n"
@@ -424,17 +446,10 @@ def _cmd_install_service(args: argparse.Namespace) -> int:
         _run_best_effort(["launchctl", "bootout", f"gui/{uid}", str(target)], quiet_error=True)
         _run_best_effort(["launchctl", "bootstrap", f"gui/{uid}", str(target)])
     elif platform == "windows" and shutil.which("schtasks"):
-        _run_best_effort(
-            [
-                "schtasks",
-                "/Create",
-                "/F",
-                "/TN",
-                WINDOWS_TASK_NAME,
-                "/XML",
-                str(target),
-            ]
-        )
+        create = ["schtasks", "/Create", "/F", "/TN", WINDOWS_TASK_NAME, "/XML", str(target)]
+        if not _run_best_effort(create):
+            print("zycode daemon install-service: the service is not installed.", file=sys.stderr)
+            return 1
         # The task waits for the next login. The services of the other systems start now.
         _run_best_effort(["schtasks", "/Run", "/TN", WINDOWS_TASK_NAME])
     return 0
@@ -579,17 +594,19 @@ def _cmd_revoke(args: argparse.Namespace) -> int:
     return 0
 
 
-def _run_best_effort(cmd: list[str], *, quiet_error: bool = False) -> None:
+def _run_best_effort(cmd: list[str], *, quiet_error: bool = False) -> bool:
+    """Run *cmd* and say what went wrong. True: it worked."""
     try:
         proc = subprocess.run(cmd, check=False, capture_output=True, text=True)
     except OSError as exc:
         if not quiet_error:
             print(f"note: failed to run {' '.join(cmd)}: {exc}", file=sys.stderr)
-        return
+        return False
     if proc.returncode != 0 and not quiet_error:
         detail = (proc.stderr or proc.stdout).strip()
         if detail:
             print(f"note: {' '.join(cmd)}: {detail}", file=sys.stderr)
+    return proc.returncode == 0
 
 
 def build_daemon_parser() -> argparse.ArgumentParser:

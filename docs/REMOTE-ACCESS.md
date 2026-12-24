@@ -27,6 +27,8 @@ You need:
   sudo ln -sf /usr/local/lib/zycode/zycode-agent /usr/local/bin/zycode
   ```
 
+The two computers can have different systems. **On Windows**, open PowerShell in the folder of the bundle. Write `.\zycode-agent.exe` where this page has `zycode`, and `.\zypi.exe` where it has `zypi`. `~/.zycode` is `%USERPROFILE%\.zycode`.
+
 ## 1. Choose the network
 
 | Network | Use it when | Address of the desk |
@@ -40,7 +42,7 @@ The daemon listens on one address. If you connect from home and from other place
 ### Tailscale
 
 1. [Install Tailscale](https://tailscale.com/download) on both computers, and log in to the same account.
-2. On the desk, run `tailscale ip -4`. Write the address down.
+2. On the desk, run `tailscale ip -4`. Write the address down. The Tailscale app shows it too.
 3. On the laptop, run `tailscale ping <address>`. It must get an answer.
 
 The default policy of Tailscale lets all devices of your account connect to each other. If other people use your Tailscale network, limit who can reach the port in the [policy file](https://tailscale.com/docs/reference/syntax/policy-file). This grant lets each person reach only their own devices. Rules add up, so remove the wider rules, and add grants for the other programs that you use:
@@ -140,7 +142,7 @@ Other people in this network can reach the port too. They cannot use the daemon 
 
    `stop` ends a daemon that runs already. If a turn runs, it refuses: wait for the end of the turn, and run it again.
 
-   - On Linux, the service starts when you log in. For a desk where nobody logs in, run `loginctl enable-linger` one time.
+   - The service starts when you log in. For a Linux desk where nobody logs in, run `loginctl enable-linger` one time.
    - Without a service, run `zypi attach` on the desk one time after each start of the computer. With `[daemon.remote]`, the daemon then goes on after you quit.
 
 4. Look at the state:
@@ -170,7 +172,15 @@ You can skip this step if the desk has no firewall. Open the port only for the n
 | WireGuard | `sudo ufw allow in on wg0 to any port 47800 proto tcp` |
 | Local network | `sudo ufw allow from 192.168.1.0/24 to any port 47800 proto tcp` |
 
-On macOS and Windows, the system can ask if `zycode-daemon` may accept connections. Allow it for private networks only.
+On macOS, the system can ask if `zycode-daemon` may accept connections. Allow it.
+
+On Windows, open PowerShell as an administrator and make a rule. This one is for Tailscale:
+
+```powershell
+New-NetFirewallRule -DisplayName "zycode remote access" -Direction Inbound -Action Allow -Protocol TCP -LocalPort 47800 -RemoteAddress 100.64.0.0/10
+```
+
+For WireGuard, the last value is the network of the tunnel, for example `10.8.0.0/24`. For the local network, it is `LocalSubnet`. Windows can also ask by itself if `zycode-daemon` may accept connections. If you cancel that question, Windows makes a rule that blocks the program, and that rule wins: remove it in "Windows Defender Firewall with Advanced Security", "Inbound Rules".
 
 ## 4. Pair the laptop
 
@@ -184,7 +194,7 @@ On macOS and Windows, the system can ask if `zycode-daemon` may accept connectio
 
 2. Send the link to the laptop in a safe way, for example with your password manager. **The link is a secret:** who uses it first can run commands on the desk. It works one time, for 10 minutes. A new link replaces the one before it.
 
-3. On the laptop, use the link. Put it in quotes, because it has `&` in it. `--cwd` is a folder on the desk:
+3. On the laptop, use the link. Put it in quotes, because it has `&` in it. `--cwd` is a folder on the desk, written as the desk writes it. For a Windows desk, that is for example `'C:\Users\you\project'`:
 
    ```bash
    zypi attach --pair '<link>' --cwd /home/you/project

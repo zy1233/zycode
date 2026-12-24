@@ -12586,6 +12586,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "uuid",
+ "windows-sys 0.61.2",
  "zycode-ahp",
  "zycode-pi-protocol",
  "zycode-remote",

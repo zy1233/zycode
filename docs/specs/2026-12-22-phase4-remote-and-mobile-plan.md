@@ -119,7 +119,7 @@ M4.4 与 M4.1 至 M4.3 可以并行。
 | C2 | `zycode-client` 加远程连接：地址加 daemon 的公钥。远程连接不会启动 daemon。**代码已合并（#274）。** 也包括设备一侧的配对，因为没有配对就没有公钥。做法见[协议设计](2026-12-22-phase4-remote-protocol-design.md) §4“设备一侧” | 公钥不符时拒绝连接 |
 | C3 | `zypi attach --remote <电脑名>`（Q7），以及在 `zypi` 里用链接配对的命令 `zypi attach --pair <链接>`。网络断开、但是没有关闭消息时，`zypi` 也要及时发现（C2 没有做）。远程连接不能用的功能（删除会话、`/context`）显示原因。**代码已合并（#274）。** 做法见[协议设计](2026-12-22-phase4-remote-protocol-design.md) §4“`zypi attach --remote`”与 §5 | PTY 测试（`scripts/tui_pty/remote_probe.py`）：远程连接上完成一轮对话、一次审批、一次断线重连 |
 | C4 | 经过真实 socket 的 RM-1 测试：断线期间注入超过 2,500 条事件、一个审批、一个 `steer`。**代码已合并（#274）。** 也包括一个随机测试，它比较 daemon 与客户端各自算出的状态；写测试时找到的三处不一致已修正。做法见[协议设计](2026-12-22-phase4-remote-protocol-design.md) §4“断线后恢复状态” | 重连得到 `gap: true`；状态与全程在线的客户端逐字段一致；审批不遗漏、不重复 |
-| C5 | 用户文档：局域网与 Tailscale 或 WireGuard 的步骤。**文档已合并（#274）：[`docs/REMOTE-ACCESS.md`](../REMOTE-ACCESS.md)。退出条件还没有满足。** WireGuard 与局域网的步骤在 Linux 上走过：一台机器上两个独立的网络与主机名，真实的 WireGuard 隧道（用户态的 `wireguard-go`）、`ufw` 与 systemd 用户服务，模拟的模型。Tailscale 的步骤只来自它的文档。命令、配置与错误文字由 `scripts/tests/test_remote_access_doc.py` 检查 | 在两台真实机器上走一遍（等用户） |
+| C5 | 用户文档：局域网与 Tailscale 或 WireGuard 的步骤。**文档已合并（#274）：[`docs/REMOTE-ACCESS.md`](../REMOTE-ACCESS.md)。退出条件还没有满足。** WireGuard 与局域网的步骤在 Linux 上走过：一台机器上两个独立的网络与主机名，真实的 WireGuard 隧道（用户态的 `wireguard-go`）、`ufw` 与 systemd 用户服务，模拟的模型。Tailscale 的步骤只来自它的文档。命令、配置与错误文字由 `scripts/tests/test_remote_access_doc.py` 检查 | 在两台真实机器上走一遍（等用户；一台 Windows，一台 Mac：用户，2026-12-24）。为此先修正了 Windows 的服务：普通用户不能安装，用电池时不启动，daemon 有一个窗口 |
 
 ### M4.3 中继
 

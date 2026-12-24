@@ -121,7 +121,7 @@ jobs:
       - name: Install packages (dev)
         shell: bash
         run: pip install -e ".[dev]" -e "./packages/pi-agent-harness" -e "./packages/pi-agent-cli" -e "./packages/pi-web-access" -e "./packages/pi-goal-x" -e "./packages/pi-dynamic-workflows" -e "./packages/pi-mcp" -e "./packages/pi-codemode" -e "./packages/pi-computer-use" -e "./packages/pi-chat-gateway[feishu,slack,wecom]"
-      - name: Tests of the sandbox, the terminal login, the providers, the session lock, the chat gateway
+      - name: Tests of the sandbox, the terminal login, the providers, the session lock, the service, the chat gateway
         shell: bash
         run: >-
           python -m pytest -v -p no:cacheprovider
@@ -132,6 +132,7 @@ jobs:
           packages/pi-agent-harness/tests/test_session_single_writer.py
           packages/pi-agent-harness/tests/test_harness_head_lines.py
           packages/pi-agent-cli/tests/test_acp_single_writer.py
+          packages/pi-agent-cli/tests/test_daemon_cli_and_compact.py
           packages/pi-chat-gateway/tests
 
   build:
