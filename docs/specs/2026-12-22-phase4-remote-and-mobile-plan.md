@@ -1,6 +1,6 @@
 # Phase 4：远程连接与移动端 App（执行计划草稿）
 
-> **状态**（2026-12-24）：草稿。§2 的 8 个问题中，用户已定 Q1、Q2、Q3、Q6、Q7；Q4、Q5、Q8 待定。交付 3（`zypi attach`，本机）已在 1.8.0 发布；M4.0 的代码全部合并（A6 #253，A3 与 A4 #255，A5 #259）；M4.1（B1 至 B4）与 M4.2 的 C1 在 1.10.0 发布之后合并（#265，2026-12-24）；C2 至 C5 已写好（分支 `claude/phase4-c2`，未合并），C5 的两台真实机器的检查没有做；其余没有代码。A4 与 A5 的手工检查没有做。协议与威胁清单见[协议设计](2026-12-22-phase4-remote-protocol-design.md)，其中的配对与威胁清单用户已确认（2026-12-23）。
+> **状态**（2026-12-24）：草稿。§2 的 8 个问题中，用户已定 Q1、Q2、Q3、Q6、Q7、Q8；Q4、Q5 待定。交付 3（`zypi attach`，本机）已在 1.8.0 发布；M4.0 的代码全部合并（A6 #253，A3 与 A4 #255，A5 #259）；M4.1（B1 至 B4）与 M4.2 的 C1 在 1.10.0 发布之后合并（#265，2026-12-24）；C2 至 C5 也已合并（#274，2026-12-24），C5 的两台真实机器的检查没有做；其余没有代码。A4 与 A5 的手工检查没有做。协议与威胁清单见[协议设计](2026-12-22-phase4-remote-protocol-design.md)，其中的配对与威胁清单用户已确认（2026-12-23）。
 >
 > 来源：[路线图](2026-11-25-zycode-refactor-and-roadmap.md) §3.2、§3.3.3、§5.2 Phase 4；[2026-11-28 审计](../AUDIT/AUDIT-ROADMAP-2026-11-28.md) RM-11、RM-17、RM-19；[聊天网关设计](2026-11-28-chat-gateway-design.md) CG-D7、§13。代码的事实读自 `main` `172aefa`。
 
@@ -54,7 +54,7 @@
 | Q5 | 推送写什么 | **待定。推荐：固定文字"zycode：有一个审批在等待"**，不含仓库名、命令与会话标题 | 含仓库名：更好认，但 Apple 与 Google 能看到 | M4.6 之前 |
 | Q6 | "E2EE 安全审计通过"怎样算 | **已定，安全审计最简化，以后有需要再专门加固（用户，2026-12-22）**。实现者的理解：威胁清单加每一项的自动测试；不做独立审查；文档写"没有做过独立的安全审计"（[协议设计](2026-12-22-phase4-remote-protocol-design.md) §9） | 没有选：独立审查；付费的外部审计 | — |
 | Q7 | `zypi attach --remote` 是否加进 Phase 4（路线图没有写） | **已定，加入（用户，2026-12-22）**。它是通道的第一个客户端，也让用户在另一台电脑上接着用同一个会话 | — | — |
-| Q8 | 远程客户端能不能回答表单问题（`ask_user_question`；这个工具比远程规则晚，所以规则没有写到它） | **待定。推荐：能。** 远程客户端已经能批准工具调用，回答一个问题的权限更小。手机不能回答时，agent 会一直等电脑 | 不能（现在的做法）：daemon 拒绝，`zypi` 说明在哪台电脑上回答 | E2（M4.5）之前 |
+| Q8 | 远程客户端能不能回答表单问题（`ask_user_question`；这个工具比远程规则晚，所以规则没有写到它） | **已定，能（用户，2026-12-24）。** 远程客户端已经能批准工具调用，回答一个问题的权限更小。手机不能回答时，agent 会一直等电脑。代码：daemon 对远程客户端开放 `zycode/daemon/capabilities`、`zycode/question/list` 与 `zycode/question/respond`，`zypi attach --remote` 显示表单。聊天网关也是远程客户端，但是它不使用这三个方法 | 不能：daemon 拒绝，`zypi` 说明在哪台电脑上回答（C3 与 C4 的做法） | E2（M4.5）之前 |
 
 不需要再决定：手机的权限沿用 2026-12-10 的规则（§1.1 第一行）。`[daemon] remote_always_approve` 打开时，手机也能进入 `always-approve`。
 
@@ -116,10 +116,10 @@ M4.4 与 M4.1 至 M4.3 可以并行。
 | 步 | 内容 | 退出条件 |
 |---|---|---|
 | C1 | daemon 的远程监听口，默认关闭。`agent.toml` 的 `[daemon.remote]` 打开它，并写明绑定的地址。打开时，daemon 不因空闲退出。现有的本机端口与规则不变。同时加 CLI 与桌面设置页的配对入口（从 B3 移来）。**代码已合并（#265）。** 做法见[协议设计](2026-12-22-phase4-remote-protocol-design.md) §4 与 §6。没有做二维码：C2 与 C3 的客户端是 `zypi`，粘贴链接就够；二维码移到 S4 | 没有配置时，daemon 只监听 `127.0.0.1`；未配对的连接在握手阶段被关闭；握手有超时与并发上限；长时间不读数据的连接被关闭（写超时） |
-| C2 | `zycode-client` 加远程连接：地址加 daemon 的公钥。远程连接不会启动 daemon。**代码已写好（分支 `claude/phase4-c2`，未合并）。** 也包括设备一侧的配对，因为没有配对就没有公钥。做法见[协议设计](2026-12-22-phase4-remote-protocol-design.md) §4“设备一侧” | 公钥不符时拒绝连接 |
-| C3 | `zypi attach --remote <电脑名>`（Q7），以及在 `zypi` 里用链接配对的命令 `zypi attach --pair <链接>`。网络断开、但是没有关闭消息时，`zypi` 也要及时发现（C2 没有做）。远程连接不能用的功能（删除会话、`/context`）显示原因。**代码已写好（分支 `claude/phase4-c2`，未合并）。** 做法见[协议设计](2026-12-22-phase4-remote-protocol-design.md) §4“`zypi attach --remote`”与 §5 | PTY 测试（`scripts/tui_pty/remote_probe.py`）：远程连接上完成一轮对话、一次审批、一次断线重连 |
-| C4 | 经过真实 socket 的 RM-1 测试：断线期间注入超过 2,500 条事件、一个审批、一个 `steer`。**代码已写好（分支 `claude/phase4-c2`，未合并）。** 也包括一个随机测试，它比较 daemon 与客户端各自算出的状态；写测试时找到的三处不一致已修正。做法见[协议设计](2026-12-22-phase4-remote-protocol-design.md) §4“断线后恢复状态” | 重连得到 `gap: true`；状态与全程在线的客户端逐字段一致；审批不遗漏、不重复 |
-| C5 | 用户文档：局域网与 Tailscale 或 WireGuard 的步骤。**文档已写好（分支 `claude/phase4-c2`，未合并）：[`docs/REMOTE-ACCESS.md`](../REMOTE-ACCESS.md)。退出条件还没有满足。** WireGuard 与局域网的步骤在 Linux 上走过：一台机器上两个独立的网络与主机名，真实的 WireGuard 隧道（用户态的 `wireguard-go`）、`ufw` 与 systemd 用户服务，模拟的模型。Tailscale 的步骤只来自它的文档。命令、配置与错误文字由 `scripts/tests/test_remote_access_doc.py` 检查 | 在两台真实机器上走一遍（等用户） |
+| C2 | `zycode-client` 加远程连接：地址加 daemon 的公钥。远程连接不会启动 daemon。**代码已合并（#274）。** 也包括设备一侧的配对，因为没有配对就没有公钥。做法见[协议设计](2026-12-22-phase4-remote-protocol-design.md) §4“设备一侧” | 公钥不符时拒绝连接 |
+| C3 | `zypi attach --remote <电脑名>`（Q7），以及在 `zypi` 里用链接配对的命令 `zypi attach --pair <链接>`。网络断开、但是没有关闭消息时，`zypi` 也要及时发现（C2 没有做）。远程连接不能用的功能（删除会话、`/context`）显示原因。**代码已合并（#274）。** 做法见[协议设计](2026-12-22-phase4-remote-protocol-design.md) §4“`zypi attach --remote`”与 §5 | PTY 测试（`scripts/tui_pty/remote_probe.py`）：远程连接上完成一轮对话、一次审批、一次断线重连 |
+| C4 | 经过真实 socket 的 RM-1 测试：断线期间注入超过 2,500 条事件、一个审批、一个 `steer`。**代码已合并（#274）。** 也包括一个随机测试，它比较 daemon 与客户端各自算出的状态；写测试时找到的三处不一致已修正。做法见[协议设计](2026-12-22-phase4-remote-protocol-design.md) §4“断线后恢复状态” | 重连得到 `gap: true`；状态与全程在线的客户端逐字段一致；审批不遗漏、不重复 |
+| C5 | 用户文档：局域网与 Tailscale 或 WireGuard 的步骤。**文档已合并（#274）：[`docs/REMOTE-ACCESS.md`](../REMOTE-ACCESS.md)。退出条件还没有满足。** WireGuard 与局域网的步骤在 Linux 上走过：一台机器上两个独立的网络与主机名，真实的 WireGuard 隧道（用户态的 `wireguard-go`）、`ufw` 与 systemd 用户服务，模拟的模型。Tailscale 的步骤只来自它的文档。命令、配置与错误文字由 `scripts/tests/test_remote_access_doc.py` 检查 | 在两台真实机器上走一遍（等用户） |
 
 ### M4.3 中继
 

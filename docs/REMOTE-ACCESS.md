@@ -202,8 +202,8 @@ The desk then says `Paired:` and the name of the laptop. `zypi` opens a session 
 
 `desk` is the host name of the other computer. The status bar shows it with the folder.
 
-- **You can close the laptop.** The session goes on. When the agent asks for an approval, it waits.
-- **When the network goes away**, `zypi` says so after 25 seconds at the most, and connects again by itself. If you answer an approval in this time, the answer goes to the desk later, and the command runs one time.
+- **You can close the laptop.** The session goes on. When the agent asks for an approval, it waits. A question with options needs a `zypi` or a desktop app that shows the session. Without one, the agent is told to ask in plain text, and does not wait.
+- **When the network goes away**, `zypi` says so after 25 seconds at the most, and connects again by itself. If you answer an approval or a question in this time, the answer goes to the desk later. An approved command runs one time.
 - **`/resume` also lists the saved sessions of a plain `zypi`** on the desk. Quit that `zypi` before you open its session from the laptop: it does not run in the daemon, so it does not show what you do from the laptop.
 
 ### What the laptop cannot do
@@ -213,7 +213,6 @@ The desk then says `Paired:` and the name of the laptop. `zypi` opens a session 
 | Not possible from the laptop | What to do |
 |---|---|
 | Say if you trust a project | Answer on the desk: `zypi attach <session id>` |
-| Answer a form with questions of the agent | The same |
 | `Allow always` for a tool call | Allow each call, or select it on the desk |
 | Always-approve | Set `remote_always_approve = true` in `[daemon]` of the desk's `agent.toml`, and start the daemon again. Read the warning at the top of this page first |
 | Turn on Plan mode | Do it on the desk |
