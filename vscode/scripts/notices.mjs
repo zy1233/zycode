@@ -1,11 +1,11 @@
 // Writes THIRD-PARTY-NOTICES: part 1 is the Python distributions in the agent binary, part 2 the
-// npm packages that esbuild bundled into dist/, part 3 the fonts, and part 4 (when a daemon is
-// pinned, decision D8) the Rust crates in zycode-daemon. See docs/specs/2026-11-04-vscode-extension-design.md, section 11.
+// npm packages that esbuild bundled into dist/, part 3 the fonts, and part 4 the Rust crates in the
+// Rust programs that are pinned: zycode-daemon (decision D8) and pi-rust. See docs/specs/2026-11-04-vscode-extension-design.md, section 11.
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
-import { CACHE_DIR, REPO_ROOT, ROOT, loadAssets, readJson } from "./lib.mjs";
+import { CACHE_DIR, EXTRA_PROGRAMS, REPO_ROOT, ROOT, loadAssets, readJson } from "./lib.mjs";
 
 // Distributions whose license text is not in their metadata. Each one was read by a person.
 // name (lower case) -> reviewed license. A distribution that is "UNKNOWN" and not here fails the build.
@@ -120,13 +120,22 @@ export function daemonCrates(metadata, rootName = "zycode-daemon") {
     .sort((a, b) => a.name.localeCompare(b.name) || a.version.localeCompare(b.version));
 }
 
-function rustCrates() {
+/** The workspace crate of each Rust program that a VSIX can have. */
+const RUST_PROGRAM_CRATES = { daemon: "zycode-daemon", rust: "zycode-pi" };
+
+function rustCrates(pins) {
   const json = execFileSync(
     "cargo",
     ["metadata", "--format-version", "1", "--locked", "--manifest-path", path.join(REPO_ROOT, "crates", "Cargo.toml")],
     { encoding: "utf8", maxBuffer: 256 * 1024 * 1024 },
   );
-  return daemonCrates(JSON.parse(json)).map((crate) => ({
+  const metadata = JSON.parse(json);
+  const crates = new Map();
+  for (const pin of pins) {
+    for (const crate of daemonCrates(metadata, RUST_PROGRAM_CRATES[pin])) crates.set(`${crate.name} ${crate.version}`, crate);
+  }
+  const sorted = [...crates.values()].sort((a, b) => a.name.localeCompare(b.name) || a.version.localeCompare(b.version));
+  return sorted.map((crate) => ({
     ...crate,
     files: readdirSync(crate.dir)
       .filter((f) => /^(licen[cs]e|copying|notice)/i.test(f))
@@ -158,8 +167,9 @@ export function buildNotices() {
   const assets = loadAssets();
   const python = pythonDistributions(assets);
   const npm = npmPackages();
-  const withDaemon = Object.values(assets.targets).some((target) => target.daemon);
-  const rust = withDaemon ? rustCrates() : [];
+  const pins = EXTRA_PROGRAMS.filter(({ pin }) => Object.values(assets.targets).some((target) => target[pin]));
+  const rust = pins.length > 0 ? rustCrates(pins.map(({ pin }) => pin)) : [];
+  const rustPrograms = pins.map(({ name }) => `${name} ${assets.version}`).join(" and ");
   const unknown = [...python, ...npm, ...rust].filter((d) => d.license === "UNKNOWN" && !REVIEWED_LICENSES[d.name.toLowerCase()]);
   if (unknown.length > 0) {
     throw new Error(`license is UNKNOWN for: ${unknown.map((d) => d.name).join(", ")}. Review each one and add it to REVIEWED_LICENSES in scripts/notices.mjs.`);
@@ -198,11 +208,11 @@ export function buildNotices() {
       "",
       readFileSync(path.join(ROOT, "media", "fonts", font.license), "utf8").trimEnd(),
     ]),
-    ...(withDaemon
+    ...(pins.length > 0
       ? [
           "",
           rule,
-          `PART 4. The daemon program in bin/ (zycode-daemon ${assets.version}, a Rust build), for the Agents window`,
+          `PART 4. The Rust programs in bin/ (${rustPrograms})`,
           rule,
           "",
           "The list is made from Cargo.lock of this repository at packaging time; package from the release tag.",

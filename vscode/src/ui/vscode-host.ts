@@ -13,6 +13,7 @@ import {
   type Settings,
   type SetupTerminalRequest,
 } from "../core/host.js";
+import { sameLocalPage, type AppPage } from "../core/mcp-app.js";
 import { normalizeRelativePath, type RankedMention } from "../core/mentions.js";
 import type { ChatFontName, PermissionModeName } from "../core/protocol.js";
 import { WorkspaceMentions } from "./workspace-mentions.js";
@@ -93,12 +94,41 @@ export class VsCodeHost implements Host, vscode.Disposable {
     return {
       agentPath: config.get<string>("agentPath", ""),
       agentArgs: config.get<string[]>("agentArgs", []).filter((arg) => typeof arg === "string"),
+      engine: config.get<string>("engine", "python") === "rust" ? "rust" : "python",
       permissionMode,
       showThinking: config.get<boolean>("showThinking", true),
       chatFont: (config.get<string>("chatFont", "zycode") === "editor" ? "editor" : "zycode") as ChatFontName,
       mcpServers: parseMcpServers(config.get<unknown>("mcpServers", [])),
       ...(computerUse ? { computerUse } : {}),
     };
+  }
+
+  get language(): string {
+    return vscode.env.language;
+  }
+
+  /**
+   * The engine serves the page on 127.0.0.1 of the machine where it runs. In a remote window
+   * (Remote-SSH, WSL, a container) `asExternalUri` makes VS Code forward the two ports. The page
+   * checks the address that it is asked for, so it works only when VS Code gives it the same ports
+   * on this side (it does when they are free).
+   */
+  async reachPage(page: AppPage): Promise<string | undefined> {
+    if (vscode.env.uiKind === vscode.UIKind.Web) {
+      return "VS Code in a browser cannot show the page. Use VS Code on the desktop.";
+    }
+    if (vscode.env.remoteName === undefined) return undefined;
+    for (const url of [page.url, page.appUrl]) {
+      const outside = await vscode.env.asExternalUri(vscode.Uri.parse(new URL(url).origin, true));
+      if (!sameLocalPage(url, outside.toString(true))) {
+        return "VS Code could not forward the page of the remote machine to the same port here. Close the page and open it again.";
+      }
+    }
+    return undefined;
+  }
+
+  async openExternal(url: string): Promise<boolean> {
+    return vscode.env.openExternal(vscode.Uri.parse(url, true));
   }
 
   isTrusted(): boolean {

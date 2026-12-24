@@ -49,6 +49,7 @@ import {
 } from "../core/protocol.js";
 import { autoModeNoticeTitle, describeContext, folderName, formatCost, formatDuration } from "../core/status-row.js";
 import { throttle, type Scheduler, type Throttled } from "../core/throttle.js";
+import { pageKey, parsePageMessage } from "../core/mcp-app.js";
 import { checklistMark, type ResultBlockView } from "../core/tool-blocks.js";
 import { progressRows, progressSummary } from "../core/tool-progress.js";
 import { copyButton, el, highlightedText, renderBlocks } from "./dom.js";
@@ -270,6 +271,11 @@ type ToolEntry = {
   call: ToolCallView;
   /** The card of a sub-agent tool (X14), above the output; only in the page while there is one. */
   progressEl: HTMLElement;
+  /** The page of an MCP tool (X17), under the output; only in the page while the call has one. */
+  appEl: HTMLElement;
+  appBtn: HTMLButtonElement;
+  appError: HTMLElement;
+  appFrame: HTMLIFrameElement | undefined;
   drawnProgress: string;
   drawnOutput: string;
   drawOutput: Throttled;
@@ -1412,6 +1418,10 @@ function createToolEntry(call: ToolCallView): ToolEntry {
     openFilePath: undefined,
     call,
     progressEl: el("div", { class: "tool-progress" }),
+    appEl: el("div", { class: "tool-app" }),
+    appBtn: button("Open page", () => toggleApp(entry), "secondary"),
+    appError: el("div", { class: "tool-app-error" }),
+    appFrame: undefined,
     drawnProgress: "",
     drawnOutput: "",
     drawOutput: throttle(() => drawToolOutput(entry), DRAW_INTERVAL_MS, scheduler),
@@ -1429,6 +1439,87 @@ function createToolEntry(call: ToolCallView): ToolEntry {
 
   return entry;
 }
+
+// ----- the pages of MCP tools (X17). The frame shows the agent's page on 127.0.0.1, which frames the
+// page of the MCP server. Only the agent's page is heard: its origin and its key are checked.
+
+/** `light` or `dark`, from the class that VS Code gives the body. */
+function pageTheme(): "light" | "dark" {
+  const classes = document.body.classList;
+  return classes.contains("vscode-light") || classes.contains("vscode-high-contrast-light") ? "light" : "dark";
+}
+
+function toggleApp(entry: ToolEntry): void {
+  entry.appError.remove();
+  if (entry.appFrame) {
+    closeAppFrame(entry);
+    send({ type: "closeApp", toolCallId: entry.id });
+    return;
+  }
+  entry.appBtn.disabled = true;
+  send({ type: "openApp", toolCallId: entry.id, theme: pageTheme() });
+}
+
+function openAppFrame(entry: ToolEntry, url: string, border: boolean): void {
+  entry.appBtn.disabled = false;
+  if (pageKey(url) === undefined) return;
+  closeAppFrame(entry);
+  const frame = document.createElement("iframe");
+  frame.className = border ? "tool-app-frame bordered" : "tool-app-frame";
+  frame.title = `Page of ${entry.call.app?.tool ?? entry.call.title}`;
+  // The agent's page has its own policy and puts the page of the server in a sandbox of its own.
+  // This one takes away what neither needs: windows, downloads and the address of the view.
+  frame.setAttribute("sandbox", "allow-scripts allow-same-origin allow-forms");
+  frame.setAttribute("referrerpolicy", "no-referrer");
+  frame.src = url;
+  entry.appFrame = frame;
+  entry.appEl.append(frame);
+  entry.appBtn.textContent = "Close page";
+  scrollToEnd();
+}
+
+function closeAppFrame(entry: ToolEntry, error?: string): void {
+  entry.appBtn.disabled = false;
+  entry.appFrame?.remove();
+  entry.appFrame = undefined;
+  entry.appBtn.textContent = "Open page";
+  if (error !== undefined) {
+    entry.appError.textContent = error;
+    entry.appEl.append(entry.appError);
+  }
+}
+
+/** Tells the agent's page something. The key shows it that this view is the one that opened it. */
+function tellPage(entry: ToolEntry, message: Record<string, unknown>): void {
+  const url = entry.appFrame?.src ?? "";
+  const key = pageKey(url);
+  if (key === undefined) return;
+  entry.appFrame?.contentWindow?.postMessage({ key, ...message }, new URL(url).origin);
+}
+
+/** A message from inside a frame of this view. A page that is not the agent's own is not heard. */
+function onFrameMessage(event: MessageEvent<unknown>): void {
+  for (const entry of toolEntries.values()) {
+    const frame = entry.appFrame;
+    if (!frame || event.source !== frame.contentWindow || event.origin !== new URL(frame.src).origin) continue;
+    const message = parsePageMessage(event.data, pageKey(frame.src) ?? "");
+    if (message?.type === "size") {
+      frame.style.height = `${message.height}px`;
+      scrollToEnd();
+    } else if (message?.type === "open-link") {
+      send({ type: "appLink", toolCallId: entry.id, link: message.link, url: message.url });
+    }
+    return;
+  }
+}
+
+let shownTheme = pageTheme();
+new MutationObserver(() => {
+  const theme = pageTheme();
+  if (theme === shownTheme) return;
+  shownTheme = theme;
+  for (const entry of toolEntries.values()) tellPage(entry, { type: "theme", theme });
+}).observe(document.body, { attributes: true, attributeFilter: ["class"] });
 
 function syncToolOutputState(entry: ToolEntry, body: string, hasOutput: boolean): void {
   if (hasOutput) {
@@ -1502,6 +1593,12 @@ function upsertTool(call: ToolCallView): void {
     if (!entry.diffWrap.isConnected) entry.root.append(entry.diffWrap);
   } else if (entry.diffWrap.isConnected) {
     entry.diffWrap.remove();
+  }
+
+  if (call.app && !entry.appEl.isConnected) {
+    entry.appBtn.title = `Page of ${call.app.tool}, from the MCP server ${call.app.server}`;
+    entry.appEl.append(entry.appBtn);
+    entry.root.append(entry.appEl);
   }
 
   if (call.status === "completed" || call.status === "failed") {
@@ -1916,6 +2013,21 @@ function onHostMessage(message: HostMessage): void {
     case "contextCard":
       addContextCard(message.id, message.card);
       break;
+    case "appOpened": {
+      const entry = toolEntries.get(message.toolCallId);
+      if (entry) openAppFrame(entry, message.url, message.prefersBorder !== false);
+      return;
+    }
+    case "appClosed": {
+      const entry = toolEntries.get(message.toolCallId);
+      if (entry) closeAppFrame(entry, message.error);
+      return;
+    }
+    case "appLinkAnswer": {
+      const entry = toolEntries.get(message.toolCallId);
+      if (entry) tellPage(entry, { type: "link-answer", link: message.link, opened: message.opened });
+      return;
+    }
     case "turnEnd":
       finishAllStreamingThoughts();
       for (const entry of messageEls.values()) {
@@ -2937,7 +3049,13 @@ transcript.addEventListener("click", (event) => {
   handleMarkdownContainerClick(event);
 });
 
-window.addEventListener("message", (event: MessageEvent<HostMessage>) => onHostMessage(event.data));
+window.addEventListener("message", (event: MessageEvent<unknown>) => {
+  // VS Code posts from the page around this one. The page of an MCP server is two frames down and
+  // can post here too: it must not pass for the extension.
+  const { source } = event;
+  if (source === null || source === window || source === window.parent) onHostMessage(event.data as HostMessage);
+  else onFrameMessage(event);
+});
 const restored = loadPersistedState();
 if (restored) {
   input.value = restored.draft;

@@ -49,6 +49,23 @@ describe("resolveAgentCommand", () => {
     expect(result.ok).toBe(true);
   });
 
+  it("takes the bundled Rust agent when the engine is rust, and the setting before it", () => {
+    const rust = { ...base, engine: "rust" as const, exists: () => true };
+    expect(resolveAgentCommand(rust)).toEqual({
+      ok: true,
+      command: { command: "/ext/bin/pi-rust", args: [], source: "bundled", engine: "rust" },
+    });
+    expect(resolveAgentCommand({ ...rust, engine: "python" })).toMatchObject({ command: { command: "/ext/bin/zycode-agent" } });
+    expect(resolveAgentCommand({ ...rust, agentPath: "python" })).toMatchObject({ command: { command: "python", source: "setting" } });
+    expect(bundledBinaryName("win32", "rust")).toBe("pi-rust.exe");
+  });
+
+  it("does not run the Python agent in place of a Rust agent that is not there", () => {
+    const result = resolveAgentCommand({ ...base, engine: "rust", exists: (file) => file === "/ext/bin/zycode-agent" });
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.reason).toContain("zycode.engine");
+  });
+
   it("says what to do when nothing is available", () => {
     const result = resolveAgentCommand(base);
     expect(result.ok).toBe(false);

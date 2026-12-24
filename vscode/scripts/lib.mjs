@@ -24,6 +24,27 @@ export const DAEMON_RELEASE_ASSETS = {
 /** The daemon of this release and those before it serve no AHP, so a VSIX does not bundle them. */
 export const LAST_DAEMON_WITHOUT_AHP = "1.3.0";
 
+/** The `pi-rust` asset of a release for each target: the agent of `zycode.engine = rust`. */
+export const RUST_AGENT_RELEASE_ASSETS = {
+  "linux-x64": "pi-rust-linux-x86_64",
+  "linux-arm64": "pi-rust-linux-aarch64",
+  "darwin-arm64": "pi-rust-macos-arm64",
+  "darwin-x64": "pi-rust-macos-x86_64",
+  "win32-x64": "pi-rust-windows-x86_64.exe",
+};
+
+/** A VSIX bundles `pi-rust` from the release after this one (decision of 2026-12-24). */
+export const LAST_RELEASE_WITHOUT_RUST_AGENT = "1.10.0";
+
+/**
+ * The programs of a target besides the agent, each one a release asset that is the program itself.
+ * `pin` is the key in agent-assets.json, `after` the last release that has no such pin.
+ */
+export const EXTRA_PROGRAMS = [
+  { pin: "daemon", name: "zycode-daemon", assets: DAEMON_RELEASE_ASSETS, after: LAST_DAEMON_WITHOUT_AHP },
+  { pin: "rust", name: "pi-rust", assets: RUST_AGENT_RELEASE_ASSETS, after: LAST_RELEASE_WITHOUT_RUST_AGENT },
+];
+
 /** The proposed API of `vscode.chat.registerRemoteAgentHost` (Agents window, Path B). */
 export const REMOTE_AGENT_HOST_PROPOSAL = "remoteAgentHost";
 

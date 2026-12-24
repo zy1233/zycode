@@ -2856,4 +2856,58 @@ describe.skipIf(!chrome || !built)("webview: P1 images, insertMention, saveAll, 
     });
     expect((out.afterPaste as { size: number }).size).toBeLessThan(2_100_000);
   });
+
+  it("shows the page of an MCP tool in a frame, and hears only the agent's page", () => {
+    const url = `http://127.0.0.1:4001/${"a".repeat(64)}/`;
+    const out = run(`${state}
+      state({});
+      const call = { id: "t1", title: "mock: chart", kind: "other", status: "completed", text: "3 points", app: { server: "mock", tool: "chart" } };
+      host({ type: "toolCall", toolCall: { ...call, app: undefined } });
+      const before = document.querySelectorAll(".tool-app").length;
+      host({ type: "toolCall", toolCall: call });
+      const btn = document.querySelector(".tool-app button");
+      btn.click();
+      const opening = btn.disabled;
+      host({ type: "appOpened", toolCallId: "t1", url: "https://evil.example/", prefersBorder: true });
+      const evil = document.querySelectorAll(".tool-app iframe").length;
+      host({ type: "appOpened", toolCallId: "t1", url: ${lit(url)}, prefersBorder: true });
+      const frame = document.querySelector(".tool-app iframe");
+      const origin = "http://127.0.0.1:4001";
+      const from = (source, message, at = origin) => window.dispatchEvent(new MessageEvent("message", { source, origin: at, data: message }));
+      const page = (message) => JSON.stringify({ key: "a".repeat(64), ...message });
+      from(frame.contentWindow, page({ type: "size", height: 321 }));
+      const height = frame.style.height;
+      from(frame.contentWindow, JSON.stringify({ key: "b".repeat(64), type: "size", height: 500 }));
+      from(frame.contentWindow, page({ type: "size", height: 500 }), "http://127.0.0.1:4002");
+      from(frame.contentWindow, page({ type: "open-link", link: 1, url: "https://example.com/" }));
+      // The page inside is two frames down. It cannot pass for the extension.
+      const inner = document.createElement("iframe");
+      document.body.append(inner);
+      from(inner.contentWindow, { type: "notice", level: "error", text: "FORGED" }, "http://127.0.0.1:4002");
+      from(frame.contentWindow, { type: "notice", level: "error", text: "FORGED" });
+      const afterForged = { height: frame.style.height, forged: document.body.textContent.includes("FORGED") };
+      const sandbox = frame.getAttribute("sandbox");
+      btn.click();
+      const closed = document.querySelectorAll(".tool-app iframe").length;
+      host({ type: "appClosed", toolCallId: "t1", error: "GONE" });
+      window.__result = { before, opening, evil, src: frame.src, sandbox, height, afterForged, closed, label: btn.textContent, error: document.querySelector(".tool-app-error").textContent, posted: window.__posted.slice(1) };`);
+    expect(out).toMatchObject({
+      ok: true,
+      before: 0,
+      opening: true,
+      evil: 0,
+      src: url,
+      sandbox: "allow-scripts allow-same-origin allow-forms",
+      height: "321px",
+      afterForged: { height: "321px", forged: false },
+      closed: 0,
+      label: "Open page",
+      error: "GONE",
+      posted: [
+        { type: "openApp", toolCallId: "t1", theme: "dark" },
+        { type: "appLink", toolCallId: "t1", link: 1, url: "https://example.com/" },
+        { type: "closeApp", toolCallId: "t1" },
+      ],
+    });
+  });
 });

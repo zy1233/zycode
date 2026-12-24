@@ -1,3 +1,4 @@
+import { readAppRef } from "./mcp-app.js";
 import type { ToolCallView, ToolStatus } from "./protocol.js";
 import { readBlocks } from "./tool-blocks.js";
 import { readProgress } from "./tool-progress.js";
@@ -104,6 +105,9 @@ export class ToolCallStore {
       // X15: a new list replaces the last one; an update with no list keeps it.
       const blocks = readBlocks(meta);
       if (blocks !== undefined) view.blocks = blocks;
+      // X17: the finished call has a page.
+      const app = readAppRef(meta);
+      if (app !== undefined) view.app = app;
     }
     const text = lastTextBlock(update.content);
     // Avoid duplicating full terminal stdout in both `view.terminal.output` and `view.text`.

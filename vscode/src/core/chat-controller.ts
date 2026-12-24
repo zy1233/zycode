@@ -1,6 +1,6 @@
 import { readFileSync, statSync } from "node:fs";
 
-import { AcpConnection, AuthRequiredError, isMethodNotFound, parsePiCapabilities } from "./acp-connection.js";
+import { AcpConnection, AuthRequiredError, NO_PI_CAPABILITIES, isMethodNotFound, parsePiCapabilities } from "./acp-connection.js";
 import type {
   BtwHistoryTurn,
   BtwUpdateNotification,
@@ -29,6 +29,7 @@ import {
   resolveAgentCommand,
   type AgentCommand,
 } from "./locate.js";
+import { appFailure, parseOpenedApp, type AppPage } from "./mcp-app.js";
 import {
   DEFAULT_MENTION_LIMIT,
   formatPromptWithMentions,
@@ -86,7 +87,7 @@ import {
   type ThinkingRead,
 } from "./thinking.js";
 import { ToolCallStore, submittedPlan, summarizeInput } from "./tool-calls.js";
-import { agentVersionAtLeast, checkAgentIdentity } from "./version.js";
+import { RUST_AGENT_NAME, agentVersionAtLeast, checkAgentIdentity } from "./version.js";
 
 export const TRUST_NOTE =
   "This is the zycode agent's own question about this project. It is not the VS Code Workspace Trust " +
@@ -200,7 +201,7 @@ export class ChatController {
   private conn: AcpConnection | undefined;
   private command: AgentCommand | undefined;
   private initResult: InitializeResponse | undefined;
-  private piCapabilities: PiCapabilities = { steer: false, btw: false, contextBreakdown: false };
+  private piCapabilities: PiCapabilities = { ...NO_PI_CAPABILITIES };
   private sessionId: string | undefined;
   private cwd: string | undefined;
   private mode: ModeState | undefined;
@@ -251,6 +252,8 @@ export class ChatController {
   private readonly btwActiveIds = new Set<string>();
   private readonly toolItemIndices = new Map<string, number>();
   private readonly tools = new ToolCallStore();
+  /** The pages of MCP tools that the view shows, by tool call (X17). `undefined`: it is opening. */
+  private readonly apps = new Map<string, AppPage | undefined>();
   private readonly diffs: DiffTracker;
   private readonly pending = new Map<string, PendingPermission>();
   private readonly pendingQuestions = new Map<string, PendingQuestion>();
@@ -581,6 +584,7 @@ export class ChatController {
     const resolved = resolveAgentCommand({
       agentPath: settings.agentPath,
       agentArgs: settings.agentArgs,
+      ...(settings.engine ? { engine: settings.engine } : {}),
       extensionPath: this.host.extensionPath,
       platform: this.host.platform,
       exists: (file) => fileExistsSync(file),
@@ -1028,7 +1032,7 @@ export class ChatController {
     this.clearBtwLocal();
     this.pendingSteers = [];
     this.pendingIdleFallbacks = [];
-    this.piCapabilities = { steer: false, btw: false, contextBreakdown: false };
+    this.piCapabilities = { ...NO_PI_CAPABILITIES };
     await this.stopProcess();
     this.sessionId = undefined;
     this.models = undefined;
@@ -1070,7 +1074,7 @@ export class ChatController {
     this.clearBtwLocal();
     this.pendingSteers = [];
     this.pendingIdleFallbacks = [];
-    this.piCapabilities = { steer: false, btw: false, contextBreakdown: false };
+    this.piCapabilities = { ...NO_PI_CAPABILITIES };
     const text = this.exitText(info, proc);
     this.host.log.error(text);
     this.proc = undefined;
@@ -1551,10 +1555,87 @@ export class ChatController {
     this.clearBtwLocal();
     this.toolItemIndices.clear();
     this.tools.clear();
+    this.apps.clear(); // the agent ends them with the session
     this.diffs.clear();
     this.segmentId = undefined;
     this.emit({ type: "reset", transcript: [] });
     if (this.clearSessionStats()) this.emit(this.stateMessage());
+  }
+
+  // ----- the pages of MCP tools (X17)
+
+  /** Opens the page of a finished tool call. The view gets its address, or says why there is none. */
+  async openApp(toolCallId: string, theme: "light" | "dark"): Promise<void> {
+    const conn = this.conn;
+    const sessionId = this.sessionId;
+    if (this.apps.has(toolCallId)) return;
+    const refuse = (error: string): void => this.emit({ type: "appClosed", toolCallId, error });
+    if (!conn || !sessionId || !this.piCapabilities.mcpApps || !this.tools.get(toolCallId)?.app) {
+      refuse("The page of this call is gone.");
+      return;
+    }
+    const generation = this.generation;
+    const current = (): boolean => generation === this.generation && sessionId === this.sessionId && this.apps.has(toolCallId);
+    this.apps.set(toolCallId, undefined);
+    let page: AppPage | undefined;
+    let problem: string | undefined;
+    try {
+      const { language } = this.host;
+      page = parseOpenedApp(await conn.openMcpApp(sessionId, toolCallId, { theme, ...(language ? { locale: language } : {}) }));
+      problem = page ? await this.host.reachPage?.(page) : "The agent gave no address for the page.";
+    } catch (error) {
+      problem = appFailure(error);
+    }
+    if (page && (problem !== undefined || !current())) this.endApp(sessionId, page);
+    if (!current()) return;
+    if (!page || problem !== undefined) {
+      this.apps.delete(toolCallId);
+      refuse(problem ?? "The page could not be opened.");
+      return;
+    }
+    this.apps.set(toolCallId, page);
+    this.emit({
+      type: "appOpened",
+      toolCallId,
+      url: page.url,
+      ...(page.prefersBorder !== undefined ? { prefersBorder: page.prefersBorder } : {}),
+    });
+  }
+
+  /** The user closed the page. */
+  closeApp(toolCallId: string): void {
+    if (!this.apps.has(toolCallId)) return;
+    const page = this.apps.get(toolCallId);
+    this.apps.delete(toolCallId);
+    if (page && this.sessionId) this.endApp(this.sessionId, page);
+    this.emit({ type: "appClosed", toolCallId });
+  }
+
+  /** The view was drawn again and shows no page now. */
+  closeApps(): void {
+    for (const toolCallId of [...this.apps.keys()]) this.closeApp(toolCallId);
+  }
+
+  private endApp(sessionId: string, page: AppPage): void {
+    this.conn?.closeMcpApp(sessionId, page.appId).catch((error: unknown) => {
+      this.host.log.warn(`mcp_app_close failed: ${messageOf(error)}`);
+    });
+  }
+
+  /** The page of an MCP tool asks to open a web address: the user decides about each one. */
+  async openAppLink(toolCallId: string, link: number, url: string): Promise<void> {
+    const app = this.tools.get(toolCallId)?.app;
+    if (!this.apps.get(toolCallId) || !app) return;
+    let opened = false;
+    if (/^https?:\/\//i.test(url) && this.host.openExternal) {
+      const yes = await this.host.confirm({
+        message: "Open this address?",
+        detail: `${url}\n\nThe page of the MCP server "${app.server}" asks for it.`,
+        action: "Open",
+      });
+      if (yes) opened = await this.host.openExternal(url).catch(() => false);
+    }
+    this.emit({ type: "appLinkAnswer", toolCallId, link, opened });
   }
 
   // ----- first run
@@ -1591,12 +1672,14 @@ export class ChatController {
     }
   }
 
+  /** The program that has `--setup`: the one that runs, but not `pi-rust`, which has none. */
   private async commandForSetup(): Promise<AgentCommand | undefined> {
-    if (this.command) return this.command;
+    const rust = this.command?.engine === "rust" || this.initResult?.agentInfo?.name === RUST_AGENT_NAME;
+    if (this.command && !rust) return this.command;
     const settings = this.host.settings();
     const resolved = resolveAgentCommand({
-      agentPath: settings.agentPath,
-      agentArgs: settings.agentArgs,
+      agentPath: rust ? "" : settings.agentPath,
+      agentArgs: rust ? [] : settings.agentArgs,
       extensionPath: this.host.extensionPath,
       platform: this.host.platform,
       exists: (file) => fileExistsSync(file),
@@ -1609,7 +1692,7 @@ export class ChatController {
       const problem = await prepareBundledBinary(resolved.command.command, this.host.platform);
       if (problem) this.host.log.warn(problem);
     }
-    this.command = resolved.command;
+    if (!this.command) this.command = resolved.command;
     return resolved.command;
   }
 

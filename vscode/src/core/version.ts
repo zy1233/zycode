@@ -1,6 +1,8 @@
 import type { AgentSource } from "./locate.js";
 
 export const EXPECTED_AGENT_NAME = "pi-agent-cli";
+/** `agentInfo.name` of the Rust agent. */
+export const RUST_AGENT_NAME = "pi-rust";
 export const EXPECTED_PROTOCOL_VERSION = 1;
 
 export type VersionVerdict =
@@ -56,7 +58,7 @@ export function checkAgentIdentity(input: {
   source: AgentSource;
   expectedVersion: string;
 }): VersionVerdict {
-  if (input.protocolVersion !== EXPECTED_PROTOCOL_VERSION || input.agentName !== EXPECTED_AGENT_NAME) {
+  if (input.protocolVersion !== EXPECTED_PROTOCOL_VERSION || (input.agentName !== EXPECTED_AGENT_NAME && input.agentName !== RUST_AGENT_NAME)) {
     return { kind: "fail", text: "This program does not speak the zycode agent protocol." };
   }
   const version = input.agentVersion ?? "unknown";

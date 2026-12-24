@@ -570,8 +570,8 @@ async def create_session_harness(
             # The servers of ``[pdd_kit]``: the skills call their tools by name (E5 of the P1b
             # design), so they are never behind ``tool_search``.
             "direct_servers": [MCP_SERVER, PLDB_SERVER] if config.pdd_kit.enabled else [],
-            # Where the calls of tools with a page are kept (X17); ``None``: no pages.
-            "apps": mcp_apps,
+            # Where the calls of tools with a page are kept (X17). Without it: no pages.
+            **({"apps": mcp_apps} if mcp_apps is not None else {}),
         },
     )
     harness.set_extension_settings(

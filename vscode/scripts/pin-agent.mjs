@@ -13,7 +13,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { DAEMON_RELEASE_ASSETS, LAST_DAEMON_WITHOUT_AHP, ROOT, compareVersions, readJson, sha256Buffer } from "./lib.mjs";
+import { EXTRA_PROGRAMS, ROOT, compareVersions, readJson, sha256Buffer } from "./lib.mjs";
 
 /**
  * The new agent-assets.json for `version`, from the current one and the assets of the release:
@@ -31,20 +31,22 @@ export function pinnedAssets(current, version, releaseAssets) {
       continue;
     }
     targets[target] = { asset: name, size: asset.size, sha256: asset.sha256, program: entry.program };
-    // The daemon of the same release, for the Agents window (decision D8). Only a daemon that
-    // serves AHP, and only for the targets that the release builds it for.
-    const daemonName = DAEMON_RELEASE_ASSETS[target];
-    if (daemonName && compareVersions(version, LAST_DAEMON_WITHOUT_AHP) > 0) {
-      const daemon = byName.get(daemonName);
-      if (!daemon) {
-        missing.push(daemonName);
+    // The other programs of the same release, for the targets that the release builds them for:
+    // the daemon for the Agents window (decision D8; only one that serves AHP), and pi-rust for
+    // `zycode.engine = rust`.
+    for (const program of EXTRA_PROGRAMS) {
+      const extraName = program.assets[target];
+      if (!extraName || compareVersions(version, program.after) <= 0) continue;
+      const extra = byName.get(extraName);
+      if (!extra) {
+        missing.push(extraName);
         continue;
       }
-      targets[target].daemon = {
-        asset: daemonName,
-        size: daemon.size,
-        sha256: daemon.sha256,
-        program: target.startsWith("win32") ? "zycode-daemon.exe" : "zycode-daemon",
+      targets[target][program.pin] = {
+        asset: extraName,
+        size: extra.size,
+        sha256: extra.sha256,
+        program: target.startsWith("win32") ? `${program.name}.exe` : program.name,
       };
     }
   }
@@ -73,7 +75,7 @@ async function releaseAssets(release, tag) {
   if (release.tag_name !== tag) throw new Error(`the release is ${release.tag_name}, not ${tag}`);
   const out = [];
   for (const asset of release.assets) {
-    if (!asset.name.startsWith("zycode-agent-") && !asset.name.startsWith("zycode-daemon-")) continue;
+    if (!["zycode-agent-", "zycode-daemon-", "pi-rust-"].some((prefix) => asset.name.startsWith(prefix))) continue;
     let sha256 = typeof asset.digest === "string" && asset.digest.startsWith("sha256:") ? asset.digest.slice(7) : "";
     if (!sha256) {
       const file = await fetch(asset.browser_download_url, { headers: { "User-Agent": "zycode-pin-agent" } });

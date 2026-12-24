@@ -8,6 +8,7 @@
 
 import type { SlashCommandInfo } from "./composer.js";
 import type { ContextCardView } from "./context-breakdown.js";
+import type { AppRef } from "./mcp-app.js";
 import {
   MAX_MENTIONS,
   MAX_MENTION_QUERY_CHARS,
@@ -197,6 +198,8 @@ export interface ToolCallView {
   progress?: ToolProgressView;
   /** The last result blocks of the call (`facts`, `table`): ACP extension X15. */
   blocks?: ResultBlockView[];
+  /** The call has a page that the user can open: ACP extension X17. */
+  app?: AppRef;
 }
 
 export interface PermissionOptionView {
@@ -295,7 +298,10 @@ export type HostMessage =
   | { type: "insertMention"; item: MentionAttachment }
   | { type: "restoreDraft"; text: string }
   | { type: "btwState"; btw: BtwState | null }
-  | { type: "contextCard"; id: string; card: ContextCardView };
+  | { type: "contextCard"; id: string; card: ContextCardView }
+  | { type: "appOpened"; toolCallId: string; url: string; prefersBorder?: boolean }
+  | { type: "appClosed"; toolCallId: string; error?: string }
+  | { type: "appLinkAnswer"; toolCallId: string; link: number; opened: boolean };
 
 export type WebviewMessage =
   | { type: "ready" }
@@ -323,7 +329,10 @@ export type WebviewMessage =
   | { type: "btwAsk"; text: string }
   | { type: "btwCancel"; btwId: string }
   | { type: "btwClose" }
-  | { type: "showContext"; count: "local" | "provider" };
+  | { type: "showContext"; count: "local" | "provider" }
+  | { type: "openApp"; toolCallId: string; theme: "light" | "dark" }
+  | { type: "closeApp"; toolCallId: string }
+  | { type: "appLink"; toolCallId: string; link: number; url: string };
 
 const MAX_PROMPT_CHARS = 200_000;
 const MAX_ID_CHARS = 512;
@@ -547,6 +556,22 @@ export function parseWebviewMessage(value: unknown): WebviewMessage | undefined 
     case "showContext":
       if (value.count !== undefined && value.count !== "local" && value.count !== "provider") return undefined;
       return { type: "showContext", count: value.count === "provider" ? "provider" : "local" };
+    case "openApp":
+      if (!shortString(value.toolCallId, MAX_ID_CHARS)) return undefined;
+      return { type: "openApp", toolCallId: value.toolCallId, theme: value.theme === "light" ? "light" : "dark" };
+    case "closeApp":
+      if (!shortString(value.toolCallId, MAX_ID_CHARS)) return undefined;
+      return { type: "closeApp", toolCallId: value.toolCallId };
+    case "appLink":
+      if (
+        !shortString(value.toolCallId, MAX_ID_CHARS) ||
+        typeof value.link !== "number" ||
+        !Number.isSafeInteger(value.link) ||
+        !shortString(value.url, MAX_URL_CHARS)
+      ) {
+        return undefined;
+      }
+      return { type: "appLink", toolCallId: value.toolCallId, link: value.link, url: value.url };
     default:
       return undefined;
   }

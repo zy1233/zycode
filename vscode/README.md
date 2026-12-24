@@ -18,6 +18,8 @@ zycode is a coding agent. This extension puts it in a chat view in VS Code. The 
 - A mode menu in the chat: **Ask**, **Auto**, **Always approve** and, with agent 1.10.0 and later, **Plan**, plus a **Model** menu when multiple models are configured in `agent.toml`.
 - A **Thinking** menu next to it: the thinking level of the model (`off` to `max`; `max` only for an agent of version 1.0.0 or later). With the bundled agent a change takes effect at once, with no restart. An older agent (one that you choose with `zycode.agentPath`) needs an edit of `agent.toml` and a restart (see Thinking level).
 - Questions with options (agent 1.10.0 and later). When your answer changes the next step, the agent can show 1 to 4 questions with options. You select an option or type your own answer, then **Send answer** or **Skip**.
+- Two engines in the package: the Python agent (the default) and the Rust agent `pi-rust`. The setting `zycode.engine` picks one (see Two engines).
+- The pages of MCP tools (MCP Apps), off by default. When an MCP server has a page for a tool, the card of the call has an **Open page** button, and the page shows in the card. See [MCP Apps](https://github.com/zy1233/zycode/blob/main/docs/MCP-APPS.md) for how to turn them on and what a page can do.
 - **Steer** (agent 1.2.0 and later). While the agent works on a turn, the **Send** button says **Steer**. A steer is one more message. The agent shows it to the model at the next turn boundary, and a tool that runs is not stopped. The queued steers show above the message box. If the turn ends before the model has seen a steer, the text goes back to the message box. If the agent has already finished, the extension sends the text as a normal message.
 - **`/btw` side chat** (agent 1.2.0 and later). `/btw <question>` asks the agent a question on the side. The answer shows in a panel between the chat and the message box, also while a turn runs, and it is not saved to the chat. The agent answers from a read-only copy of the chat and calls no tool. `/btw` sends the whole chat (the system prompt, the messages, and the tool results cut to 4000 characters) to the model of `[btw] model` in `agent.toml`, or to the model of the chat when `[btw] model` is empty. That model can belong to another provider. **Stop** cancels an answer, and **Esc** closes the panel.
 - An avatar on every message. The `zycode` avatar is a built-in mascot that follows the model of the chat. Your avatar is a plain icon, or an image that you choose. Click an avatar to change it (see Avatars).
@@ -81,6 +83,15 @@ The **Thinking** menu in the chat header shows the thinking level that the runni
 - The menu is off while an answer runs, when `agent.toml` does not exist yet (run the setup first) and when it is not valid TOML.
 - The menu does not change how thinking blocks are shown. That is `zycode.showThinking`.
 
+## Two engines
+
+The package holds two agent programs. The setting `zycode.engine` picks the one that the chat view runs:
+
+- `python` (default): `zycode-agent`, the Python agent. It has all features.
+- `rust`: `pi-rust`, the Rust agent (alpha). It has no `workflow`, no `codemode`, no computer use and no Python extensions. It has run on Linux mostly.
+
+Both read the same `agent.toml`, the same keys and the same chats, so a chat of one opens in the other. After you change the setting, the extension asks to restart the agent. The setting is not used while `zycode.agentPath` is set. The Agents window does not read it: its daemon has its own engine. **Run setup** always uses the Python agent, because only that one has the setup questions; the result is for both.
+
 ## Avatars
 
 Each message has an avatar. Click an avatar to change it. The Command Palette has the same actions: **zycode: Choose user avatar**, **zycode: Choose zycode avatar**, **zycode: Choose built-in zycode avatar**, **zycode: Use account picture as avatar**, and two commands that reset an avatar. The avatars are not in the Tab order of the chat, so a keyboard user changes an avatar with these commands.
@@ -116,6 +127,7 @@ The Agents window shows every session of the daemon, also those of the zycode ap
 | Setting | Default | Meaning |
 |---|---|---|
 | `zycode.agentPath` | empty | A program to run instead of the bundled agent: an absolute path, or a name that is found on `PATH`. |
+| `zycode.engine` | `python` | The bundled agent that the chat view runs: `python` or `rust` (see Two engines). A machine setting. |
 | `zycode.agentArgs` | `[]` | Arguments for it. For a Python install: path `python`, arguments `["-m", "pi_agent_cli"]`. |
 | `zycode.permissionMode` | `ask` | The mode of a start: `ask`, `auto` or `always-approve` (see above). User settings only. |
 | `zycode.agentsWindow.enabled` | `false` | Use zycode in the VS Code Agents window (see above). A machine setting: user settings only, and Settings Sync does not copy it. |
@@ -130,7 +142,7 @@ The Agents window shows every session of the daemon, also those of the zycode ap
 | `zycode.mcpServers` | `[]` | Application-scoped MCP server definitions forwarded in `session/new` and `session/load` (trusted workspaces only). Supports stdio servers and HTTP/SSE servers when the agent advertises support (`mcpCapabilities`). Note: `env` and `headers` values are stored as plain text in `settings.json`. |
 | `zycode.computerUse.*` | `inherit` / defaults | Override `[computer_use]` settings in `agent.toml` for `cua-driver` desktop automation (`enabled`, `permissionMode`, `exposure`, `textOnly`, `overlay`, timeouts, screenshots, and machine-scoped `command`, `socket`, `direct`, `capabilityManifest`, `approveCapabilityManifest`, `nativeWayland`). Disabled by default; requires an agent build that includes `pi-computer-use-py`. `bounded` mode only takes effect when `cua-driver mcp` owns its runtime (not with `socket`, and on macOS requires `direct = true`, which uses the host process's Accessibility and Screen Recording permissions). |
 
-`zycode.agentPath`, `zycode.agentArgs`, `zycode.daemonPath` and `zycode.mcpServers` do not read the settings of a folder (`.vscode/settings.json`): a folder must not choose the program or MCP servers that run on your machine. The same is true for `zycode.permissionMode`, `zycode.agentsWindow.enabled` and all `zycode.computerUse.*` settings (application/machine scoped only). The three avatar settings that name a file or an account are machine settings: a folder cannot set them either.
+`zycode.engine`, `zycode.agentPath`, `zycode.agentArgs`, `zycode.daemonPath` and `zycode.mcpServers` do not read the settings of a folder (`.vscode/settings.json`): a folder must not choose the program or MCP servers that run on your machine. The same is true for `zycode.permissionMode`, `zycode.agentsWindow.enabled` and all `zycode.computerUse.*` settings (application/machine scoped only). The three avatar settings that name a file or an account are machine settings: a folder cannot set them either.
 
 ## Privacy
 
@@ -140,6 +152,7 @@ Avatars use the network in two cases only, and both are your choice. If you turn
 
 ## Limits
 
+- A page of an MCP tool shows in a local window. In a remote window it shows only when VS Code forwards the port of the agent to the same port on your computer, and in VS Code in the browser it does not show. The card then says why.
 - The bundled agent is **not code-signed**. On macOS and Windows the system can warn when it starts.
 - The bundled agent has only the OpenAI-format provider (and services that speak that format). For the Anthropic or DeepSeek provider, install the Python agent and set `zycode.agentPath`.
 - On Linux the bundled agent and the bundled `zycode-daemon` need glibc 2.35 or newer (the release checks the daemon). There is no package for Alpine (musl), 32-bit ARM, or Windows on ARM.
@@ -150,4 +163,4 @@ Avatars use the network in two cases only, and both are your choice. If you turn
 
 ## Third-party software
 
-The package holds the agent program (a PyInstaller build of the Python agent). The licenses of what is inside are in `THIRD-PARTY-NOTICES`. This extension is MIT licensed (`LICENSE`).
+The package holds two agent programs: a PyInstaller build of the Python agent, and `pi-rust`. The licenses of what is inside are in `THIRD-PARTY-NOTICES`. This extension is MIT licensed (`LICENSE`).

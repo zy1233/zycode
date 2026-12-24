@@ -199,7 +199,11 @@ export function activate(context: vscode.ExtensionContext): void {
         avatars.clearAccountCache();
         view.refreshAvatars();
       }
-      if (event.affectsConfiguration("zycode.agentPath") || event.affectsConfiguration("zycode.agentArgs")) {
+      if (
+        event.affectsConfiguration("zycode.agentPath") ||
+        event.affectsConfiguration("zycode.agentArgs") ||
+        event.affectsConfiguration("zycode.engine")
+      ) {
         void vscode.window
           .showInformationMessage("zycode: the agent program changed. Restart the agent to use it.", "Restart agent")
           .then((choice) => (choice ? chat.restart(true) : undefined));

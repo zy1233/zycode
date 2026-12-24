@@ -11,6 +11,7 @@
 //    process with the replay of the history, `_pi/yolo_mode_changed` (the mode must follow, and a
 //    new session must not start in it after the extension puts `ask` back), and `_pi/session/delete`.
 //    This is what the session list and the mode menu of the extension use.
+// Step 3 runs again with `pi-rust` when the VSIX has it (`zycode.engine = rust`).
 //   node scripts/smoke-vsix.mjs out/zycode-linux-x64-*.vsix
 import { spawn } from "node:child_process";
 import http from "node:http";
@@ -50,7 +51,7 @@ async function stopAgent(agent) {
   return exit;
 }
 
-async function initialize(agent, assets) {
+async function initialize(agent, assets, name = "pi-agent-cli") {
   const started = Date.now();
   const init = await Promise.race([
     agent.connection.agent.request(acp.methods.agent.initialize, {
@@ -63,7 +64,7 @@ async function initialize(agent, assets) {
     }),
   ]);
   if (init.protocolVersion !== 1) throw new Error(`protocolVersion ${init.protocolVersion}`);
-  if (init.agentInfo?.name !== "pi-agent-cli") throw new Error(`agent name ${init.agentInfo?.name}`);
+  if (init.agentInfo?.name !== name) throw new Error(`agent name ${init.agentInfo?.name}`);
   if (init.agentInfo?.version !== assets.version) {
     throw new Error(`agent version ${init.agentInfo?.version}, the pin is ${assets.version}`);
   }
@@ -103,9 +104,9 @@ function modeOption(response) {
 
 const textOf = (update) => update?.content?.text ?? "";
 
-async function smokeSessions(program, dir, project, assets) {
+async function smokeSessions(program, dir, project, assets, name = "pi-agent-cli") {
   const model = await startFakeModel();
-  const home = path.join(dir, "sessions-home");
+  const home = path.join(dir, `sessions-home-${name}`);
   mkdirSync(home);
   writeFileSync(
     path.join(home, "agent.toml"),
@@ -116,7 +117,7 @@ async function smokeSessions(program, dir, project, assets) {
     const first = startAgent(program, home, project);
     let firstId;
     try {
-      const { init } = await initialize(first, assets);
+      const { init } = await initialize(first, assets, name);
       const caps = init.agentCapabilities ?? {};
       out.capabilities = { loadSession: caps.loadSession, list: caps.sessionCapabilities?.list !== undefined };
       if (!caps.loadSession || caps.sessionCapabilities?.list === undefined) throw new Error("the agent has no session/load or session/list");
@@ -152,7 +153,7 @@ async function smokeSessions(program, dir, project, assets) {
 
     const second = startAgent(program, home, project);
     try {
-      await initialize(second, assets);
+      await initialize(second, assets, name);
       const listed = await second.connection.agent.request(acp.methods.agent.session.list, { cwd: project });
       if (!listed.sessions.some((x) => x.sessionId === firstId)) throw new Error("after a restart the chat is not in the list");
       const loaded = await second.connection.agent.request(acp.methods.agent.session.load, { sessionId: firstId, cwd: project, mcpServers: [] });
@@ -263,6 +264,12 @@ export async function smokeVsix(file) {
     }
 
     result.sessions = await smokeSessions(program, dir, project, assets);
+    const rust = binEntries.map((e) => path.basename(e.name)).find((name) => /^pi-rust(\.exe)?$/.test(name));
+    if (rust) {
+      const rustProject = path.join(dir, "project-rust");
+      mkdirSync(rustProject);
+      result.rust = await smokeSessions(path.join(binDir, rust), dir, rustProject, assets, "pi-rust");
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -278,7 +285,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   smokeVsix(file).then(
     (result) => {
       console.log(JSON.stringify(result, null, 2));
-      if ([result.exit, result.exit2, result.sessions?.exit, result.sessions?.exit2].some((e) => e?.code !== 0)) process.exit(1);
+      if ([result.exit, result.exit2, result.sessions?.exit, result.sessions?.exit2, ...(result.rust ? [result.rust.exit, result.rust.exit2] : [])].some((e) => e?.code !== 0)) process.exit(1);
     },
     (error) => {
       console.error(error instanceof Error ? error.message : error);

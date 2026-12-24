@@ -1,6 +1,7 @@
 import * as acp from "@agentclientprotocol/sdk";
 
 import type { McpServerConfig } from "./host.js";
+import type { AppLook } from "./mcp-app.js";
 import type { ImageAttachment } from "./protocol.js";
 
 export type {
@@ -33,7 +34,11 @@ export interface PiCapabilities {
   btw: boolean;
   /** `pi/session/context` (register item X13). */
   contextBreakdown: boolean;
+  /** `pi/session/mcp_app_open` (register item X17): the user turned the pages of MCP tools on. */
+  mcpApps: boolean;
 }
+
+export const NO_PI_CAPABILITIES: Readonly<PiCapabilities> = { steer: false, btw: false, contextBreakdown: false, mcpApps: false };
 
 export type SteerResponse =
   | { sessionId: string; steerId: string; queued: true; queueLength: number }
@@ -70,17 +75,18 @@ export interface BtwResponse {
 export function parsePiCapabilities(init: acp.InitializeResponse | undefined): PiCapabilities {
   const meta = (init as { _meta?: unknown } | undefined)?._meta;
   if (typeof meta !== "object" || meta === null || Array.isArray(meta)) {
-    return { steer: false, btw: false, contextBreakdown: false };
+    return { ...NO_PI_CAPABILITIES };
   }
   const caps = (meta as Record<string, unknown>)["pi/capabilities"];
   if (typeof caps !== "object" || caps === null || Array.isArray(caps)) {
-    return { steer: false, btw: false, contextBreakdown: false };
+    return { ...NO_PI_CAPABILITIES };
   }
   const record = caps as Record<string, unknown>;
   return {
     steer: record.steer === true,
     btw: record.btw === true,
     contextBreakdown: record.contextBreakdown === true,
+    mcpApps: record.mcpApps === true,
   };
 }
 
@@ -220,7 +226,7 @@ export class AcpConnection {
         auth: { terminal: true },
         // Form questions (`ask_user_question`): the chat shows them as a card.
         elicitation: { form: {} },
-        _meta: { "pi/capabilities": { steer: true, btw: true } },
+        _meta: { "pi/capabilities": { steer: true, btw: true, mcpApps: true } },
       },
       clientInfo: { name: "zycode-vscode", title: "zycode for VS Code", version: clientVersion },
     });
@@ -315,6 +321,19 @@ export class AcpConnection {
    */
   async contextBreakdown(sessionId: string, count: "local" | "provider" = "local"): Promise<unknown> {
     return this.connection.agent.request("_pi/session/context", count === "local" ? { sessionId } : { sessionId, count });
+  }
+
+  /**
+   * `pi/session/mcp_app_open` (register item X17): serve the page of a finished tool call, for a
+   * frame in this extension's view. The raw result is read by `parseOpenedApp`.
+   */
+  async openMcpApp(sessionId: string, toolCallId: string, look: AppLook): Promise<unknown> {
+    return this.connection.agent.request("_pi/session/mcp_app_open", { sessionId, toolCallId, ...look, embed: "vscode" });
+  }
+
+  /** `pi/session/mcp_app_close` (register item X17). */
+  async closeMcpApp(sessionId: string, appId: string): Promise<void> {
+    await this.connection.agent.request("_pi/session/mcp_app_close", { sessionId, appId });
   }
 
   /** `pi/session/btw_cancel` (register item X10, wire name `_pi/session/btw_cancel`). */

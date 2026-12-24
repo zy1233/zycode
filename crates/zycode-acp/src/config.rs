@@ -830,8 +830,7 @@ fn read_pdd_kit(value: Option<&Toml>, notes: &mut Vec<String>) -> PddKitConfig {
     config
 }
 
-/// `[mcp_apps]` of `agent.toml`: `enabled` (off by default). `pi-python` has no MCP Apps and does
-/// not read it.
+/// `[mcp_apps]` of `agent.toml`: `enabled` (off by default). `pi-python` reads the same table.
 fn read_mcp_apps(value: Option<&Toml>, notes: &mut Vec<String>) -> bool {
     let table = match value {
         None => return false,
