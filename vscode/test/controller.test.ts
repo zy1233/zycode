@@ -1,4 +1,4 @@
-import { writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -626,6 +626,21 @@ describe("setup", () => {
       env: { FAKE_SETUP: "1" },
     });
     expect(controller.currentStatus).toBe("ready");
+  });
+
+  it.skipIf(process.platform === "win32")("runs the setup of the Python agent when the chat runs pi-rust, which has none", async () => {
+    const extensionPath = tempDir(dirs, "ext-");
+    const bin = path.join(extensionPath, "bin");
+    mkdirSync(bin);
+    for (const name of ["pi-rust", "zycode-agent"]) {
+      writeFileSync(path.join(bin, name), `#!/bin/sh\nexec "${process.execPath}" "${FAKE_AGENT}" "$@"\n`, { mode: 0o755 });
+    }
+    const { controller, host } = setup({ extensionPath, settings: { agentPath: "", agentArgs: [], engine: "rust" }, setup: async () => ({ exitCode: 1 }) });
+    await controller.start();
+    expect(controller.currentStatus).toBe("ready");
+    expect(host.log.lines.some((l) => l.includes("agent started"))).toBe(true);
+    await controller.runSetup();
+    expect(host.setupRequests.map((r) => r.command)).toEqual([path.join(bin, "zycode-agent")]);
   });
 
   it("stays in needs-setup and says so when the terminal does not finish", async () => {

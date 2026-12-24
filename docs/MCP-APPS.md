@@ -82,8 +82,9 @@ The messages between engine, daemon and client are item X17 of [`docs/specs/2026
 
 All on Linux, 2026-12-24, with a fake model and a test MCP server:
 
-- **The engine and the daemon:** the listeners and their checks, the permission check, a refusal and the close, in automatic tests.
+- **Both engines and the daemon:** the listeners and their checks, the permission check, a refusal and the close, in automatic tests.
 - **The desktop app:** the type check and all its headless tests. Also once by script in a real window (GTK 4, WebKitGTK 2.52): the page showed in the chat, a permission card named the page's server, a second turn did not load the page again, and a refused link stayed closed.
+- **The VS Code chat view:** the tests of the extension. Also by script in WebKitGTK, with the built chat view in the frames that VS Code uses (`vscode-file:` > `vscode-webview:` > `vscode-webview:`), the real controller and each real engine: the page showed in the card with its height and theme, its tool call got a permission card, and a link opened only after the question. The hostile page below got nothing out, and its messages did not pass as messages of the extension. VS Code itself did not run.
 - **The box around a page:** in WebKitGTK, a hostile page tried to send data to another address with `fetch`, a beacon, a WebSocket, an image, a script and a frame, and to leave its frame with a link, a form, a refresh, a new window, a `blob:` page and the top page. No request arrived. As a control, the same navigation in a frame without our host page did arrive.
 
-**Not tested:** Chromium and WebView2 (Windows), WKWebView (macOS), WebRTC as a way out, the browser fallback in a real browser, and a real MCP server with pages.
+**Not tested:** VS Code itself (it uses Chromium), its remote windows, a VSIX with both engines, the packaged Python agent (the tests ran it from the source), Chromium and WebView2 (Windows), WKWebView (macOS), WebRTC as a way out, the browser fallback in a real browser, and a real MCP server with pages.

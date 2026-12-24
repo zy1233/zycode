@@ -2885,7 +2885,7 @@ describe.skipIf(!chrome || !built)("webview: P1 images, insertMention, saveAll, 
       document.body.append(inner);
       from(inner.contentWindow, { type: "notice", level: "error", text: "FORGED" }, "http://127.0.0.1:4002");
       from(frame.contentWindow, { type: "notice", level: "error", text: "FORGED" });
-      const afterForged = { height: frame.style.height, forged: document.body.textContent.includes("FORGED") };
+      const afterForged = { height: frame.style.height, forged: document.querySelector("[data-testid=transcript]").textContent.includes("FORGED") };
       const sandbox = frame.getAttribute("sandbox");
       btn.click();
       const closed = document.querySelectorAll(".tool-app iframe").length;
