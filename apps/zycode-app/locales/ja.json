@@ -390,6 +390,17 @@
       "send": "回答を送信",
       "skip": "スキップ"
     },
+    "mcpApp": {
+      "from": "%{server} のインタラクティブ画面",
+      "open": "画面を開く",
+      "close": "画面を閉じる",
+      "opening": "画面を開いています…",
+      "inBrowser": "画面はブラウザーで開いています。",
+      "gone": "この画面はもう開けません。結果のテキストは残っています。",
+      "failed": "画面を開けませんでした：%{error}",
+      "linkQuestion": "%{server} の画面がブラウザーで次のアドレスを開こうとしています：",
+      "linkOpen": "開く"
+    },
     "openSwarmBoard": "ボードを開く",
     "openSwarmSide": "サイド",
     "swarmPanel": {

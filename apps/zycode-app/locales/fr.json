@@ -390,6 +390,17 @@
       "send": "Envoyer la réponse",
       "skip": "Passer"
     },
+    "mcpApp": {
+      "from": "Vue interactive de %{server}",
+      "open": "Ouvrir la vue",
+      "close": "Fermer la vue",
+      "opening": "Ouverture de la vue…",
+      "inBrowser": "La vue est ouverte dans votre navigateur.",
+      "gone": "Cette vue ne peut plus être ouverte. Le texte du résultat est toujours là.",
+      "failed": "Impossible d'ouvrir la vue : %{error}",
+      "linkQuestion": "La vue de %{server} veut ouvrir cette adresse dans votre navigateur :",
+      "linkOpen": "Ouvrir"
+    },
     "openSwarmBoard": "Ouvrir le tableau",
     "openSwarmSide": "Panneau",
     "swarmPanel": {

@@ -1,7 +1,17 @@
 // Reactive ADE store backed by ext/zycode-nshm (crates/zycode-client + crates/zycode-protocol).
 // Keeps UI state synchronized with zycode-daemon using RM-1 gap:true snapshots and rAF coalescing.
 
-import { batch, Clipboard, computed, platform, setColorScheme, signal, Storage } from "nsh";
+import {
+  batch,
+  Clipboard,
+  computed,
+  openUrl,
+  platform,
+  setColorScheme,
+  signal,
+  Storage,
+  WebView,
+} from "nsh";
 import { AlertDialog } from "nsh/base";
 import { ZycodeEnv, ZycodeNativeClient } from "zycode-nshm";
 import {
@@ -12,6 +22,7 @@ import {
   parseContextBreakdown,
 } from "./contextBreakdown";
 import { normalizePathForPlatform } from "./historyGroups";
+import { createMcpApps, type OpenedMcpApp } from "./mcpApps";
 import { createRemoteAccess } from "./remoteAccess";
 import {
   applyLocalePref,
@@ -114,6 +125,19 @@ export interface ContextCardState {
 
 export function createAdeStore() {
   const native = new ZycodeNativeClient();
+  const mcpApps = createMcpApps({
+    open: async (r) => {
+      const raw = await native.openMcpApp(r.sessionId, r.toolCallId, r.theme, r.locale, r.browser);
+      return JSON.parse(raw) as OpenedMcpApp;
+    },
+    close: async (sessionId, appId) => {
+      await native.closeMcpApp(sessionId, appId);
+    },
+    webViewAvailable: () => WebView.available(),
+    openUrl: async (url) => {
+      await openUrl(url);
+    },
+  });
 
   const activeTab = signal<AdeTab>("chat");
   const commandPaletteOpen = signal(false);
@@ -391,6 +415,7 @@ export function createAdeStore() {
       ev.type === "turn_usage" ||
       ev.type === "tool_start" ||
       ev.type === "tool_blocks" ||
+      ev.type === "tool_mcp_app" ||
       ev.type === "tool_end" ||
       ev.type === "steer_queued" ||
       ev.type === "steer_announced" ||
@@ -683,6 +708,8 @@ export function createAdeStore() {
       const hs = JSON.parse(raw) as HandshakeResponse;
       batch(() => {
         connected.set(true);
+        // The pages of MCP tools belong to the daemon that the app was connected to.
+        if (hs.daemon_epoch !== prevEpoch) mcpApps.forget();
         daemonEpoch.set(hs.daemon_epoch);
         daemonEngine.set(hs.engine_default);
         connecting.set(false);
@@ -771,6 +798,7 @@ export function createAdeStore() {
       connected.set(false);
       daemonEpoch.set("");
       daemonEngine.set("");
+      mcpApps.forget();
       daemonStatus.set(null);
       lastSteerStatus.set(null);
     });
@@ -1128,6 +1156,7 @@ export function createAdeStore() {
     try {
       const ok = await native.closeSession(sessionId);
       committedTranscripts.delete(sessionId);
+      mcpApps.forget(sessionId);
       await Promise.all([refreshSessions(), refreshDaemonStatus(), refreshSessionHistory()]);
       lastSteerStatus.set(null);
       batch(() => {
@@ -1790,6 +1819,7 @@ export function createAdeStore() {
           connected.set(false);
           daemonEpoch.set("");
           daemonEngine.set("");
+          mcpApps.forget();
           daemonStatus.set(null);
         });
       }
@@ -2033,6 +2063,7 @@ export function createAdeStore() {
         connected.set(false);
         daemonEpoch.set("");
         daemonEngine.set("");
+        mcpApps.forget();
         daemonStatus.set(null);
         lastSteerStatus.set(null);
       });
@@ -2055,6 +2086,7 @@ export function createAdeStore() {
         connected.set(false);
         daemonEpoch.set("");
         daemonEngine.set("");
+        mcpApps.forget();
         daemonStatus.set(null);
         lastSteerStatus.set(null);
       });
@@ -2230,6 +2262,7 @@ export function createAdeStore() {
     setupError,
     computerUseMessage,
     computerUseError,
+    mcpApps,
     minimizeToTray,
     colorSchemePref,
     setAppearance,

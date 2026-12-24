@@ -1,5 +1,6 @@
 import {
   computed,
+  Each,
   effect,
   linkedSignal,
   List,
@@ -24,6 +25,8 @@ import { ChatSwarmPanel } from "./ChatSwarmPanel";
 import type { ContextCardView } from "./contextBreakdown";
 import { currentLocaleTag, stateLabel, t } from "./i18n";
 import { AppIcon } from "./icons";
+import { McpAppView } from "./McpAppView";
+import { callsWithPage } from "./mcpApps";
 import { MENU_POPUP_ENDING, MENU_POPUP_STARTING } from "./menuStyles";
 import { optionName, planQuestion } from "./planApproval";
 import { QuestionCard } from "./QuestionCard";
@@ -1716,6 +1719,22 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                     />
                   </View>
                 )}
+                {/* Not in the card above: each event of the session brings new message objects,
+                    and the card is built again. `Each` keeps a row by its key, so an open page
+                    does not load again. */}
+                <Each
+                  of={callsWithPage(item())}
+                  key={(tc: ToolCallRecord) => `${store.activeSessionId()} ${tc.tool_call_id}`}
+                >
+                  {(tc) => (
+                    <McpAppView
+                      apps={store.mcpApps}
+                      sessionId={store.activeSessionId()}
+                      toolCallId={tc().tool_call_id}
+                      app={tc().mcp_app!}
+                    />
+                  )}
+                </Each>
               </View>
             );
           }}

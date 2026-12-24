@@ -390,6 +390,17 @@
       "send": "Send answer",
       "skip": "Skip"
     },
+    "mcpApp": {
+      "from": "Interactive view from %{server}",
+      "open": "Open view",
+      "close": "Close view",
+      "opening": "Opening the view…",
+      "inBrowser": "The view is open in your browser.",
+      "gone": "This view can no longer be opened. The text of the result is still here.",
+      "failed": "The view could not be opened: %{error}",
+      "linkQuestion": "The view of %{server} wants to open this address in your browser:",
+      "linkOpen": "Open"
+    },
     "openSwarmBoard": "Open Board",
     "openSwarmSide": "Side Panel",
     "swarmPanel": {

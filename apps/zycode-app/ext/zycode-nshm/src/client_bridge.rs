@@ -26,7 +26,7 @@ use zycode_protocol::{
     AgentConfigUpdateRequest, ApprovalRespondRequest, AttachRequest, BtwRequest,
     ClientCapabilitiesRequest, ComputerUseConfigRequest, CreateSessionRequest,
     DaemonStatusResponse, EventEnvelope,
-    HandoffOpenRequest, InitialConfigRequest, McpServerConfig, PromptAttachment,
+    HandoffOpenRequest, InitialConfigRequest, McpAppOpenRequest, McpServerConfig, PromptAttachment,
     QuestionRespondRequest, SkillsConfigSummary, SteerRequest, WorkspaceCreatePrRequest,
     WorkspaceRevertRequest, daemon_discovery_path, daemon_ipc_endpoint, inspect_agent_config,
     migrate_legacy_home, read_agent_engine, resolve_home, save_computer_use_config,
@@ -1615,6 +1615,39 @@ impl ZycodeNativeClient {
         let value =
             run_on_rt(async move { client.session_context(&session_id, count).await }).await?;
         serde_json::to_string(&value).map_err(|e| JsError::Error(e.to_string()))
+    }
+
+    /// Opens the page of a tool call of an MCP server (`zycode/session/mcp_app_open`, ACP `X17`)
+    /// and gives `{ app_id, url, prefers_border? }` as JSON. `theme` is `light` or `dark`;
+    /// `browser`: the page opens in the user's browser, not in a web view of the app.
+    pub async fn open_mcp_app(
+        this: Instance<Self>,
+        session_id: String,
+        tool_call_id: String,
+        theme: Option<String>,
+        locale: Option<String>,
+        browser: bool,
+    ) -> Result<String, JsError> {
+        let client = require_client(&this)?;
+        let req = McpAppOpenRequest {
+            session_id,
+            tool_call_id,
+            theme,
+            locale,
+            browser,
+        };
+        let opened = run_on_rt(async move { client.open_mcp_app(req).await }).await?;
+        serde_json::to_string(&opened).map_err(|e| JsError::Error(e.to_string()))
+    }
+
+    /// Closes a page of `openMcpApp` (`zycode/session/mcp_app_close`). `false`: it was not open.
+    pub async fn close_mcp_app(
+        this: Instance<Self>,
+        session_id: String,
+        app_id: String,
+    ) -> Result<bool, JsError> {
+        let client = require_client(&this)?;
+        run_on_rt(async move { client.close_mcp_app(&session_id, &app_id).await }).await
     }
 
     /// Cancels an active `/btw` side question (`zycode/session/btw_cancel`).

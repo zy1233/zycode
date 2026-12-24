@@ -390,6 +390,17 @@
       "send": "답 보내기",
       "skip": "건너뛰기"
     },
+    "mcpApp": {
+      "from": "%{server}의 대화형 화면",
+      "open": "화면 열기",
+      "close": "화면 닫기",
+      "opening": "화면을 여는 중…",
+      "inBrowser": "화면이 브라우저에서 열려 있습니다.",
+      "gone": "이 화면은 더 이상 열 수 없습니다. 결과 텍스트는 그대로 있습니다.",
+      "failed": "화면을 열 수 없습니다: %{error}",
+      "linkQuestion": "%{server}의 화면이 브라우저에서 다음 주소를 열려고 합니다:",
+      "linkOpen": "열기"
+    },
     "openSwarmBoard": "보드 열기",
     "openSwarmSide": "사이드",
     "swarmPanel": {

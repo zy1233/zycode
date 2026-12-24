@@ -390,6 +390,17 @@
       "send": "发送回答",
       "skip": "跳过"
     },
+    "mcpApp": {
+      "from": "来自 %{server} 的交互界面",
+      "open": "打开界面",
+      "close": "关闭界面",
+      "opening": "正在打开界面…",
+      "inBrowser": "界面已在浏览器中打开。",
+      "gone": "这个界面已无法打开，结果的文字仍在这里。",
+      "failed": "无法打开界面：%{error}",
+      "linkQuestion": "%{server} 的界面想在浏览器中打开这个地址：",
+      "linkOpen": "打开"
+    },
     "openSwarmBoard": "打开看板",
     "openSwarmSide": "侧栏",
     "swarmPanel": {
