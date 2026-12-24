@@ -509,3 +509,28 @@ class TestSettings:
         assert s.call_timeout == 120.0
         if bad.strip():
             assert "PI_MCP_CALL_TIMEOUT" in caplog.text
+
+
+class TestToolsForPages:
+    """A tool that its server keeps for its pages (MCP Apps) is not for the model."""
+
+    @pytest.mark.parametrize(
+        ("metadata", "expected"),
+        [
+            (None, True),
+            ({}, True),
+            ({"_meta": None}, True),
+            ({"_meta": {"ui": {"resourceUri": "ui://x"}}}, True),
+            ({"_meta": {"ui": {"visibility": ["model", "app"]}}}, True),
+            ({"_meta": {"ui": {"visibility": ["model"]}}}, True),
+            ({"_meta": {"ui": {"visibility": ["app"]}}}, False),
+            ({"_meta": {"ui": {"visibility": []}}}, False),
+            ({"_meta": {"ui": {"visibility": "app"}}}, True),
+        ],
+    )
+    def test_visibility(self, metadata, expected):
+        from types import SimpleNamespace
+
+        from pi_mcp.connection import for_model
+
+        assert for_model(SimpleNamespace(name="t", metadata=metadata)) is expected

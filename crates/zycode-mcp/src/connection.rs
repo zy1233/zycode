@@ -25,6 +25,7 @@ use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 use zycode_core::ToolAnnotations;
 
+use crate::apps::{AppResource, PAGE_TIMEOUT, ToolUi};
 use crate::errors::{RequestError, describe_error, error_text_for_model, startup_timeout_text};
 use crate::jsonrpc::Peer;
 use crate::redact::secrets_of;
@@ -66,6 +67,8 @@ pub struct ToolInfo {
     pub input_schema: Value,
     pub annotations: Option<ToolAnnotations>,
     pub has_output_schema: bool,
+    /// `_meta.ui`: its page, and who may call it (MCP Apps).
+    pub ui: ToolUi,
 }
 
 impl ToolInfo {
@@ -92,6 +95,7 @@ impl ToolInfo {
                 .unwrap_or_else(|| Value::Object(Default::default())),
             annotations: (annotations != ToolAnnotations::default()).then_some(annotations),
             has_output_schema: tool.get("outputSchema").is_some_and(|s| !s.is_null()),
+            ui: ToolUi::from_meta(tool.get("_meta")),
         })
     }
 }
@@ -189,6 +193,11 @@ impl ServerConnection {
         self.inner.lock_ignore_poison().tools.len()
     }
 
+    /// A tool of the server, as it listed it.
+    pub fn tool(&self, name: &str) -> Option<ToolInfo> {
+        self.inner.lock_ignore_poison().tools.get(name).cloned()
+    }
+
     pub fn secrets(&self) -> &[String] {
         &self.secrets
     }
@@ -257,7 +266,7 @@ impl ServerConnection {
             let opened =
                 Peer::connect(|core| open(&self.server, core, self.cwd.as_deref(), log)).await?;
             peer = Some(opened.clone());
-            opened.initialize().await?;
+            opened.initialize(self.settings.apps).await?;
             opened.list_tools().await
         };
         let outcome = tokio::select! {
@@ -520,6 +529,40 @@ impl ServerConnection {
         );
         (self.on_event)(&name, "not-back", text.clone());
         Err(text)
+    }
+
+    /// `resources/read` of `uri`: the raw result. An error text is cleaned of secrets.
+    pub async fn read_resource(
+        &self,
+        uri: &str,
+        signal: &CancellationToken,
+    ) -> Result<Value, String> {
+        let name = &self.server.name;
+        self.ensure_ready().await?;
+        let peer = self.inner.lock_ignore_poison().peer.clone();
+        let Some(peer) = peer else {
+            return Err(format!("MCP server \"{name}\" is not connected (ready)."));
+        };
+        let outcome = tokio::select! {
+            result = peer.read_resource(uri) => result,
+            _ = signal.cancelled() => return Err("Operation aborted".into()),
+            _ = tokio::time::sleep(PAGE_TIMEOUT) => {
+                return Err(format!(
+                    "MCP server \"{name}\" did not give the resource within {} s.",
+                    PAGE_TIMEOUT.as_secs()
+                ));
+            }
+        };
+        outcome.map_err(|error| error_text_for_model(error.message(), &self.secrets))
+    }
+
+    /// The page `uri` of this server (MCP Apps).
+    pub async fn read_app(
+        &self,
+        uri: &str,
+        signal: &CancellationToken,
+    ) -> Result<AppResource, String> {
+        AppResource::from_read(&self.read_resource(uri, signal).await?)
     }
 
     /// Call `tool` of this server and return the raw `tools/call` result.

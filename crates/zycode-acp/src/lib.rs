@@ -10,6 +10,7 @@ pub mod config;
 pub mod context_usage;
 pub mod git_context;
 pub mod goal;
+pub mod mcp_apps;
 pub mod pdd_kit;
 pub mod plan;
 pub mod post_edit;

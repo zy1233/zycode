@@ -436,3 +436,141 @@ async fn plan_mode_of_pi_python() {
     }
     plan_mode_through_the_daemon(Engine::Python).await;
 }
+
+/// The MCP test server of `zycode-mcp`, next to `pi-rust`.
+fn mcp_test_server() -> PathBuf {
+    let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
+    let mut build = std::process::Command::new(cargo);
+    build
+        .args(["build", "-p", "zycode-pi-mcp"])
+        .args(["--bin", "zycode-mcp-test-server"])
+        .current_dir(env!("CARGO_MANIFEST_DIR"));
+    if !cfg!(debug_assertions) {
+        build.arg("--release");
+    }
+    assert!(build.status().unwrap().success());
+    pi_rust().with_file_name(format!(
+        "zycode-mcp-test-server{}",
+        std::env::consts::EXE_SUFFIX
+    ))
+}
+
+/// `GET` of a page that the engine serves on this computer.
+async fn get(url: &str) -> std::io::Result<String> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let rest = url.strip_prefix("http://").expect("an http address");
+    let (host, path) = rest.split_once('/').expect("a path");
+    let mut stream = tokio::net::TcpStream::connect(host).await?;
+    let request = format!("GET /{path} HTTP/1.1\r\nHost: {host}\r\n\r\n");
+    stream.write_all(request.as_bytes()).await?;
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer).await?;
+    Ok(answer)
+}
+
+/// MCP Apps (X17) through the daemon: a tool call with a page, its address, and its end.
+#[tokio::test]
+async fn a_local_client_opens_the_page_of_an_mcp_tool() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let work = tmp.path().join("work");
+    std::fs::create_dir_all(&work).unwrap();
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::write(home.join("agent.toml"), "[mcp_apps]\nenabled = true\n").unwrap();
+    let trusted =
+        zycode_daemon::workspace::TrustedRepoGate::new(home.clone()).set_trusted(&work, true);
+    assert!(trusted.expect("trust the folder"));
+    let servers = serde_json::json!({"servers": [{
+        "name": "mock", "transport": "stdio", "enabled": true,
+        "command": mcp_test_server(), "args": [], "env": {"PI_MCP_TEST_APPS": "1"},
+    }]});
+    std::fs::write(home.join("mcp.json"), servers.to_string()).unwrap();
+
+    let call = serde_json::json!({"name": "mcp__mock__chart", "arguments": {"title": "sales"}});
+    let mut extra_env = mock_env();
+    extra_env.push(("PI_TEST_TOOL_CALL".to_owned(), call.to_string()));
+    let server = DaemonServer::start(DaemonConfig {
+        home: Some(home.clone()),
+        ws_port: 0,
+        idle_timeout: None,
+        use_mock_engine: false,
+        default_engine: Engine::Rust,
+        rust_worker: PythonWorkerConfig {
+            program: pi_rust().to_string_lossy().into_owned(),
+            args: Vec::new(),
+            extra_env,
+        },
+        ..DaemonConfig::default()
+    })
+    .await
+    .expect("start daemon");
+    let client = ZycodeClient::connect_home(&home, "e2e-mcp-apps")
+        .await
+        .expect("connect");
+    let id = client
+        .create_session(CreateSessionRequest {
+            cwd: work.to_string_lossy().into_owned(),
+            permission_mode: Some("always-approve".to_owned()),
+            ..Default::default()
+        })
+        .await
+        .expect("create a session")
+        .session_id;
+    let stop = client.prompt(&id, "show the sales").await.expect("a turn");
+    assert_eq!(stop, "end_turn");
+
+    let (attached, _rx) = client
+        .attach(AttachRequest {
+            session_id: id.clone(),
+            last_epoch: None,
+            after_seq: None,
+        })
+        .await
+        .expect("attach");
+    let calls: Vec<_> = attached
+        .snapshot
+        .expect("a snapshot")
+        .committed_messages
+        .into_iter()
+        .flat_map(|m| m.tool_calls)
+        .collect();
+    assert_eq!(calls.len(), 1, "{calls:?}");
+    let app = calls[0]
+        .mcp_app
+        .as_ref()
+        .unwrap_or_else(|| panic!("the call has no page: {calls:?}"));
+    assert_eq!((app.server.as_str(), app.tool.as_str()), ("mock", "chart"));
+    assert_eq!(app.resource_uri, "ui://mock/chart");
+
+    let request = |tool_call_id: &str| zycode_protocol::McpAppOpenRequest {
+        session_id: id.clone(),
+        tool_call_id: tool_call_id.to_owned(),
+        theme: Some("dark".to_owned()),
+        ..Default::default()
+    };
+    let opened = client
+        .open_mcp_app(request(&calls[0].tool_call_id))
+        .await
+        .expect("open the page");
+    let page = get(&opened.url).await.expect("the page is served");
+    assert!(page.starts_with("HTTP/1.1 200 OK"), "{page}");
+    assert!(page.contains("sales") && page.contains("\"theme\":\"dark\""));
+
+    match client.open_mcp_app(request("other")).await {
+        Err(zycode_client::ClientError::Rpc(error)) => {
+            assert_eq!(error.data.unwrap()["reason"], "app_gone");
+        }
+        other => panic!("{other:?}"),
+    }
+    assert!(client.close_mcp_app(&id, &opened.app_id).await.unwrap());
+    assert!(!client.close_mcp_app(&id, &opened.app_id).await.unwrap());
+    let gone = tokio::time::timeout(Duration::from_secs(10), async {
+        while get(&opened.url).await.is_ok_and(|page| !page.is_empty()) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    });
+    gone.await.expect("the page server ends");
+
+    drop(client);
+    server.shutdown().await;
+}

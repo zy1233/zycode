@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>MCP App</title>
+<style nonce="{{NONCE}}">
+html, body { margin: 0; padding: 0; background: transparent; overflow: hidden; }
+iframe { display: block; width: 100%; height: 100vh; border: 0; }
+</style>
+<iframe id="app" title="MCP App" sandbox="allow-scripts allow-same-origin allow-forms" referrerpolicy="no-referrer"></iframe>
+<script type="application/json" id="config">{{CONFIG}}</script>
+<script nonce="{{NONCE}}">
+{{SCRIPT}}
+</script>
+</html>

@@ -173,6 +173,8 @@ pub struct AgentConfig {
     pub post_edit_checks: PostEditChecksConfig,
     /// `[pdd_kit]`: the PDD Kit environment bridge ([`crate::pdd_kit`]). Off by default.
     pub pdd_kit: PddKitConfig,
+    /// `[mcp_apps] enabled`: show the pages of MCP tools ([`crate::mcp_apps`]). Off by default.
+    pub mcp_apps: bool,
     /// Notes for the user about settings that were dropped.
     pub notes: Vec<String>,
 }
@@ -828,6 +830,32 @@ fn read_pdd_kit(value: Option<&Toml>, notes: &mut Vec<String>) -> PddKitConfig {
     config
 }
 
+/// `[mcp_apps]` of `agent.toml`: `enabled` (off by default). `pi-python` has no MCP Apps and does
+/// not read it.
+fn read_mcp_apps(value: Option<&Toml>, notes: &mut Vec<String>) -> bool {
+    let table = match value {
+        None => return false,
+        Some(Toml::Table(table)) => table,
+        Some(_) => {
+            notes.push("mcp_apps in agent.toml is not a table, and it is ignored.".into());
+            return false;
+        }
+    };
+    for key in table.keys().filter(|key| *key != "enabled") {
+        notes.push(format!(
+            "The key \"{key}\" in [mcp_apps] is not known, and it is ignored."
+        ));
+    }
+    match table.get("enabled") {
+        None => false,
+        Some(Toml::Boolean(enabled)) => *enabled,
+        Some(_) => {
+            notes.push("enabled in [mcp_apps] must be true or false. MCP Apps are off.".into());
+            false
+        }
+    }
+}
+
 /// One entry of `[[post_edit_checks.commands]]`: a file glob and a command.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PostEditCheck {
@@ -1422,6 +1450,7 @@ pub fn load_config(home: &Path) -> AgentConfig {
     let task = read_task(table.get("task"), &mut notes);
     let post_edit_checks = read_post_edit_checks(table.get("post_edit_checks"), &mut notes);
     let pdd_kit = read_pdd_kit(table.get("pdd_kit"), &mut notes);
+    let mcp_apps = read_mcp_apps(table.get("mcp_apps"), &mut notes);
     if !advisor.model.is_empty() && !models.iter().any(|m| m.id == advisor.model) {
         notes.push(format!(
             "model in [advisor] is \"{}\", which is not the id of a model in [model] or [[models]]. The advisor tool is off.",
@@ -1468,6 +1497,7 @@ pub fn load_config(home: &Path) -> AgentConfig {
         task,
         post_edit_checks,
         pdd_kit,
+        mcp_apps,
         notes,
     }
 }

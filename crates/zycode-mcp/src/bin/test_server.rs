@@ -20,6 +20,7 @@
 //! - `PI_MCP_TEST_PAGE_SIZE`: give `tools/list` in pages of this many tools
 //! - `PI_MCP_TEST_HTTP_SSE`: (http) answer each request with an event stream, not JSON
 //! - `PI_MCP_TEST_HTTP_SESSION`: (http) give a session id, and want it on each request
+//! - `PI_MCP_TEST_APPS`: add the tools and the page of the MCP Apps tests
 //! - `PI_MCP_TEST_DELETE_FILE`: (http) write this file when the client ends the session
 
 use std::collections::HashMap;
@@ -76,6 +77,33 @@ fn tools() -> Vec<Value> {
     ]
 }
 
+/// The tools of the MCP Apps tests (`PI_MCP_TEST_APPS`).
+fn app_tools() -> Vec<Value> {
+    let page = "ui://mock/chart";
+    vec![
+        json!({"name": "chart", "description": "Show a chart.",
+               "inputSchema": schema(json!({"title": {"type": "string"}}), &["title"]),
+               "_meta": {"ui": {"resourceUri": page}}}),
+        json!({"name": "refresh", "description": "For the page only.",
+               "inputSchema": schema(json!({"n": {"type": "integer"}}), &[]),
+               "_meta": {"ui": {"visibility": ["app"]}}}),
+        json!({"name": "refresh_quietly", "description": "For the page only; it only reads.",
+               "inputSchema": schema(json!({}), &[]), "annotations": {"readOnlyHint": true},
+               "_meta": {"ui": {"visibility": ["app"]}}}),
+        json!({"name": "model_only", "description": "Not for the page.",
+               "inputSchema": schema(json!({}), &[]),
+               "_meta": {"ui": {"visibility": ["model"]}}}),
+        json!({"name": "no_page", "description": "Its page is not there.",
+               "inputSchema": schema(json!({}), &[]),
+               "_meta": {"ui": {"resourceUri": "ui://mock/missing"}}}),
+        json!({"name": "client_capabilities", "description": "What the client said in initialize.",
+               "inputSchema": schema(json!({}), &[])}),
+    ]
+}
+
+/// The page of `chart`.
+const PAGE: &str = "<!doctype html><title>chart</title><p id=chart>chart";
+
 fn text_result(text: impl Into<String>) -> Value {
     json!({"content": [{"type": "text", "text": text.into()}], "isError": false})
 }
@@ -90,6 +118,10 @@ struct Server {
     /// The session id of the HTTP mode with sessions (`None`: none yet, or forgotten).
     session: Mutex<Option<String>>,
     sessions: std::sync::atomic::AtomicU64,
+    /// `PI_MCP_TEST_APPS`.
+    apps: bool,
+    /// `capabilities` of `initialize`.
+    client: Mutex<Value>,
 }
 
 impl Server {
@@ -185,6 +217,17 @@ impl Server {
                 *self.session.lock_ignore_poison() = None;
                 text_result("terminated")
             }
+            "chart" if self.apps => json!({
+                "content": [{"type": "text", "text": format!("chart: {}", text("title"))}],
+                "structuredContent": {"points": [1, 2, 3]},
+                "isError": false,
+            }),
+            "refresh" | "refresh_quietly" | "no_page" | "model_only" if self.apps => {
+                text_result(format!("{name}: {args}"))
+            }
+            "client_capabilities" if self.apps => {
+                text_result(self.client.lock_ignore_poison().to_string())
+            }
             other => error_result(format!("Unknown tool: {other}")),
         }
     }
@@ -201,6 +244,22 @@ impl Server {
                 json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32000, "message": text}}),
             );
         }
+        if method == "initialize" {
+            *self.client.lock_ignore_poison() =
+                params.get("capabilities").cloned().unwrap_or(Value::Null);
+        }
+        if method == "resources/read" && self.apps {
+            let uri = params.get("uri").and_then(Value::as_str).unwrap_or("");
+            return Some(if uri == "ui://mock/chart" {
+                json!({"jsonrpc": "2.0", "id": id, "result": {"contents": [{
+                    "uri": uri, "mimeType": "text/html;profile=mcp-app", "text": PAGE,
+                    "_meta": {"ui": {"csp": {"connectDomains": ["https://api.example.com"]}}},
+                }]}})
+            } else {
+                json!({"jsonrpc": "2.0", "id": id,
+                       "error": {"code": -32002, "message": "Resource not found"}})
+            });
+        }
         let result = match method {
             "initialize" => json!({
                 "protocolVersion": params.get("protocolVersion").cloned().unwrap_or(json!("2025-06-18")),
@@ -209,7 +268,10 @@ impl Server {
             }),
             "ping" => json!({}),
             "tools/list" => {
-                let all = tools();
+                let mut all = tools();
+                if self.apps {
+                    all.extend(app_tools());
+                }
                 let size = std::env::var("PI_MCP_TEST_PAGE_SIZE")
                     .ok()
                     .and_then(|v| v.parse::<usize>().ok())
@@ -530,6 +592,8 @@ async fn main() {
             .then(|| args.get(1).cloned().unwrap_or_default()),
         session: Mutex::new(None),
         sessions: Default::default(),
+        apps: std::env::var("PI_MCP_TEST_APPS").is_ok_and(|v| !v.is_empty()),
+        client: Mutex::new(Value::Null),
     });
     let port = || args.get(1).and_then(|p| p.parse().ok()).unwrap_or(0);
     match args.first().map(String::as_str) {

@@ -89,6 +89,10 @@ pub struct ToolCallRecord {
         deserialize_with = "crate::blocks::known_blocks"
     )]
     pub blocks: Vec<crate::blocks::ResultBlock>,
+    /// The page of the call (ACP extension X17, `_meta["pi/mcpApp"]`), while its session is
+    /// open in the engine that ran it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mcp_app: Option<crate::mcp_app::McpAppRef>,
     /// Bounded live sub-agent events (ACP extension X16, `_meta["pi/subagentEvents"]`).
     #[serde(
         default,
@@ -421,6 +425,11 @@ pub enum SessionEventKind {
         tool_call_id: String,
         #[serde(deserialize_with = "crate::blocks::known_blocks")]
         blocks: Vec<crate::blocks::ResultBlock>,
+    },
+    /// The call has a page that a client can open (ACP extension X17, `_meta["pi/mcpApp"]`).
+    ToolMcpApp {
+        tool_call_id: String,
+        app: crate::mcp_app::McpAppRef,
     },
     /// Bounded live sub-agent events (ACP extension X16, `_meta["pi/subagentEvents"]`).
     SubagentEvents {

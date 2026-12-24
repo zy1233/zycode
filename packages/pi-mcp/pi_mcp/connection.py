@@ -67,6 +67,17 @@ async def _shielded(future: asyncio.Future[Any]) -> Any:
     return await asyncio.shield(future)
 
 
+def for_model(lc_tool: Any) -> bool:
+    """Whether the model may have this tool. A tool whose ``_meta.ui.visibility`` leaves ``model``
+    out is only for the pages of its server (MCP Apps); this engine shows no pages, so nobody
+    can call it. ``pi-rust`` has the same rule (``ToolUi`` in ``crates/zycode-mcp/src/apps.rs``).
+    """
+    meta = (getattr(lc_tool, "metadata", None) or {}).get("_meta")
+    ui = meta.get("ui") if isinstance(meta, dict) else None
+    visibility = ui.get("visibility") if isinstance(ui, dict) else None
+    return not isinstance(visibility, list) or "model" in visibility
+
+
 class ServerConnection:
     """The connection to one server that the client passed."""
 
@@ -212,6 +223,8 @@ class ServerConnection:
 
         inner: dict[str, AgentTool] = {}
         for lc_tool in lc_tools:
+            if not for_model(lc_tool):
+                continue
             try:
                 inner[lc_tool.name] = from_langchain_tool(lc_tool)
             except Exception:

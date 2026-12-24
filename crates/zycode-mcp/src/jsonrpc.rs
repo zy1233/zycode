@@ -2,7 +2,7 @@
 //! answers to the requests of the server, and the end of the connection.
 //!
 //! The behaviour follows `ClientSession` of the MCP Python SDK: `initialize` with the newest
-//! protocol version and no client capabilities, `notifications/initialized` after it, `ping`
+//! protocol version and no client capabilities (but the MCP Apps extension when it is on), `notifications/initialized` after it, `ping`
 //! answered with `{}`, and `roots/list`, `sampling/createMessage` and `elicitation/create`
 //! refused with "... not supported" (`INVALID_REQUEST`). When the connection ends, every request
 //! that still waits fails at once (`Connection closed`, the SDK's `CONNECTION_CLOSED`).
@@ -254,13 +254,18 @@ impl Peer {
     }
 
     /// `initialize`, then `notifications/initialized`.
-    pub async fn initialize(&self) -> Result<Initialized, RequestError> {
+    /// `apps`: the client shows MCP Apps ([`crate::apps`]).
+    pub async fn initialize(&self, apps: bool) -> Result<Initialized, RequestError> {
+        let mut capabilities = json!({});
+        if apps {
+            capabilities["extensions"] = crate::apps::client_extensions();
+        }
         let result = self
             .request(
                 "initialize",
                 Some(json!({
                     "protocolVersion": PROTOCOL_VERSION,
-                    "capabilities": {},
+                    "capabilities": capabilities,
                     "clientInfo": {"name": CLIENT_NAME, "version": CLIENT_VERSION},
                 })),
             )
@@ -310,6 +315,11 @@ impl Peer {
             Some(json!({"name": name, "arguments": arguments})),
         )
         .await
+    }
+
+    pub async fn read_resource(&self, uri: &str) -> Result<Value, RequestError> {
+        self.request("resources/read", Some(json!({"uri": uri})))
+            .await
     }
 
     pub async fn ping(&self) -> Result<Value, RequestError> {

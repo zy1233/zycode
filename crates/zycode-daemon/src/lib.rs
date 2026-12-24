@@ -791,6 +791,56 @@ impl DaemonState {
         })
     }
 
+    /// Open the page of a tool call of an MCP server (`X17`). `data.reason` of an error:
+    /// `app_gone` (the engine no longer has the call: the session was opened again, or many
+    /// calls came after it), `app_failed` (the server gave no page), or none.
+    pub async fn open_mcp_app(
+        &self,
+        req: &zycode_protocol::McpAppOpenRequest,
+    ) -> Result<zycode_protocol::McpAppOpenResponse, RpcError> {
+        let worker = self.clone_worker(&req.session_id).await?;
+        let with_reason = |code: i32, message: String, reason: &str| {
+            let mut error = RpcError::new(code, message);
+            error.data = Some(serde_json::json!({ "reason": reason }));
+            error
+        };
+        let opened = worker.open_mcp_app(req).await.map_err(|e| match e {
+            EngineError::Rpc { code, message } if code == error_codes::METHOD_NOT_FOUND => {
+                RpcError::new(
+                    error_codes::METHOD_NOT_FOUND,
+                    format!("this agent has no pages of MCP tools: {message}"),
+                )
+            }
+            EngineError::Rpc { code, .. } if code == error_codes::INVALID_PARAMS => with_reason(
+                error_codes::INVALID_PARAMS,
+                "the page of this tool call can no longer be opened".to_owned(),
+                "app_gone",
+            ),
+            EngineError::Rpc { message, .. } => {
+                with_reason(error_codes::ENGINE_ERROR, message, "app_failed")
+            }
+            e => RpcError::new(error_codes::ENGINE_ERROR, e.to_string()),
+        })?;
+        // The client shows this address: it must be a page of the engine on this computer.
+        if !opened.url.starts_with("http://127.0.0.1:") {
+            return Err(with_reason(
+                error_codes::ENGINE_ERROR,
+                "the agent gave an address that is not on this computer".to_owned(),
+                "app_failed",
+            ));
+        }
+        Ok(opened)
+    }
+
+    /// Close a page of [`Self::open_mcp_app`]. `false`: it was not open.
+    pub async fn close_mcp_app(&self, session_id: &str, app_id: &str) -> Result<bool, RpcError> {
+        let worker = self.clone_worker(session_id).await?;
+        worker
+            .close_mcp_app(app_id)
+            .await
+            .map_err(|e| RpcError::new(error_codes::ENGINE_ERROR, e.to_string()))
+    }
+
     pub async fn history_page(
         &self,
         session_id: &str,

@@ -37,6 +37,9 @@ pub struct Settings {
     /// How long the first turn waits for the servers that start (`BARRIER_WAIT`; no variable
     /// sets it: it is here for the tests, as `pi-mcp`'s tests patch the constant).
     pub barrier_wait: Duration,
+    /// Tell the servers that this client shows MCP Apps, and keep what their pages need
+    /// ([`crate::apps`]). Off unless the agent turns it on.
+    pub apps: bool,
 }
 
 impl Default for Settings {
@@ -45,6 +48,7 @@ impl Default for Settings {
             startup_timeout: DEFAULT_STARTUP_TIMEOUT,
             call_timeout: DEFAULT_CALL_TIMEOUT,
             barrier_wait: BARRIER_WAIT,
+            apps: false,
         }
     }
 }
@@ -75,6 +79,7 @@ impl Settings {
             startup_timeout: seconds(&get, STARTUP_TIMEOUT_ENV, DEFAULT_STARTUP_TIMEOUT),
             call_timeout: seconds(&get, CALL_TIMEOUT_ENV, DEFAULT_CALL_TIMEOUT),
             barrier_wait: BARRIER_WAIT,
+            apps: false,
         }
     }
 }

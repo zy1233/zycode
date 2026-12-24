@@ -606,6 +606,8 @@ impl SessionProjection {
             | SessionEventKind::BtwDelta { .. }
             | SessionEventKind::BtwDone { .. }
             | SessionEventKind::SubagentEvents { .. }
+            // The Agents window shows no pages of MCP tools; the text of the result stays.
+            | SessionEventKind::ToolMcpApp { .. }
             | SessionEventKind::Unknown => Vec::new(),
         };
         if !out.is_empty() {

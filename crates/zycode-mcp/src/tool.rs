@@ -3,12 +3,13 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use serde_json::Value;
+use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 use zycode_core::tool::UpdateSink;
 use zycode_core::{AgentTool, ToolAnnotations, ToolResult};
 use zycode_safety::pytext;
 
+use crate::apps::{AppCall, AppStore};
 use crate::connection::{ServerConnection, ToolInfo};
 use crate::errors::error_text_for_model;
 use crate::shape::{convert_call_result, shape};
@@ -25,10 +26,17 @@ pub struct McpTool {
     description: String,
     parameters: Value,
     annotations: Option<ToolAnnotations>,
+    /// The page of the tool and where its calls are kept for it (MCP Apps, when they are on).
+    app: Option<(String, Arc<AppStore>)>,
 }
 
 impl McpTool {
-    pub(crate) fn new(connection: Arc<ServerConnection>, info: &ToolInfo, name: String) -> Self {
+    pub(crate) fn new(
+        connection: Arc<ServerConnection>,
+        info: &ToolInfo,
+        name: String,
+        apps: Option<Arc<AppStore>>,
+    ) -> Self {
         let server = connection.name().to_string();
         let raw = info.description.clone().unwrap_or_default();
         let description = pytext::strip(&raw).to_string();
@@ -51,6 +59,7 @@ impl McpTool {
             name,
             parameters,
             annotations: info.annotations.clone(),
+            app: info.ui.resource_uri.clone().zip(apps),
             connection,
         }
     }
@@ -90,14 +99,33 @@ impl AgentTool for McpTool {
 
     async fn execute(
         &self,
-        _tool_call_id: &str,
+        tool_call_id: &str,
         args: Value,
         signal: CancellationToken,
         _on_update: UpdateSink,
     ) -> Result<ToolResult, String> {
+        let for_page = self.app.as_ref().map(|_| args.clone());
         let (raw, has_output_schema) = self.connection.call(&self.tool, args, &signal).await?;
         match convert_call_result(&raw, &self.tool, has_output_schema) {
-            Ok((blocks, structured)) => Ok(shape(blocks, structured, self.server(), &self.tool)),
+            Ok((blocks, structured)) => {
+                let mut result = shape(blocks, structured, self.server(), &self.tool);
+                if let Some(((uri, store), arguments)) = self.app.as_ref().zip(for_page) {
+                    let call = AppCall {
+                        connection: self.connection.clone(),
+                        tool: self.tool.clone(),
+                        resource_uri: uri.clone(),
+                        arguments,
+                        result: raw,
+                    };
+                    if store.put(tool_call_id, call) {
+                        // For the live event only: a stored session has no page to open.
+                        result.event_details = Some(json!({"mcpApp": {
+                            "server": self.server(), "tool": self.tool, "resourceUri": uri,
+                        }}));
+                    }
+                }
+                Ok(result)
+            }
             // the server answered, with an error (or with content that cannot be shown)
             Err(text) => Err(error_text_for_model(&text, self.connection.secrets())),
         }

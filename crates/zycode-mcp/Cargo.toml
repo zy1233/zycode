@@ -12,6 +12,7 @@ name = "zycode_mcp"
 
 [dependencies]
 async-trait.workspace = true
+base64 = "0.22"
 chrono.workspace = true
 futures.workspace = true
 hex.workspace = true

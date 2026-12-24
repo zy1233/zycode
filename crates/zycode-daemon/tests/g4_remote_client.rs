@@ -461,3 +461,34 @@ async fn g4_remote_client_methods_are_a_closed_list_and_the_scope_sticks() {
     assert_forbidden(narrowed.call("zycode/config/get", json!({})).await);
     d.server.shutdown().await;
 }
+
+/// The pages of MCP tools are served on this computer, and they call tools: a client on another
+/// computer can use neither.
+#[tokio::test]
+async fn g4_remote_client_cannot_open_the_page_of_an_mcp_tool() {
+    let d = Daemon::start().await;
+    let sid = d.session("mcp-app").await;
+    let mut remote = d.client(Some("remote")).await;
+    for (method, params) in [
+        (
+            "zycode/session/mcp_app_open",
+            json!({"session_id": sid, "tool_call_id": "c1"}),
+        ),
+        (
+            "zycode/session/mcp_app_close",
+            json!({"session_id": sid, "app_id": "a1"}),
+        ),
+    ] {
+        assert_forbidden(remote.call(method, params).await);
+    }
+    // A local client gets the answer of the engine: the mock has no such pages.
+    let mut local = d.client(None).await;
+    let error = local
+        .call(
+            "zycode/session/mcp_app_open",
+            json!({"session_id": sid, "tool_call_id": "c1"}),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(error["code"], json!(-32601));
+}

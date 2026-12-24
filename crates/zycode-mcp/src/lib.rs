@@ -15,6 +15,7 @@
 //!   - `PI_MCP_STARTUP_TIMEOUT`: seconds a server may take to start (default 60)
 //!   - `PI_MCP_CALL_TIMEOUT`: seconds a tool call may take (default 120)
 
+pub mod apps;
 pub mod connection;
 pub mod errors;
 pub mod jsonrpc;
@@ -27,6 +28,7 @@ pub mod shape;
 pub mod tool;
 pub mod transport;
 
+pub use apps::{AppCall, AppCsp, AppResource, AppStore, ToolUi};
 pub use connection::{ServerConnection, State};
 pub use manager::{COMMAND, COMMAND_DESCRIPTION, Manager, NO_SERVERS, Notify};
 pub use server::{ClientMcpServer, Transport, client_mcp_servers};

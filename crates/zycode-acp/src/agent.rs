@@ -106,6 +106,8 @@ struct SessionState {
     auto: Arc<AutoSession>,
     /// The MCP servers that the client passed (`pi-mcp`): their tools, `/mcp`, the barrier.
     mcp: Arc<zycode_mcp::Manager>,
+    /// The pages of MCP tools that a client has open ([`crate::mcp_apps`]).
+    mcp_apps: crate::mcp_apps::AppServers,
     /// The lines of the MCP servers for the user, held until the client knows the session.
     notices: Arc<NoticeGate>,
     /// `/goal` and its tools (`pi-goal-x`), taken back from the file when the session opens.
@@ -361,6 +363,8 @@ pub struct Agent {
     /// Whether the client offers Plan mode: all but the chat gateway, where other people than
     /// the owner can write in the chat that would approve a plan.
     client_plan: AtomicBool,
+    /// The client can show the pages of MCP tools (X17: `_meta["pi/capabilities"].mcpApps`).
+    client_mcp_apps: AtomicBool,
     /// The side chats in flight, by session and `btwId` (X10).
     btw_runs: Mutex<HashMap<(String, String), CancellationToken>>,
     /// One change of a session's mode at a time (`_mode_lock`).
@@ -647,6 +651,7 @@ impl Agent {
             client_btw: AtomicBool::new(false),
             client_elicitation: AtomicBool::new(false),
             client_plan: AtomicBool::new(true),
+            client_mcp_apps: AtomicBool::new(false),
             btw_runs: Mutex::new(HashMap::new()),
             mode_lock: tokio::sync::Mutex::new(()),
             tokenizers,
@@ -687,6 +692,7 @@ impl Agent {
     /// stdio server is a child process), and the lines they still send are dropped.
     async fn end_mcp(state: &SessionState) {
         state.notices.close();
+        state.mcp_apps.close_all();
         state.mcp.close().await;
     }
 
@@ -731,6 +737,12 @@ impl Agent {
                     .and_then(Value::as_bool)
                     == Some(true);
                 self.client_btw.store(btw, Ordering::SeqCst);
+                let mcp_apps = params
+                    .pointer("/clientCapabilities/_meta/pi~1capabilities")
+                    .and_then(|c| c.get(zycode_protocol::ACP_MCP_APPS_CAPABILITY))
+                    .and_then(Value::as_bool)
+                    == Some(true);
+                self.client_mcp_apps.store(mcp_apps, Ordering::SeqCst);
                 let elicitation = params
                     .pointer("/clientCapabilities/elicitation/form")
                     .is_some_and(Value::is_object);
@@ -801,6 +813,9 @@ impl Agent {
             }
             // Register item X13.
             "_pi/session/context" => self.context_breakdown(&params).await,
+            // Register item X17.
+            "_pi/session/mcp_app_open" => self.open_mcp_app(&params).await,
+            "_pi/session/mcp_app_close" => self.close_mcp_app(&params),
             other => Err(RpcError::method_not_found(other)),
         }
     }
@@ -869,10 +884,11 @@ impl Agent {
             // X14: `task` and `swarm` updates carry their card in `_meta["pi/progress"]`.
             // X15: result blocks in `_meta["pi/blocks"]`, of the kinds listed.
             // X16: live sub-agent stream (`_meta["pi/subagentEvents"]`) and origin (`_meta["pi/origin"]`).
+            // X17: the pages of MCP tools (`_meta["pi/mcpApp"]`, `pi/session/mcp_app_open`).
             "_meta": {"pi/capabilities": {
                 "steer": true, "btw": true, "singleWriter": true, "toolName": true,
                 "contextBreakdown": true, "progress": true, "blocks": zycode_protocol::BLOCK_KINDS,
-                "subagentStream": true,
+                "subagentStream": true, "mcpApps": self.shows_mcp_apps(),
             }},
         })
     }
@@ -1053,7 +1069,10 @@ impl Agent {
                 mcp_servers,
                 Some(cwd.clone()),
                 config.home.clone(),
-                zycode_mcp::Settings::from_env(),
+                zycode_mcp::Settings {
+                    apps: self.shows_mcp_apps(),
+                    ..zycode_mcp::Settings::from_env()
+                },
                 Arc::new(move |text| notices.notify(text)),
             ))
         };
@@ -1105,6 +1124,7 @@ impl Agent {
             steers: Mutex::new(SteerState::default()),
             auto,
             mcp,
+            mcp_apps: Default::default(),
             notices,
             goal,
             agents: Mutex::new(None),
@@ -1120,6 +1140,7 @@ impl Agent {
             // `_end_replaced_harness`: what the old binding started (an MCP server is a child
             // process) would run on.
             old.notices.close();
+            old.mcp_apps.close_all();
             old.mcp.close().await;
         }
         // Extensions are code: with a question about the project they start with the answer
@@ -3464,6 +3485,7 @@ impl LoopHooks for TurnHooks {
             builtin: BUILTIN_TOOL_NAMES.contains(&name) && tool.is_some(),
             subagent_cwd: None,
             subagent_origin: None,
+            app_server: None,
         };
         self.agent.gate_call(&self.state, call, signal).await
     }
@@ -3521,6 +3543,16 @@ struct GateCall<'a> {
     builtin: bool,
     subagent_cwd: Option<&'a str>,
     subagent_origin: Option<&'a zycode_protocol::ApprovalOrigin>,
+    /// The call comes from the page of a tool of this MCP server, not from the model.
+    app_server: Option<&'a str>,
+}
+
+impl GateCall<'_> {
+    /// Who asks, when it is not the model of the session: the user must see that.
+    fn asker(&self) -> Option<String> {
+        self.app_server
+            .map(|server| format!("asked by the page of the MCP server \"{server}\""))
+    }
 }
 
 impl Agent {
@@ -3547,7 +3579,7 @@ impl Agent {
             return None;
         }
         let name = call.name;
-        let mut notes: Vec<String> = Vec::new();
+        let mut notes: Vec<String> = call.asker().into_iter().collect();
         if state.mode() == PermissionMode::Auto {
             let auto_call = AutoCall {
                 id: call.id,
@@ -3649,6 +3681,10 @@ impl Agent {
                 (plan::NOTE, None)
             }
             PlanVerdict::Ask { note, file } => (note, file),
+        };
+        let note = match call.asker() {
+            Some(asker) => format!("{asker}; {note}"),
+            None => note.to_string(),
         };
         let title = match call.subagent_cwd {
             Some(cwd) => format!("{} ({note}; workflow sub-agent in {cwd})", call.name),
@@ -3798,6 +3834,132 @@ impl crate::plan::PlanHost for SessionBridge {
     }
 }
 
+impl Agent {
+    /// `[mcp_apps] enabled` is on and the client can show the pages (X17).
+    fn shows_mcp_apps(&self) -> bool {
+        self.client_mcp_apps.load(Ordering::SeqCst) && self.config().mcp_apps
+    }
+
+    /// `pi/session/mcp_app_open` (X17): serve the page of a finished tool call, and say where.
+    /// `sessionId` and `toolCallId` are needed; `theme`, `locale` and `browser` say how it is
+    /// shown ([`crate::mcp_apps::Look`]).
+    async fn open_mcp_app(self: &Arc<Self>, params: &Value) -> RpcResult {
+        let method = zycode_protocol::ACP_MCP_APP_OPEN_METHOD;
+        let need = |name: &str, snake: &str| {
+            trimmed_param(params, name, snake).ok_or_else(|| {
+                RpcError::invalid_params(
+                    json!({"reason": format!("{name} is required"), "method": method}),
+                )
+            })
+        };
+        let id = need("sessionId", "session_id")?;
+        let tool_call_id = need("toolCallId", "tool_call_id")?;
+        let state = self.session(&id)?;
+        let call = state
+            .mcp
+            .apps()
+            .and_then(|apps| apps.get(&tool_call_id))
+            .ok_or_else(|| {
+                RpcError::invalid_params(json!({"reason": "app_gone", "method": method}))
+            })?;
+        let failed = |text: String| {
+            let mut error = RpcError::internal(text);
+            error.data = Some(json!({"reason": "app_failed", "method": method}));
+            error
+        };
+        let page = call
+            .connection
+            .read_app(&call.resource_uri, &CancellationToken::new())
+            .await
+            .map_err(failed)?;
+        let host = Arc::new(SessionBridge {
+            agent: self.clone(),
+            state: state.clone(),
+        });
+        let look = crate::mcp_apps::Look::from_params(params);
+        let opened = state
+            .mcp_apps
+            .open(host, &tool_call_id, call, page, look)
+            .await
+            .map_err(|e| failed(format!("The page could not be served: {e}")))?;
+        // The session may have ended while the page was read: nothing would end this one.
+        if !self
+            .sessions
+            .lock_ignore_poison()
+            .get(&id)
+            .is_some_and(|now| Arc::ptr_eq(now, &state))
+        {
+            state.mcp_apps.close_all();
+            return Err(RpcError::invalid_params(
+                json!({"reason": "app_gone", "method": method}),
+            ));
+        }
+        Ok(json!({
+            "appId": opened.id,
+            "url": opened.url,
+            "prefersBorder": opened.prefers_border,
+        }))
+    }
+
+    /// `pi/session/mcp_app_close` (X17).
+    fn close_mcp_app(&self, params: &Value) -> RpcResult {
+        let method = zycode_protocol::ACP_MCP_APP_CLOSE_METHOD;
+        let need = |name: &str, snake: &str| {
+            trimmed_param(params, name, snake).ok_or_else(|| {
+                RpcError::invalid_params(
+                    json!({"reason": format!("{name} is required"), "method": method}),
+                )
+            })
+        };
+        let state = self.session(&need("sessionId", "session_id")?)?;
+        let closed = state.mcp_apps.close(&need("appId", "app_id")?);
+        Ok(json!({"closed": closed}))
+    }
+}
+
+#[async_trait]
+impl crate::mcp_apps::AppHost for SessionBridge {
+    async fn call_tool(
+        &self,
+        app: &zycode_mcp::AppCall,
+        tool: &str,
+        arguments: Value,
+        signal: &CancellationToken,
+    ) -> Result<Value, String> {
+        let server = app.connection.name();
+        let info = app
+            .connection
+            .tool(tool)
+            .filter(|info| info.ui.app)
+            .ok_or_else(|| format!("The tool \"{tool}\" is not for pages."))?;
+        // The name that the user knows from the calls of the model; a tool that the model does
+        // not have gets the name that it would have.
+        let name = self
+            .state
+            .mcp
+            .public_name(server, tool)
+            .unwrap_or_else(|| zycode_mcp::names::public_name(server, tool, &mut Vec::new()));
+        let id = format!("mcp-app-{}", uuid::Uuid::new_v4().simple());
+        let gate = GateCall {
+            id: &id,
+            name: &name,
+            args: &arguments,
+            annotations: info.annotations.clone(),
+            builtin: false,
+            subagent_cwd: None,
+            subagent_origin: None,
+            app_server: Some(server),
+        };
+        if let Some(stopped) = self.agent.gate_call(&self.state, gate, signal).await
+            && stopped.block
+        {
+            return Err(stopped.reason.unwrap_or_else(|| "Not allowed".into()));
+        }
+        let (raw, _) = app.connection.call(tool, arguments, signal).await?;
+        Ok(raw)
+    }
+}
+
 /// What a `task` call needs of its session (`SubagentHost`): its folder, trust, model and
 /// permission check.
 struct SessionBridge {
@@ -3849,6 +4011,7 @@ impl crate::task::SubagentHost for SessionBridge {
             builtin: call.builtin,
             subagent_cwd: Some(call.cwd),
             subagent_origin: call.origin,
+            app_server: None,
         };
         self.agent.gate_call(&self.state, gate, signal).await
     }

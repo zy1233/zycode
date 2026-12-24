@@ -961,6 +961,20 @@ async fn dispatch_authenticated(
                 .await
         }
 
+        methods::SESSION_MCP_APP_OPEN => {
+            let parsed: zycode_protocol::McpAppOpenRequest = parse_params(req.params)?;
+            let opened = state.open_mcp_app(&parsed).await?;
+            Ok(serde_json::to_value(opened).unwrap())
+        }
+
+        methods::SESSION_MCP_APP_CLOSE => {
+            let parsed: zycode_protocol::McpAppCloseRequest = parse_params(req.params)?;
+            let closed = state
+                .close_mcp_app(&parsed.session_id, &parsed.app_id)
+                .await?;
+            Ok(json!({ "closed": closed }))
+        }
+
         methods::SESSION_STEER => {
             let parsed: SteerRequest = parse_params(req.params)?;
             let resp = state

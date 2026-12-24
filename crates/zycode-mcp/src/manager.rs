@@ -12,6 +12,7 @@ use zycode_core::sync::LockExt as _;
 
 use zycode_core::ToolRef;
 
+use crate::apps::AppStore;
 use crate::connection::{EventFn, ReadyFn, ServerConnection, State, ToolInfo};
 use crate::names::public_name;
 use crate::server::ClientMcpServer;
@@ -37,6 +38,8 @@ struct Shared {
     /// The tools, in the order they were registered.
     tools: Vec<ToolRef>,
     said: HashSet<(String, String)>,
+    /// The calls whose page can be opened (`None`: MCP Apps are off).
+    apps: Option<Arc<AppStore>>,
 }
 
 impl Shared {
@@ -79,6 +82,7 @@ impl Manager {
             public: HashMap::new(),
             tools: Vec::new(),
             said: HashSet::new(),
+            apps: settings.apps.then(Arc::default),
         }));
         // The callbacks hold the shared state weakly: the tools in it hold the connections.
         let weak: Weak<Mutex<Shared>> = Arc::downgrade(&shared);
@@ -134,6 +138,17 @@ impl Manager {
     /// The tools of the servers that have been ready, in the order they came.
     pub fn tools(&self) -> Vec<ToolRef> {
         self.shared.lock_ignore_poison().tools.clone()
+    }
+
+    /// The calls whose page can be opened (`None`: MCP Apps are off).
+    pub fn apps(&self) -> Option<Arc<AppStore>> {
+        self.shared.lock_ignore_poison().apps.clone()
+    }
+
+    /// The name that the model sees of a tool of a server (`None`: the model does not have it).
+    pub fn public_name(&self, server: &str, tool: &str) -> Option<String> {
+        let key = (server.to_string(), tool.to_string());
+        self.shared.lock_ignore_poison().public.get(&key).cloned()
     }
 
     // -- life ---------------------------------------------------------------------------
@@ -242,16 +257,23 @@ impl Manager {
     }
 }
 
-/// Register the tools of a server that is ready (new ones only, after a reconnect).
+/// Register the tools of a server that is ready (new ones only, after a reconnect). A tool whose
+/// `_meta.ui.visibility` leaves the model out is for the pages of its server only, whether MCP
+/// Apps are on or not.
 fn register(shared: &Mutex<Shared>, connection: &Arc<ServerConnection>, tools: &[ToolInfo]) {
     let mut shared = shared.lock_ignore_poison();
     for info in tools {
         let key = (connection.name().to_string(), info.name.clone());
-        if shared.public.contains_key(&key) {
+        if !info.ui.model || shared.public.contains_key(&key) {
             continue;
         }
         let name = public_name(connection.name(), &info.name, &mut shared.taken);
-        let tool: ToolRef = Arc::new(McpTool::new(connection.clone(), info, name.clone()));
+        let tool: ToolRef = Arc::new(McpTool::new(
+            connection.clone(),
+            info,
+            name.clone(),
+            shared.apps.clone(),
+        ));
         shared.tools.push(tool);
         shared.public.insert(key, name);
     }

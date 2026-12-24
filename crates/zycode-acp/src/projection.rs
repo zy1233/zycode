@@ -6,6 +6,7 @@ use regex::Regex;
 use serde_json::{Map, Value, json};
 use zycode_core::{AgentEventKind, AssistantEventKind, ContentBlock, Message, ToolResult};
 use zycode_harness::skills::skill_invocation_command;
+use zycode_protocol::ACP_MCP_APP_META;
 use zycode_protocol::{
     ACP_BLOCKS_META, ACP_PROGRESS_META, ACP_SUBAGENT_EVENTS_META, ACP_TOOL_NAME_META,
 };
@@ -437,12 +438,22 @@ impl Projector {
                 } else {
                     // The end event has no arguments: those of the start event name the path.
                     let args = self.file_args.remove(tool_call_id).unwrap_or(Value::Null);
+                    let mut meta = progress_meta(&result.details);
+                    // X17: the call has a page that the client can open.
+                    if let Some(app) = result
+                        .event_details
+                        .as_ref()
+                        .and_then(|d| d.get("mcpApp"))
+                        .filter(|_| !is_error)
+                    {
+                        meta.get_or_insert_with(|| json!({}))[ACP_MCP_APP_META] = app.clone();
+                    }
                     vec![tool_call_update(
                         tool_call_id,
                         status,
                         result_content(tool_name, &args, result, *is_error),
                         Some(raw_output(result)),
-                        progress_meta(&result.details),
+                        meta,
                     )]
                 }
             }

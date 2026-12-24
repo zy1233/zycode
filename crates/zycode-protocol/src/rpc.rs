@@ -16,7 +16,7 @@ use serde_json::Value;
 ///   client cannot read it, and [`crate::protocol_versions_compatible`] refuses the pair.
 ///
 /// `tests/forward_compat.rs` records the events of the current version.
-pub const PROTOCOL_VERSION: &str = "0.2.3";
+pub const PROTOCOL_VERSION: &str = "0.2.4";
 
 /// JSON-RPC 2.0 version literal.
 pub const JSONRPC_VERSION: &str = "2.0";
@@ -72,6 +72,9 @@ pub mod methods {
     pub const SESSION_COMPACT: &str = "zycode/session/compact";
     /// The session's context, part by part (ACP `X13`, `pi/session/context`).
     pub const SESSION_CONTEXT: &str = "zycode/session/context";
+    /// The page of a tool call of an MCP server (ACP `X17`): open it, close it. A local client only.
+    pub const SESSION_MCP_APP_OPEN: &str = "zycode/session/mcp_app_open";
+    pub const SESSION_MCP_APP_CLOSE: &str = "zycode/session/mcp_app_close";
     pub const SESSION_STEER: &str = "zycode/session/steer";
     pub const SESSION_BTW: &str = "zycode/session/btw";
     pub const SESSION_BTW_CANCEL: &str = "zycode/session/btw_cancel";
