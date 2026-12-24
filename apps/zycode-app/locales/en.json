@@ -265,6 +265,7 @@
       "trust": "Trust",
       "revokeTrustA11y": "Revoke trust for %{name}",
       "grantTrustA11y": "Trust %{name}",
+      "newSessionA11y": "New session in %{name}",
       "worktreesCount": "Worktrees (%{count})",
       "worktreeToggleA11y": "Toggle create worktree form",
       "wtBranchA11y": "New worktree branch name",
@@ -294,7 +295,7 @@
     "defaultHeading": "Agent Chat",
     "sessionHeading": "Session %{id}",
     "cancelled": "Cancelled",
-    "statusLine": "status=%{status} | seq=%{seq} | engine=%{engine} | mode=%{mode}",
+    "statusLine": "status=%{status} | engine=%{engine} | mode=%{mode}",
     "statusDisconnected": "Connect to zycode-daemon or start a new session to begin.",
     "contextBtnA11y": "Show the context, part by part",
     "contextMeter": "Context %{used}/%{size} (%{pct}%)",
@@ -1156,5 +1157,11 @@
     "paste": "Paste",
     "selectAll": "Select All",
     "clear": "Clear"
+  },
+  "textViewMenu": {
+    "ariaLabel": "Message output actions",
+    "copy": "Copy",
+    "copyAll": "Copy All",
+    "copyMarkdown": "Copy Markdown"
   }
 }

@@ -504,12 +504,14 @@ describe("Collapsible left sidebar (Ctrl+B)", () => {
     await app.waitFor("id:workspaces-section");
     await app.waitFor("id:main-detail-panel");
 
-    // Toggle button sits on the left side of the titlebar (before command palette button).
+    // Toggle button sits on the right side of the titlebar, immediately beside the command palette button.
     const sidebarBtn = app.layout("id:titlebar-sidebar-btn");
     const cmdBtn = app.layout("id:titlebar-cmd-palette-btn");
     expect(sidebarBtn).not.toBeNull();
     expect(cmdBtn).not.toBeNull();
+    expect(sidebarBtn!.x).toBeGreaterThan(600);
     expect(sidebarBtn!.x).toBeLessThan(cmdBtn!.x);
+    expect(cmdBtn!.x - sidebarBtn!.x).toBeLessThan(60);
 
     const detailBefore = app.layout("id:main-detail-panel")!;
     expect(detailBefore.x).toBeGreaterThanOrEqual(180);

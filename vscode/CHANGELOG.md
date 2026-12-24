@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+For the first release that bundles an agent after 1.10.0. The version in `package.json` changes in that release.
+
+### New
+
+- **Two engines in the package, and a setting that picks one (`zycode.engine`; owner's decision, 2026-12-24)**: `python` (default) runs `zycode-agent` as before, `rust` runs the Rust agent `pi-rust` (alpha: no `workflow`, `codemode`, computer use or Python extensions). Both use the same settings, keys and chats. A change of the setting asks to restart the agent. When the package has no `pi-rust`, the chat says so and does not start the other engine. **Run setup** always uses the Python agent.
+- **The pages of MCP tools in the chat (MCP Apps, off by default)**: with `[mcp_apps] enabled = true` in `agent.toml`, the card of a call has an **Open page** button when its MCP server has a page for the tool. The page shows in the card, in a frame that cannot reach the chat, and a link in it opens only after you agree. It works with both engines. Guide: [`docs/MCP-APPS.md`](https://github.com/zy1233/zycode/blob/main/docs/MCP-APPS.md).
+
+**Tests:** `test/mcp-app.test.ts`, `test/locate.test.ts`, `test/controller.test.ts`, `test/first-run.test.ts`, `test/packaging.test.ts`, `test/webview.test.ts`; the session part of `scripts/smoke-vsix.mjs` with a local build of `pi-rust`; the chat view with each real engine in WebKitGTK (Linux), with a page that tried to get out of its frame. **Not verified:** VS Code itself, a VSIX with both engines (the first agent release after 1.10.0 makes it possible), remote windows, macOS and Windows.
+
 ## 1.30.0 (unreleased)
 
 Stable release. It follows 1.28.0 and bundles agent 1.10.0 and `zycode-daemon` 1.10.0 (1.28.0 had 1.9.0 of both). The workflow pins the agent of the release `v1.10.0` when it packages (`docs/RELEASING.md`, step 4). A user of 1.28.0 gets it as an update.

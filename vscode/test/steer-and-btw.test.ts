@@ -44,20 +44,22 @@ describe("steer and btw protocol helpers", () => {
   it("parses pi/capabilities from initialize _meta", () => {
     const asInit = (meta?: Record<string, unknown>) =>
       ({ protocolVersion: 1, ...(meta ? { _meta: meta } : {}) }) as Parameters<typeof parsePiCapabilities>[0];
-    expect(parsePiCapabilities(undefined)).toEqual({ steer: false, btw: false, contextBreakdown: false });
-    expect(parsePiCapabilities(asInit({}))).toEqual({ steer: false, btw: false, contextBreakdown: false });
-    expect(parsePiCapabilities(asInit({ "pi/capabilities": { steer: true } }))).toEqual({ steer: true, btw: false, contextBreakdown: false });
+    expect(parsePiCapabilities(undefined)).toEqual({ steer: false, btw: false, contextBreakdown: false, mcpApps: false });
+    expect(parsePiCapabilities(asInit({}))).toEqual({ steer: false, btw: false, contextBreakdown: false, mcpApps: false });
+    expect(parsePiCapabilities(asInit({ "pi/capabilities": { steer: true } }))).toEqual({ steer: true, btw: false, contextBreakdown: false, mcpApps: false });
     expect(parsePiCapabilities(asInit({ "pi/capabilities": { steer: true, btw: true } }))).toEqual({
       steer: true,
       btw: true,
       contextBreakdown: false,
+      mcpApps: false,
     });
     expect(parsePiCapabilities(asInit({ "pi/capabilities": { contextBreakdown: true } }))).toEqual({
       steer: false,
       btw: false,
       contextBreakdown: true,
+      mcpApps: false,
     });
-    expect(parsePiCapabilities(asInit({ "pi/capabilities": "bad" }))).toEqual({ steer: false, btw: false, contextBreakdown: false });
+    expect(parsePiCapabilities(asInit({ "pi/capabilities": "bad" }))).toEqual({ steer: false, btw: false, contextBreakdown: false, mcpApps: false });
   });
 
   it("validates btw webview messages", () => {

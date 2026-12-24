@@ -4,6 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { ChatController, type ControllerOptions } from "../src/core/chat-controller.js";
+import type { AppPage } from "../src/core/mcp-app.js";
 import type { ConfirmRequest, Host, Logger, Settings, SetupTerminalRequest } from "../src/core/host.js";
 import { DEFAULT_MENTION_LIMIT, rankMentions, type MentionCandidate, type RankedMention } from "../src/core/mentions.js";
 import type { HostMessage } from "../src/core/protocol.js";
@@ -55,6 +56,11 @@ export class TestHost implements Host {
   readonly setupRequests: SetupTerminalRequest[] = [];
   readonly confirmations: ConfirmRequest[] = [];
   readonly openedFiles: { folder: string; relPath: string; line?: number }[] = [];
+  readonly openedLinks: string[] = [];
+  readonly reachedPages: AppPage[] = [];
+  /** Why this window cannot show the page of an MCP tool (default: it can). */
+  pageProblem: string | undefined;
+  readonly language = "zh-cn";
   savedAllCount = 0;
   trusted: boolean;
   /** Settings a test changes while it runs (the user edits the settings). */
@@ -113,6 +119,14 @@ export class TestHost implements Host {
   }
   async openFile(folder: string, relPath: string, line?: number): Promise<void> {
     this.openedFiles.push(line !== undefined ? { folder, relPath, line } : { folder, relPath });
+  }
+  async reachPage(page: AppPage): Promise<string | undefined> {
+    this.reachedPages.push(page);
+    return this.pageProblem;
+  }
+  async openExternal(url: string): Promise<boolean> {
+    this.openedLinks.push(url);
+    return true;
   }
   cleanup(): void {
     for (const dir of this.tempDirs) rmSync(dir, { recursive: true, force: true });

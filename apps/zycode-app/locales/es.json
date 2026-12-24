@@ -265,6 +265,7 @@
       "trust": "Confiar",
       "revokeTrustA11y": "Revocar confianza de %{name}",
       "grantTrustA11y": "Confiar en %{name}",
+      "newSessionA11y": "Nueva sesión en %{name}",
       "worktreesCount": "Worktrees (%{count})",
       "worktreeToggleA11y": "Mostrar/ocultar formulario de worktree",
       "wtBranchA11y": "Nombre de rama del nuevo worktree",
@@ -294,7 +295,7 @@
     "defaultHeading": "Chat con el agente",
     "sessionHeading": "Sesión %{id}",
     "cancelled": "Cancelado",
-    "statusLine": "status=%{status} | seq=%{seq} | engine=%{engine} | mode=%{mode}",
+    "statusLine": "status=%{status} | engine=%{engine} | mode=%{mode}",
     "statusDisconnected": "Conéctate a zycode-daemon o inicia una nueva sesión.",
     "contextBtnA11y": "Mostrar el contexto por partes",
     "contextMeter": "Contexto %{used}/%{size} (%{pct}%)",
@@ -1156,5 +1157,11 @@
     "paste": "Pegar",
     "selectAll": "Seleccionar todo",
     "clear": "Limpiar"
+  },
+  "textViewMenu": {
+    "ariaLabel": "Acciones del contenido",
+    "copy": "Copiar",
+    "copyAll": "Copiar todo",
+    "copyMarkdown": "Copiar Markdown"
   }
 }

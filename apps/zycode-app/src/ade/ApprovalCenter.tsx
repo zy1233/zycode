@@ -1,5 +1,6 @@
 import { Scroll, Text, View } from "nsh";
-import { Button, TextView } from "nsh/base";
+import { Button } from "nsh/base";
+import { ThemedTextView as TextView } from "./ThemedTextView";
 import { t } from "./i18n";
 import { AppIcon } from "./icons";
 import { optionName, planQuestion } from "./planApproval";

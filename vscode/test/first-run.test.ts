@@ -46,6 +46,12 @@ describe("classifyTurnFailure", () => {
   it("finds a key that the provider refuses", () => {
     expect(classifyTurnFailure("Error: Error code: 401 - {'error': {'message': 'Incorrect API key provided'}}")).toBe("key");
   });
+  it("finds an agent that is not set up: pi-rust opens a session without a model, and says it in the turn", () => {
+    expect(classifyTurnFailure("Error: No model is set. Add a [model] table to /home/me/.zycode/agent.toml.")).toBe("setup");
+    expect(classifyTurnFailure("Error: The variable DEEPSEEK_API_KEY has no value. Set it.")).toBe("setup");
+    expect(failureNotice("setup").actions.map((a) => a.id)).toEqual(["runSetup", "openGuide"]);
+    expect(classifyTurnFailure("No model is set, you said.")).toBeUndefined();
+  });
   it("finds a model that does not exist", () => {
     expect(classifyTurnFailure("Error: Error code: 404 - model_not_found, The model `x` does not exist")).toBe("model");
   });

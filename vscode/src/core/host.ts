@@ -3,6 +3,8 @@
  * tests implement it with plain objects (docs/specs/2026-11-04-vscode-extension-design.md, section 2).
  */
 
+import type { EngineName } from "./locate.js";
+import type { AppPage } from "./mcp-app.js";
 import type { RankedMention } from "./mentions.js";
 import type { ChatFontName, PermissionModeName } from "./protocol.js";
 
@@ -174,6 +176,8 @@ export function parseComputerUseOverrides(raw: Record<string, unknown>): Compute
 export interface Settings {
   agentPath: string;
   agentArgs: string[];
+  /** `zycode.engine`: which bundled agent runs when `agentPath` is empty. Absent means `python`. */
+  engine?: EngineName;
   /**
    * The mode of a start. `always-approve` only from the user's own settings (the setting has the
    * scope `application`, so a folder cannot set it), and only where Always approve is offered.
@@ -235,4 +239,10 @@ export interface Host {
   saveAll?(): Promise<boolean>;
   /** Opens a workspace-relative file in the editor, optionally positioning the cursor at `line` (1-based). */
   openFile?(folder: string, relPath: string, line?: number): Promise<void>;
+  /** Makes the page of an MCP tool reachable from the chat view. An error text: this window cannot show it. */
+  reachPage?(page: AppPage): Promise<string | undefined>;
+  /** Opens a web address outside VS Code. `false`: it did not open. */
+  openExternal?(url: string): Promise<boolean>;
+  /** The language of the user interface (a BCP 47 tag). */
+  readonly language?: string;
 }

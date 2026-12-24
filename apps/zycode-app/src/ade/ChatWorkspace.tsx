@@ -1,4 +1,5 @@
 import {
+  cleanup,
   computed,
   effect,
   linkedSignal,
@@ -10,8 +11,9 @@ import {
   Text,
   View,
 } from "nsh";
-import { Button, Collapsible, Popover, ResizablePanel, ResizablePanelGroup, TextView } from "nsh/base";
+import { Button, Collapsible, Popover, ResizablePanel, ResizablePanelGroup } from "nsh/base";
 import { ThemedInput } from "./ThemedInput";
+import { ThemedTextView as TextView } from "./ThemedTextView";
 import {
   type ChatAnchor,
   type ChatAnchorFilter,
@@ -286,21 +288,38 @@ function NoticeCard(props: { text: () => string; testID: string }) {
   );
 }
 
-function ThinkingDisclosure(props: { text: () => string }) {
+function ThinkingDisclosure(props: {
+  text: () => string;
+  testID?: string;
+  streaming?: boolean;
+}) {
   const open = signal(false);
   return (
-    <View class="rounded-lg border border-border/80 bg-muted/50 px-2.5 py-1.5 min-w-0 overflow-hidden">
+    <View
+      testID={props.testID}
+      class="rounded-lg border border-border/80 bg-muted/50 px-2.5 py-1.5 min-w-0 overflow-hidden"
+    >
       <Collapsible
         open={open()}
         reveal
         class="gap-1.5"
         content={
           <View class="border-t border-border/60 pt-1.5 min-w-0 overflow-hidden">
-            <Text class="w-full min-w-0 text-xs text-muted-foreground">{props.text()}</Text>
+            {props.streaming ? (
+              <Scroll
+                testID={props.testID ? `${props.testID}-scroll` : undefined}
+                class="max-h-60 min-w-0"
+              >
+                <Text class="w-full min-w-0 text-xs text-muted-foreground">{props.text()}</Text>
+              </Scroll>
+            ) : (
+              <Text class="w-full min-w-0 text-xs text-muted-foreground">{props.text()}</Text>
+            )}
           </View>
         }
       >
         <View
+          testID={props.testID ? `${props.testID}-toggle` : undefined}
           role="button"
           accessibilityLabel={t("chat.toggleReasoningA11y")}
           accessibilityState={{ expanded: open() }}
@@ -597,14 +616,32 @@ export function ChatWorkspace(props: { store: AdeStore }) {
   });
 
   const snap = () => store.activeSnapshot();
+  const hasSnap = computed(() => snap() !== null);
   const status = () => snap()?.session_meta.status ?? "idle";
   const isBusy = () => status() === "busy";
   const committed = (): CommittedMessage[] => store.activeCommittedMessages();
   const inFlight = () => snap()?.in_flight_assistant ?? null;
+  const hasInFlight = computed(() => inFlight() !== null);
+  const hasInFlightThinking = computed(() => Boolean(inFlight()?.thinking));
   const activeToolCalls = (): ToolCallRecord[] => snap()?.active_tool_calls ?? [];
   const runningTools = () => snap()?.running_tools ?? [];
   const pendingApprovals = () => snap()?.pending_approvals ?? [];
   const pendingSteers = () => snap()?.pending_steers ?? [];
+
+  const sessionModelsKey = computed(() =>
+    (snap()?.session_meta.models ?? []).map((m) => `${m.id}:${m.name ?? ""}`).join("\0"),
+  );
+  const sessionModels = computed(() => {
+    void sessionModelsKey();
+    return snap()?.session_meta.models ?? [];
+  });
+  const sessionThinkingLevelsKey = computed(() =>
+    (snap()?.session_meta.thinking_levels ?? []).join("\0"),
+  );
+  const sessionThinkingLevels = computed(() => {
+    void sessionThinkingLevelsKey();
+    return snap()?.session_meta.thinking_levels ?? [];
+  });
 
   const anchors = computed(() => extractChatAnchors(committed()));
   const hasMilestones = computed(() => anchors().some((a) => a.isMilestone));
@@ -724,12 +761,27 @@ export function ChatWorkspace(props: { store: AdeStore }) {
     anchorsOpen.set(false);
   };
 
+  let scrollRafId: number | null = null;
+  const scheduleScrollToEnd = () => {
+    if (scrollRafId !== null) return;
+    scrollRafId = requestAnimationFrame(() => {
+      scrollRafId = null;
+      if (followTail) timelineRef?.scrollToEnd({ animated: false });
+    });
+  };
+  cleanup(() => {
+    if (scrollRafId !== null) {
+      cancelAnimationFrame(scrollRafId);
+      scrollRafId = null;
+    }
+  });
+
   effect(() => {
     const sessionId = store.activeSessionId();
     const messages = committed();
     const live = inFlight();
     void (live?.text.length ?? 0);
-    void (live?.thinking?.length ?? 0);
+    void hasInFlightThinking();
     void activeToolCalls().length;
     void runningTools().length;
     void pendingSteers().length;
@@ -745,7 +797,7 @@ export function ChatWorkspace(props: { store: AdeStore }) {
     }
     lastCommittedCount = messages.length;
 
-    if (followTail) timelineRef?.scrollToEnd({ animated: false });
+    if (followTail) scheduleScrollToEnd();
   });
 
   const starterPrompts = () => [
@@ -940,7 +992,6 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                 {snap()
                   ? t("chat.statusLine", {
                       status: stateLabel("session", status()),
-                      seq: snap()!.snapshot_seq,
                       engine: snap()!.session_meta.engine,
                       mode: stateLabel("mode", snap()!.session_meta.permission_mode),
                     })
@@ -949,7 +1000,7 @@ export function ChatWorkspace(props: { store: AdeStore }) {
             </View>
 
             <View class="shrink-0 flex-row flex-wrap items-center gap-2">
-              {snap() ? (
+              {hasSnap() ? (
                 <View
                   testID="chat-context-btn"
                   role="button"
@@ -964,7 +1015,7 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                   </Text>
                 </View>
               ) : null}
-              {snap() && !isBusy() ? (
+              {hasSnap() && !isBusy() ? (
                 <Button
                   testID="chat-compact-btn"
                   accessibilityLabel={t("chat.compactA11y")}
@@ -1220,27 +1271,27 @@ export function ChatWorkspace(props: { store: AdeStore }) {
           </View>
 
           {/* Session Model / Thinking / Permission Controls */}
-          {snap() ? (
+          {hasSnap() ? (
             <View class="flex-row flex-wrap items-center gap-3 pl-4">
-              {snap()!.session_meta.models && snap()!.session_meta.models!.length > 0 ? (
+              {sessionModels().length > 0 ? (
                 <View class="flex-row flex-wrap items-center gap-1">
                   <Text class="text-xs text-muted-foreground">{t("chat.modelLabel")}</Text>
-                  {snap()!.session_meta.models!.map((m) => {
-                    const active = snap()!.session_meta.model === m.id;
+                  {sessionModels().map((m) => {
+                    const active = () => snap()?.session_meta.model === m.id;
                     return (
                       <Button
                         testID={`chat-model-${m.id}`}
-                        selected={active}
+                        selected={active()}
                         onPress={() => void store.setActiveModel(m.id)}
                         class={
-                          active
+                          active()
                             ? "min-h-6 justify-center rounded bg-primary px-2 py-0.5"
                             : "min-h-6 justify-center rounded border border-border bg-background px-2 py-0.5 hover:bg-accent"
                         }
                       >
                         <Text
                           class={
-                            active
+                            active()
                               ? "text-xs font-medium text-primary-foreground"
                               : "text-xs text-foreground"
                           }
@@ -1253,19 +1304,18 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                 </View>
               ) : null}
 
-              {snap()!.session_meta.thinking_levels &&
-              snap()!.session_meta.thinking_levels!.length > 0 ? (
+              {sessionThinkingLevels().length > 0 ? (
                 <View class="flex-row flex-wrap items-center gap-1">
                   <Text class="text-xs text-muted-foreground">{t("chat.thinkLabel")}</Text>
-                  {snap()!.session_meta.thinking_levels!.map((lvl) => {
-                    const active = snap()!.session_meta.thinking_level === lvl;
+                  {sessionThinkingLevels().map((lvl) => {
+                    const active = () => snap()?.session_meta.thinking_level === lvl;
                     return (
                       <Button
                         testID={`chat-think-${lvl}`}
-                        selected={active}
+                        selected={active()}
                         onPress={() => void store.setActiveThinkingLevel(lvl)}
                         class={
-                          active
+                          active()
                             ? "min-h-6 justify-center rounded bg-secondary px-2 py-0.5 border border-primary/50"
                             : "min-h-6 justify-center rounded border border-border bg-background px-2 py-0.5 hover:bg-accent"
                         }
@@ -1536,7 +1586,7 @@ export function ChatWorkspace(props: { store: AdeStore }) {
           footer={
             <View class="w-full max-w-3xl self-center gap-3 pt-1 min-w-0">
               {/* Live in-flight streaming assistant output */}
-              {inFlight() ? (
+              {hasInFlight() ? (
                 <View
                   testID="chat-inflight-card"
                   class="w-full min-w-0 overflow-hidden rounded-xl border border-primary/60 bg-card px-4 py-3.5 gap-2"
@@ -1548,15 +1598,16 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                     </Text>
                     <Text class="text-xs text-muted-foreground">{t("chat.streaming")}</Text>
                   </View>
-                  {inFlight()!.thinking ? (
-                    <View class="w-full min-w-0 overflow-hidden rounded-lg border border-border/70 bg-muted/50 px-2.5 py-2">
-                      <Text class="w-full min-w-0 text-xs text-muted-foreground">
-                        {t("chat.reasoningInline", { text: inFlight()!.thinking })}
-                      </Text>
-                    </View>
+                  {hasInFlightThinking() ? (
+                    <ThinkingDisclosure
+                      testID="chat-inflight-thinking"
+                      streaming
+                      text={() => inFlight()?.thinking ?? ""}
+                    />
                   ) : null}
                   <TextView
-                    markdown={inFlight()!.text || "..."}
+                    testID="chat-inflight-text"
+                    markdown={inFlight()?.text || "..."}
                     selectable
                     options={{ streaming: true }}
                     streamingCaret={<View class="ml-1 h-4 w-2 rounded-sm bg-primary" />}
@@ -1676,8 +1727,11 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                         </Button>
                       ) : null}
                     </View>
-                    {item().thinking ? (
-                      <ThinkingDisclosure text={() => item().thinking ?? ""} />
+                    {Boolean(item().thinking) ? (
+                      <ThinkingDisclosure
+                        testID={`chat-msg-thinking-${item().id}`}
+                        text={() => item().thinking ?? ""}
+                      />
                     ) : null}
                     {(item().attachments ?? []).length > 0 ? (
                       <View
@@ -1712,6 +1766,7 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                       />
                     ))}
                     <TextView
+                      testID={`chat-msg-text-${item().id}`}
                       markdown={item().text}
                       selectable
                       class="w-full min-w-0 text-sm text-foreground"

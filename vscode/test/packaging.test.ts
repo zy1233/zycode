@@ -129,6 +129,23 @@ describe("pin-agent (the agent pins of a release)", () => {
     expect(() => pinnedAssets(withMac, "1.4.0", release.filter((a) => a.name !== "zycode-daemon-linux-x86_64"))).toThrow(/zycode-daemon-linux-x86_64/);
   });
 
+  it("pins pi-rust from the release after 1.10.0 (zycode.engine = rust)", () => {
+    const release = (version: string) => [
+      { name: `zycode-agent-linux-x86_64-${version}.tar.gz`, size: 1, sha256: "c".repeat(64) },
+      { name: `zycode-agent-windows-x86_64-${version}.zip`, size: 2, sha256: "d".repeat(64) },
+      { name: "zycode-daemon-linux-x86_64", size: 10, sha256: "e".repeat(64) },
+      { name: "zycode-daemon-windows-x86_64.exe", size: 11, sha256: "2".repeat(64) },
+      { name: "pi-rust-linux-x86_64", size: 12, sha256: "3".repeat(64) },
+      { name: "pi-rust-windows-x86_64.exe", size: 13, sha256: "4".repeat(64) },
+    ];
+    expect(pinnedAssets(current, "1.10.0", release("1.10.0")).targets["linux-x64"]?.rust).toBeUndefined();
+    const next = pinnedAssets(current, "1.11.0", release("1.11.0"));
+    expect(next.targets["linux-x64"]?.rust).toEqual({ asset: "pi-rust-linux-x86_64", size: 12, sha256: "3".repeat(64), program: "pi-rust" });
+    expect(next.targets["win32-x64"]?.rust?.program).toBe("pi-rust.exe");
+    expect(next.targets["win32-x64"]?.daemon?.program).toBe("zycode-daemon.exe");
+    expect(() => pinnedAssets(current, "1.11.0", release("1.11.0").filter((a) => a.name !== "pi-rust-linux-x86_64"))).toThrow(/pi-rust-linux-x86_64/);
+  });
+
   it("refuses a release that lacks the archive of a target", () => {
     expect(() => pinnedAssets(current, "1.3.0", [{ name: "zycode-agent-linux-x86_64-1.3.0.tar.gz", size: 1, sha256: "c".repeat(64) }])).toThrow(
       /zycode-agent-windows-x86_64-1\.3\.0\.zip/,

@@ -48,6 +48,9 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 /// The calls of one app that can run (or wait for the user) at a time.
 const MAX_CALLS_AT_A_TIME: usize = 8;
 
+/// What frames the host page in a chat view of VS Code: the web view, and the window around it.
+const VSCODE_ANCESTORS: &str = "vscode-webview: vscode-file:";
+
 const HOST_PAGE: &str = include_str!("mcp_apps.html");
 const HOST_SCRIPT: &str = include_str!("mcp_apps.js");
 
@@ -76,11 +79,15 @@ pub struct Look {
     /// (`app-<random>.localhost`, which browsers send to this computer): cookies do not know
     /// ports, so on `127.0.0.1` it would see those of the user's other local pages.
     pub browser: bool,
+    /// The page opens in a frame of a VS Code web view, which may frame it then. The page talks
+    /// to that view with `postMessage`.
+    pub vscode: bool,
 }
 
 impl Look {
     pub fn from_params(params: &Value) -> Self {
         let text = |key: &str| params.get(key).and_then(Value::as_str);
+        let vscode = text("embed") == Some("vscode");
         Self {
             theme: text("theme")
                 .filter(|t| matches!(*t, "light" | "dark"))
@@ -91,7 +98,8 @@ impl Look {
                         && l.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
                 })
                 .map(str::to_string),
-            browser: params.get("browser").and_then(Value::as_bool) == Some(true),
+            browser: params.get("browser").and_then(Value::as_bool) == Some(true) && !vscode,
+            vscode,
         }
     }
 }
@@ -101,6 +109,8 @@ impl Look {
 pub struct OpenedApp {
     pub id: String,
     pub url: String,
+    /// The page inside. A client that shows the pages of another computer forwards its port too.
+    pub app_url: String,
     pub prefers_border: Option<bool>,
 }
 
@@ -139,21 +149,20 @@ impl AppServers {
         };
         let host_origin = format!("http://{host_name}");
         let app_origin = format!("http://{app_name}");
+        let app_url = format!("{app_origin}/{app_key}/");
         let prefers_border = page.prefers_border;
+        let ancestors = if look.vscode {
+            format!("{host_origin} {VSCODE_ANCESTORS}")
+        } else {
+            host_origin.clone()
+        };
         let app_page = Arc::new(AppPage {
             name: app_name,
             path: format!("/{app_key}/"),
-            csp: page.csp.header(&host_origin),
+            csp: page.csp.header(&ancestors),
             html: page.html,
         });
-        let config = host_config(
-            tool_call_id,
-            &call,
-            &look,
-            &host_key,
-            &app_origin,
-            &format!("{app_origin}/{app_key}/"),
-        );
+        let config = host_config(tool_call_id, &call, &look, &host_key, &app_origin, &app_url);
         let stop = CancellationToken::new();
         let host_page = Arc::new(HostPage {
             name: host_name,
@@ -161,6 +170,11 @@ impl AppServers {
             path: format!("/{host_key}/"),
             rpc_path: format!("/{host_key}/rpc"),
             app_origin,
+            ancestors: if look.vscode {
+                VSCODE_ANCESTORS
+            } else {
+                "'none'"
+            },
             config,
             call,
             host,
@@ -187,6 +201,7 @@ impl AppServers {
         Ok(OpenedApp {
             id,
             url: format!("{host_origin}/{host_key}/"),
+            app_url,
             prefers_border,
         })
     }
@@ -256,6 +271,7 @@ fn host_config(
         "rpcPath": format!("/{host_key}/rpc"),
         "appOrigin": app_origin,
         "appUrl": app_url,
+        "embedded": look.vscode,
         "protocolVersion": APPS_PROTOCOL_VERSION,
         "hostInfo": {"name": "zycode", "version": env!("CARGO_PKG_VERSION")},
         "hostContext": context,
@@ -304,6 +320,8 @@ struct HostPage {
     path: String,
     rpc_path: String,
     app_origin: String,
+    /// `frame-ancestors` of this page.
+    ancestors: &'static str,
     config: Value,
     call: AppCall,
     host: Arc<dyn AppHost>,
@@ -350,8 +368,8 @@ impl HostPage {
         let csp = format!(
             "default-src 'none'; script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'; \
              connect-src 'self'; frame-src {}; base-uri 'none'; form-action 'none'; \
-             object-src 'none'; frame-ancestors 'none'",
-            self.app_origin
+             object-src 'none'; frame-ancestors {}",
+            self.app_origin, self.ancestors
         );
         Response {
             status: "200 OK",

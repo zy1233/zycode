@@ -23,11 +23,12 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 from pi_agent_core.types import AgentTool, AgentToolResult
+from pi_mcp import apps
 from pi_mcp.errors import (
     CallFailed,
     ConnectionEnded,
@@ -40,7 +41,7 @@ from pi_mcp.errors import (
     is_command_not_found,
 )
 from pi_mcp.redact import secrets_of
-from pi_mcp.settings import CLOSE_GRACE, MAX_AUTO_RECONNECTS, PING_TIMEOUT, Settings
+from pi_mcp.settings import CLOSE_GRACE, MAX_AUTO_RECONNECTS, PAGE_TIMEOUT, PING_TIMEOUT, Settings
 from pi_mcp.transport import executable_name, open_server_log, open_session
 
 if TYPE_CHECKING:
@@ -67,17 +68,6 @@ async def _shielded(future: asyncio.Future[Any]) -> Any:
     return await asyncio.shield(future)
 
 
-def for_model(lc_tool: Any) -> bool:
-    """Whether the model may have this tool. A tool whose ``_meta.ui.visibility`` leaves ``model``
-    out is only for the pages of its server (MCP Apps); this engine shows no pages, so nobody
-    can call it. ``pi-rust`` has the same rule (``ToolUi`` in ``crates/zycode-mcp/src/apps.rs``).
-    """
-    meta = (getattr(lc_tool, "metadata", None) or {}).get("_meta")
-    ui = meta.get("ui") if isinstance(meta, dict) else None
-    visibility = ui.get("visibility") if isinstance(ui, dict) else None
-    return not isinstance(visibility, list) or "model" in visibility
-
-
 class ServerConnection:
     """The connection to one server that the client passed."""
 
@@ -90,6 +80,7 @@ class ServerConnection:
         settings: Settings,
         on_ready: ReadyCallback,
         on_event: EventCallback,
+        shows_apps: bool = False,
     ) -> None:
         self.server = server
         self.name = server.name
@@ -105,7 +96,10 @@ class ServerConnection:
         self._on_ready = on_ready
         self._on_event = on_event
         self._secrets = secrets_of(server)
+        self._shows_apps = shows_apps
+        """The host program shows the pages of MCP tools (MCP Apps), and the server hears so."""
         self._inner: dict[str, AgentTool] = {}
+        self._info: dict[str, apps.ToolInfo] = {}
         self._task: asyncio.Task[None] | None = None
         self._stop = asyncio.Event()
         self._started = asyncio.Event()
@@ -124,7 +118,11 @@ class ServerConnection:
 
     @property
     def tool_count(self) -> int:
-        return len(self._inner)
+        """The tools of the model (a server can have more, for its pages only)."""
+        return sum(info.ui.model for info in self._info.values())
+
+    def tool_info(self, tool: str) -> apps.ToolInfo | None:
+        return self._info.get(tool)
 
     @property
     def is_starting(self) -> bool:
@@ -207,8 +205,15 @@ class ServerConnection:
         tools: list[Any] | None = None
         try:
             with scope:
-                await session.initialize()
-                tools = await load_mcp_tools(session, server_name=self.name)
+                if self._shows_apps:
+                    await apps.initialize(session)
+                else:
+                    await session.initialize()
+                tools = await load_mcp_tools(
+                    session,
+                    server_name=self.name,
+                    tool_interceptors=[apps.raw_result_interceptor] if self._shows_apps else None,
+                )
         finally:
             watcher.cancel()
         if scope.cancelled_caught or tools is None:
@@ -222,16 +227,27 @@ class ServerConnection:
         from pi_agent_core.adapters.langchain_tools import from_langchain_tool
 
         inner: dict[str, AgentTool] = {}
+        info: dict[str, apps.ToolInfo] = {}
         for lc_tool in lc_tools:
-            if not for_model(lc_tool):
-                continue
             try:
-                inner[lc_tool.name] = from_langchain_tool(lc_tool)
+                tool = from_langchain_tool(lc_tool)
             except Exception:
                 logger.warning("MCP server %r: a tool could not be wrapped; skipped", self.name)
+                continue
+            schema = lc_tool.args_schema
+            inner[lc_tool.name] = tool
+            info[lc_tool.name] = apps.ToolInfo(
+                name=lc_tool.name,
+                description=lc_tool.description or "",
+                input_schema=schema if isinstance(schema, dict) else {"type": "object"},
+                annotations=getattr(tool, "annotations", None),
+                ui=apps.ToolUi.of(lc_tool),
+            )
         self._inner = inner
+        self._info = info
         try:
-            self._on_ready(self, dict(inner))
+            # A tool that is only for the pages of its server does not go to the model.
+            self._on_ready(self, {name: inner[name] for name in inner if info[name].ui.model})
         except Exception:
             logger.warning("MCP server %r: registering its tools failed", self.name, exc_info=True)
 
@@ -386,18 +402,80 @@ class ServerConnection:
         server that is gone is connected again, and a request that never left is sent again, once.
         An error text goes through ``redact`` before it is raised.
         """
+
+        async def run(_session: ClientSession | None) -> AgentToolResult:
+            return await self._inner[tool].execute(tool_call_id, params, None, None)
+
+        result: AgentToolResult = await self._call(tool, run, signal)
+        return result
+
+    async def call_raw(self, tool: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        """Call *tool* for a page (MCP Apps): the result as the server sent it, also when it says
+        ``isError``. The same limits and reconnects as ``call``."""
+        import mcp.types as types
+
+        async def run(session: ClientSession | None) -> dict[str, Any]:
+            if session is None:
+                raise ConnectionUnavailable(self._unavailable())
+            request = types.CallToolRequest(
+                params=types.CallToolRequestParams(name=tool, arguments=arguments)
+            )
+            return apps.plain(
+                await session.send_request(types.ClientRequest(request), types.CallToolResult)
+            )
+
+        result: dict[str, Any] = await self._call(tool, run, None)
+        return result
+
+    async def read_resource(self, uri: str) -> dict[str, Any]:
+        """The raw ``resources/read`` result for *uri* (the pages of MCP Apps, and what they
+        read). An error is a sentence, with no secret in it."""
+        import anyio
+        import mcp.types as types
+        from pydantic import AnyUrl
+
+        await self.ensure_ready()
+        session = self._session
+        if session is None:
+            raise ConnectionUnavailable(self._unavailable())
+        try:
+            request = types.ReadResourceRequest(
+                params=types.ReadResourceRequestParams(uri=AnyUrl(uri))
+            )
+        except ValueError:
+            raise CallFailed("The address of the resource is not valid.") from None
+        try:
+            with anyio.fail_after(PAGE_TIMEOUT):
+                return apps.plain(
+                    await session.send_request(
+                        types.ClientRequest(request), types.ReadResourceResult
+                    )
+                )
+        except TimeoutError:
+            raise CallFailed(
+                f'MCP server "{self.name}" did not give the resource within {PAGE_TIMEOUT:g} s.'
+            ) from None
+        except Exception as exc:
+            raise CallFailed(error_text_for_model(exc, self._secrets)) from None
+
+    async def _call(
+        self,
+        tool: str,
+        run: Callable[[ClientSession | None], Awaitable[Any]],
+        signal: Any | None,
+    ) -> Any:
+        """What ``call`` and ``call_raw`` share: *run* asks the server, once for each try."""
         retried = False
         while True:
             if getattr(signal, "aborted", False):
                 raise CallFailed("Operation aborted")
             await self.ensure_ready()
-            inner = self._inner.get(tool)
-            if inner is None:
+            if tool not in self._inner:
                 raise RuntimeError(
                     f'MCP server "{self.name}" does not offer the tool "{tool}" any more.'
                 )
             try:
-                result = await self._invoke(inner, tool, tool_call_id, params, signal)
+                result = await self._invoke(tool, run(self._session), signal)
             except CallFailed:
                 raise
             except Exception as exc:
@@ -419,12 +497,10 @@ class ServerConnection:
             self._auto_reconnects = 0  # it works again: the next stop is a new case
             return result
 
-    async def _invoke(
-        self, inner: AgentTool, tool: str, tool_call_id: str, params: Any, signal: Any | None
-    ) -> AgentToolResult:
+    async def _invoke(self, tool: str, asked: Awaitable[Any], signal: Any | None) -> Any:
         """Run the call in a task of its own, against the time limit, the abort signal and the
         end of the connection (whichever comes first)."""
-        work = asyncio.ensure_future(inner.execute(tool_call_id, params, None, None))
+        work = asyncio.ensure_future(asked)
         racers: set[asyncio.Future[Any]] = {work}
         ended: asyncio.Future[Any] | None = None
         if self._gone is not None:

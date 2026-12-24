@@ -44,6 +44,9 @@ from being started over and over."""
 PING_TIMEOUT = 3.0
 """How long ``/mcp`` waits for a server to answer a ping."""
 
+PAGE_TIMEOUT = 20.0
+"""How long a server may take to give a page (MCP Apps) or a resource that a page asks for."""
+
 MAX_RESULT_BYTES = DEFAULT_MAX_BYTES
 """The text of a tool result is cut at this size (the limit of the built-in ``read`` tool)."""
 

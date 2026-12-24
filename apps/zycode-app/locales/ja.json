@@ -265,6 +265,7 @@
       "trust": "信頼",
       "revokeTrustA11y": "%{name} の信頼を取り消す",
       "grantTrustA11y": "%{name} を信頼",
+      "newSessionA11y": "%{name} で新規セッション",
       "worktreesCount": "ワークツリー（%{count}）",
       "worktreeToggleA11y": "ワークツリー作成フォームを切り替え",
       "wtBranchA11y": "新しいワークツリーのブランチ名",
@@ -294,7 +295,7 @@
     "defaultHeading": "エージェントチャット",
     "sessionHeading": "セッション %{id}",
     "cancelled": "キャンセル済み",
-    "statusLine": "status=%{status} | seq=%{seq} | engine=%{engine} | mode=%{mode}",
+    "statusLine": "status=%{status} | engine=%{engine} | mode=%{mode}",
     "statusDisconnected": "zycode-daemon に接続するか、新しいセッションを開始してください。",
     "contextBtnA11y": "コンテキストを内訳ごとに表示",
     "contextMeter": "コンテキスト %{used}/%{size}（%{pct}%）",
@@ -1156,5 +1157,11 @@
     "paste": "貼り付け",
     "selectAll": "すべて選択",
     "clear": "クリア"
+  },
+  "textViewMenu": {
+    "ariaLabel": "出力内容メニュー",
+    "copy": "コピー",
+    "copyAll": "すべてコピー",
+    "copyMarkdown": "Markdown をコピー"
   }
 }

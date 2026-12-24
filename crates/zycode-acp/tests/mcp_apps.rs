@@ -326,6 +326,30 @@ async fn a_tool_call_with_a_page_opens_it_on_two_origins() {
     let app = Page::of(config["appUrl"].as_str().unwrap());
     assert!(app.host.starts_with("app-") && app.host.contains(".localhost:"));
     assert_eq!(app.get().await.status, 200);
+
+    // A web view of VS Code: it may frame the page, and the engine says where the inner page is.
+    let opened = world
+        .open_page("call_t", json!({"embed": "vscode", "browser": true}))
+        .await;
+    let host = Page::of(opened["result"]["url"].as_str().unwrap());
+    let answer = host.get().await;
+    let config = config_of(&answer.body);
+    assert_eq!(config["embedded"], true);
+    assert_eq!(config["appUrl"], opened["result"]["appUrl"]);
+    let policy = answer.header("content-security-policy");
+    assert!(
+        policy.ends_with("frame-ancestors vscode-webview: vscode-file:"),
+        "{policy}"
+    );
+    let app = Page::of(config["appUrl"].as_str().unwrap());
+    assert!(app.host.starts_with("127.0.0.1:"));
+    let page = app.get().await;
+    let policy = page.header("content-security-policy");
+    let ancestors = format!(
+        "frame-ancestors {} vscode-webview: vscode-file:",
+        host.origin()
+    );
+    assert!(policy.ends_with(&ancestors), "{policy}");
     assert_eq!(world.client.close().await, 0);
 }
 

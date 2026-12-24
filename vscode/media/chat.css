@@ -607,6 +607,13 @@ pre.code code {
 }
 
 .tool-output { margin-top: 6px; }
+.tool-app { margin-top: 6px; }
+.tool-app-frame { display: block; inline-size: 100%; block-size: 240px; margin-top: 6px; border: 0; }
+.tool-app-frame.bordered {
+  border: 1px solid color-mix(in srgb, var(--vscode-widget-border, var(--vscode-panel-border, #888)) 70%, transparent);
+  border-radius: 6px;
+}
+.tool-app-error { margin-top: 6px; color: var(--vscode-errorForeground); }
 .tool-output-body { position: relative; margin-top: 6px; }
 .tool-output-body .output-copy {
   position: absolute;

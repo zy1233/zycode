@@ -531,6 +531,6 @@ class TestToolsForPages:
     def test_visibility(self, metadata, expected):
         from types import SimpleNamespace
 
-        from pi_mcp.connection import for_model
+        from pi_mcp.apps import ToolUi
 
-        assert for_model(SimpleNamespace(name="t", metadata=metadata)) is expected
+        assert ToolUi.of(SimpleNamespace(name="t", metadata=metadata)).model is expected

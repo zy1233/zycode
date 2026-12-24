@@ -22,6 +22,7 @@
 //   FAKE_NO_MCP_HTTP=1      advertise mcpCapabilities.http = false
 //   FAKE_NO_MCP_SSE=1       advertise mcpCapabilities.sse = false
 //   FAKE_PLAN=1             the mode option lists `plan`, on top of ask, auto and always-approve (as the real agent)
+//   FAKE_APPS=1             advertise and answer `_pi/session/mcp_app_open` and `_close` (register item X17)
 //   FAKE_CONTEXT=1          advertise and answer `_pi/session/context` (register item X13); `=fail` answers an error
 import { existsSync, appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -174,6 +175,12 @@ async function runPrompt(ctx, sessionId, prompt) {
     await notify({ sessionId, update: { sessionUpdate: "tool_call", toolCallId: "call_b", title: "echo hi", kind: "execute", status: "pending", rawInput: { command: "echo hi" }, content: [{ type: "terminal", terminalId: "call_b" }], _meta: { terminal_info: { terminal_id: "call_b" } } } });
     await notify({ sessionId, update: { sessionUpdate: "tool_call_update", toolCallId: "call_b", status: "in_progress", content: [{ type: "terminal", terminalId: "call_b" }, { type: "content", content: { type: "text", text: "hi\n" } }], _meta: { terminal_output: { terminal_id: "call_b", data: "hi\n" } } } });
     await notify({ sessionId, update: { sessionUpdate: "tool_call_update", toolCallId: "call_b", status: "failed", content: [{ type: "terminal", terminalId: "call_b" }, { type: "content", content: { type: "text", text: "hi\n\n\nCommand exited with code 3" } }], _meta: { terminal_exit: { terminal_id: "call_b", exit_code: 3 }, terminal_output: { terminal_id: "call_b", data: "\n\nCommand exited with code 3" } } } });
+    await notify(text(sessionId, "agent_message_chunk", "done"));
+    return "end_turn";
+  }
+  if (prompt === "tool:app") {
+    await notify({ sessionId, update: { sessionUpdate: "tool_call", toolCallId: "call_a", title: "mock: chart", kind: "other", status: "pending", rawInput: {} } });
+    await notify({ sessionId, update: { sessionUpdate: "tool_call_update", toolCallId: "call_a", status: "completed", content: [{ type: "content", content: { type: "text", text: "3 points" } }], _meta: { "pi/mcpApp": { server: "mock", tool: "chart", resourceUri: "ui://mock/chart" } } } });
     await notify(text(sessionId, "agent_message_chunk", "done"));
     return "end_turn";
   }
@@ -433,12 +440,13 @@ const app = acp
       authMethods: terminal && env.FAKE_AUTH_MARKER
         ? [{ id: "pi-setup", name: "Set up", description: "setup", type: "terminal", args: ["--setup"], env: { FAKE_SETUP: "1" } }]
         : [],
-      ...(env.FAKE_STEER_BTW === "1" || env.FAKE_CONTEXT
+      ...(env.FAKE_STEER_BTW === "1" || env.FAKE_CONTEXT || env.FAKE_APPS
         ? {
             _meta: {
               "pi/capabilities": {
                 ...(env.FAKE_STEER_BTW === "1" ? { steer: true, btw: true } : {}),
                 ...(env.FAKE_CONTEXT ? { contextBreakdown: true } : {}),
+                ...(env.FAKE_APPS ? { mcpApps: true } : {}),
               },
             },
           }
@@ -617,6 +625,18 @@ const app = acp
       used: 12000,
       size: 200000,
     };
+  })
+  .onRequest("_pi/session/mcp_app_open", raw, (ctx) => {
+    record("pi/session/mcp_app_open " + JSON.stringify(ctx.params));
+    if (env.FAKE_APPS === "gone") throw new acp.RequestError(-32602, "Invalid params", { reason: "app_gone" });
+    if (env.FAKE_APPS === "failed") throw new acp.RequestError(-32603, "The server gave no page.", { reason: "app_failed" });
+    const host = env.FAKE_APPS === "odd" ? "evil.example" : "127.0.0.1";
+    const page = (port, key) => `http://${host}:${port}/${key.repeat(64)}/`;
+    return { appId: "app-1", url: page(4001, "a"), appUrl: page(4002, "b"), prefersBorder: false };
+  })
+  .onRequest("_pi/session/mcp_app_close", raw, (ctx) => {
+    record("pi/session/mcp_app_close " + ctx.params.appId);
+    return { closed: true };
   })
   .onRequest(acp.methods.agent.session.close, (ctx) => {
     record("session/close " + ctx.params.sessionId);

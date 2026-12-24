@@ -265,6 +265,7 @@
       "trust": "신뢰",
       "revokeTrustA11y": "%{name} 신뢰 취소",
       "grantTrustA11y": "%{name} 신뢰",
+      "newSessionA11y": "%{name}에서 새 세션 시작",
       "worktreesCount": "워크트리 (%{count})",
       "worktreeToggleA11y": "워크트리 생성 양식 전환",
       "wtBranchA11y": "새 워크트리 브랜치 이름",
@@ -294,7 +295,7 @@
     "defaultHeading": "에이전트 채팅",
     "sessionHeading": "세션 %{id}",
     "cancelled": "취소됨",
-    "statusLine": "status=%{status} | seq=%{seq} | engine=%{engine} | mode=%{mode}",
+    "statusLine": "status=%{status} | engine=%{engine} | mode=%{mode}",
     "statusDisconnected": "zycode-daemon에 연결하거나 새 세션을 시작하세요.",
     "contextBtnA11y": "컨텍스트를 구성 요소별로 표시",
     "contextMeter": "컨텍스트 %{used}/%{size} (%{pct}%)",
@@ -1156,5 +1157,11 @@
     "paste": "붙여넣기",
     "selectAll": "모두 선택",
     "clear": "지우기"
+  },
+  "textViewMenu": {
+    "ariaLabel": "출력 내용 메뉴",
+    "copy": "복사",
+    "copyAll": "모두 복사",
+    "copyMarkdown": "Markdown 복사"
   }
 }

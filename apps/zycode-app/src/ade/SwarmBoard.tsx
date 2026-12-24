@@ -2,7 +2,8 @@
 // unified chronological Board Feed, Kanban quick filters, and isolated live timers.
 
 import { effect, keymap, Scroll, signal, Text, View, windowSize } from "nsh";
-import { Button, ResizablePanel, ResizablePanelGroup, TextView } from "nsh/base";
+import { Button, ResizablePanel, ResizablePanelGroup } from "nsh/base";
+import { ThemedTextView as TextView } from "./ThemedTextView";
 import { ThemedInput } from "./ThemedInput";
 import { fencedCodeMarkdown } from "./ChatWorkspace";
 import { currentLocaleTag, t } from "./i18n";

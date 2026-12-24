@@ -3,7 +3,8 @@
 // leaving the conversation, and expands 1-click into the full standalone Swarm Board.
 
 import { effect, Scroll, signal, Text, View } from "nsh";
-import { Button, TextView } from "nsh/base";
+import { Button } from "nsh/base";
+import { ThemedTextView as TextView } from "./ThemedTextView";
 import { ThemedInput } from "./ThemedInput";
 import { currentLocaleTag, t } from "./i18n";
 import { AppIcon } from "./icons";

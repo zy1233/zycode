@@ -718,6 +718,10 @@ class AutoSession:
         origin = getattr(event, "origin", None)
         origin_cwd: str | None = None
         codemode_parent_id: str | None = None
+        if isinstance(origin, Mapping) and origin.get("kind") == "mcp_app":
+            # The page of an MCP server asks for a tool of that server, in this session: it is
+            # judged like a call of the session's own model.
+            origin = None
         if origin:
             if not isinstance(origin, Mapping) or origin.get("kind") not in (
                 "subagent",

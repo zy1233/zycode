@@ -26,6 +26,7 @@
 - **Added in 1.18.0.** The pin moves to one-folder `zycode-agent` 1.4.0 and adds bundled `zycode-daemon` 1.4.0 for all five targets (with part 4 Rust crate notices in `THIRD-PARTY-NOTICES` and `vscode:uninstall` clean-up). Adds the opt-in VS Code Agents window host preview (`zycode.agentsWindow.enabled`, machine scope; design `2026-12-05-ahp-host-design.md`) and optional `zycode.computerUse.*` settings (`pi-computer-use-py`, off by default; design `2026-12-04-computer-use-cua-driver-design.md`).
 - **Added in 1.20.0.** The pin moves to `zycode-agent` 1.5.0 and `zycode-daemon` 1.5.0. The folder picker of the Agents window starts in the folder of the focused editor window (`ahp-folder.json`), the command `zycode.chooseAgentsWindowFolder` sets that folder, and with the daemon 1.5.0 the picker also shows trusted folders, the folders of sessions and the start folder (design `2026-12-05-ahp-host-design.md`). The chat names a stalled stream and its limit (`stream_chunk_timeout_seconds` from agent 1.5.0).
 - **Added in 1.22.0.** The pin moves to `zycode-agent` 1.6.0 and `zycode-daemon` 1.6.0. The extension code is the same as in 1.20.0. The extension still runs the Python agent: the switch of `zypi` to `pi-rust` in 1.6.0 does not apply to it.
+- **Added after 1.30.0 (owner's decision, 2026-12-24).** The package holds `pi-rust` next to `zycode-agent`, and the machine setting `zycode.engine` (`python`, the default, or `rust`) picks the one for the chat view. The chat view shows the pages of MCP tools (X17, `docs/MCP-APPS.md`).
 - **Not yet.** Universal fallback package, per-hunk diff review, code signing/notarization, and native VS Code chat integration (remaining items of report section 3.3; section 12).
 
 ## 1. Facts the design rests on
@@ -94,7 +95,7 @@ vscode/
 `resolveAgentCommand(host)` returns `{command, args, source}` in this order:
 
 1. `zycode.agentPath` (a non-empty string), with `zycode.agentArgs` (default `[]`). `source = "setting"`. Example for a Python install: path `python`, args `["-m", "pi_agent_cli"]`. The value is an absolute path, or a bare program name that the operating system finds on `PATH` (the user named it). A relative path with a folder part (`./agent`, `bin/agent`) is an error: it would depend on the working folder.
-2. The bundled binary: `<extension>/bin/zycode-agent` (`.exe` on Windows). `source = "bundled"`.
+2. The bundled binary: `<extension>/bin/zycode-agent` (`.exe` on Windows), or `<extension>/bin/pi-rust` when `zycode.engine` is `rust`. `source = "bundled"`. When the package has no `pi-rust`, the state is `unavailable` and the text says so: the extension does not start the other engine.
 3. Neither exists (a development checkout, or an unknown platform): state `unavailable`, with the text that says what to do (set `zycode.agentPath`). The extension does not search `PATH`: a program that the user did not name is not started.
 
 Before the start of a bundled binary on Linux and macOS, the extension runs `chmod 0o755`. A VSIX installed by VS Code can lose the exec bit (report section 4.3: unknown). A `chmod` error is not fatal; the start then shows the real error.

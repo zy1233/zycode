@@ -3,7 +3,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 
-import { REMOTE_AGENT_HOST_PROPOSAL, loadAssets, loadManifest, readZip, sha256Buffer } from "./lib.mjs";
+import { EXTRA_PROGRAMS, REMOTE_AGENT_HOST_PROPOSAL, loadAssets, loadManifest, readZip, sha256Buffer } from "./lib.mjs";
 
 /**
  * Returns a list of problems. Empty means the file is as promised. `proposedApi`: the VSIX for
@@ -41,20 +41,20 @@ export function checkVsix(file, expectedTarget, { proposedApi = false } = {}) {
   for (const other of ["zycode-agent", "zycode-agent.exe"]) {
     if (other !== target.program && byName.has(`extension/bin/${other}`)) problems.push(`extension/bin/${other} is in the wrong platform package`);
   }
-  // The daemon of the Agents window (decision D8): exactly the pinned one, or none.
-  const daemonProgram = target.daemon?.program;
-  if (daemonProgram) {
-    const daemon = need(`extension/bin/${daemonProgram}`);
-    if (daemon) {
-      if (!expectedTarget.startsWith("win32") && ((daemon.mode ?? 0) & 0o111) !== 0o111) {
-        problems.push(`extension/bin/${daemonProgram} has no exec bit (mode ${(daemon.mode ?? 0).toString(8)})`);
+  // The daemon of the Agents window (decision D8) and pi-rust: exactly the pinned one, or none.
+  for (const { pin, name } of EXTRA_PROGRAMS) {
+    const pinned = target[pin];
+    const file = pinned && need(`extension/bin/${pinned.program}`);
+    if (file) {
+      if (!expectedTarget.startsWith("win32") && ((file.mode ?? 0) & 0o111) !== 0o111) {
+        problems.push(`extension/bin/${pinned.program} has no exec bit (mode ${(file.mode ?? 0).toString(8)})`);
       }
-      if (daemon.size !== target.daemon.size) problems.push(`extension/bin/${daemonProgram} is ${daemon.size} bytes, the pin says ${target.daemon.size}`);
-      else if (sha256Buffer(daemon.read()) !== target.daemon.sha256) problems.push(`extension/bin/${daemonProgram} is not the pinned file`);
+      if (file.size !== pinned.size) problems.push(`extension/bin/${pinned.program} is ${file.size} bytes, the pin says ${pinned.size}`);
+      else if (sha256Buffer(file.read()) !== pinned.sha256) problems.push(`extension/bin/${pinned.program} is not the pinned file`);
     }
-  }
-  for (const other of ["zycode-daemon", "zycode-daemon.exe"]) {
-    if (other !== daemonProgram && byName.has(`extension/bin/${other}`)) problems.push(`extension/bin/${other} is not pinned for ${expectedTarget}`);
+    for (const other of [name, `${name}.exe`]) {
+      if (other !== pinned?.program && byName.has(`extension/bin/${other}`)) problems.push(`extension/bin/${other} is not pinned for ${expectedTarget}`);
+    }
   }
   for (const name of [
     "extension/LICENSE.txt",

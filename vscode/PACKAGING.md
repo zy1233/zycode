@@ -1,6 +1,6 @@
 # Packaging the zycode extension
 
-One VSIX per platform. Each VSIX holds the `zycode-agent` program of one release (`agent-assets.json`). Work from the `vscode` folder. Use Linux. The Linux and macOS programs must keep their execute bit in the VSIX, and only Linux is tested for that.
+One VSIX per platform. Each VSIX holds the programs `zycode-agent`, `pi-rust` and `zycode-daemon` of one release (`agent-assets.json`). Work from the `vscode` folder. Use Linux. The Linux and macOS programs must keep their execute bit in the VSIX, and only Linux is tested for that.
 
 ## Make the files
 
@@ -26,6 +26,10 @@ From the first agent release after 1.3.0, `npm run pin-agent` also pins the `zyc
 
 `npm run package <target> -- --proposed-api` makes `out/zycode-<target>-<version>-proposed.vsix`. Its `package.json` declares the proposed API `remoteAgentHost`, with which the extension adds its agent host to VS Code by itself. VS Code allows it only when it is started with `--enable-proposed-api zycode.zycode` (Insiders; VS Code 1.149 Stable on macOS allowed it too, see section 18 of `docs/specs/2026-12-05-ahp-host-design.md`). The Marketplace does not take an extension that declares a proposed API (`vsce publish` refuses it), so never publish this file: it is for a hand install in Insiders. The release packages declare no proposed API, and the check refuses one that does.
 
+## The Rust agent
+
+From the first agent release after 1.10.0, `npm run pin-agent` also pins `pi-rust` of the release for all five targets (`targets.<target>.rust` in `agent-assets.json`). A release up to 1.10.0 gets no such pin, because its `pi-rust` has no MCP Apps page for VS Code. A package without it still has the setting `zycode.engine`; `rust` then says that the package has no Rust agent, and the extension does not start the other one instead. With a pin, the steps are the same as for the daemon: the download checks the sha256, part 4 of `THIRD-PARTY-NOTICES` also lists the crates of `pi-rust`, and the check of the VSIX wants `extension/bin/pi-rust` with its exec bit, size and sha256. The file is 17 to 22 MB (1.10.0). The size in the VSIX was not measured.
+
 ## Test a VSIX
 
 ```
@@ -37,6 +41,8 @@ It unpacks the agent from the VSIX and starts it with a new home folder for each
 1. An empty home: ACP `initialize` must return the pinned agent name and version, and `session/new` must fail with `auth_required` (no model).
 2. An `agent.toml` that says `permission = "always-approve"` and a model on a closed local port: `session/new` must open, the session must offer the `mode` option with `ask` and `auto`, and the client must be able to change it from `always-approve` to `ask`.
 3. An `agent.toml` with a model on a fake OpenAI-format server on `127.0.0.1` (the script starts it): one turn; `session/list` of the folder must show the chat with its first prompt and a time, and `session/list` of another folder must show none; `_pi/yolo_mode_changed` must move the mode to `always-approve` and back, and a new session must start in `ask`; after a restart of the agent, `session/load` must replay the history (`_meta.isReplay`) and report the folder in `_meta["pi/cwd"]`; `_pi/session/delete` must remove the chat from the list.
+
+When the VSIX holds `pi-rust`, checks 2 and 3 run a second time with it.
 
 Checks 2 and 3 are what the extension does for its mode menu and its Past chats view. Use a VSIX of the platform that you run on.
 

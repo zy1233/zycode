@@ -4,7 +4,7 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
-import { CACHE_DIR, ROOT, loadAssets, readTarGzEntries, readZip, sha256File } from "./lib.mjs";
+import { CACHE_DIR, EXTRA_PROGRAMS, ROOT, loadAssets, readTarGzEntries, readZip, sha256File } from "./lib.mjs";
 
 export function assetUrl(assets, target, entry = assets.targets[target]) {
   return `https://github.com/${assets.repository}/releases/download/${assets.tag}/${entry.asset}`;
@@ -27,7 +27,7 @@ async function download(url, destination) {
   }
 }
 
-/** Returns the path of the verified asset in the cache (the agent's archive, or `entry` such as the daemon). */
+/** Returns the path of the verified asset in the cache (the agent's archive, or another program of the target, such as the daemon). */
 export async function fetchArchive(target, which = (targets) => targets[target]) {
   const assets = loadAssets();
   const entry = which(assets.targets);
@@ -98,12 +98,13 @@ export async function installAgent(target) {
     }
   }
   const program = path.join(bin, entry.program);
-  if (entry.daemon) {
+  for (const { pin } of EXTRA_PROGRAMS) {
+    if (!entry[pin]) continue;
     // A release asset that is the program itself (no archive).
-    const daemon = await fetchArchive(target, (targets) => targets[target].daemon);
-    const daemonProgram = path.join(bin, entry.daemon.program);
-    writeFileSync(daemonProgram, readFileSync(daemon));
-    if (!target.startsWith("win32")) chmodSync(daemonProgram, 0o755);
+    const extra = await fetchArchive(target, (targets) => targets[target][pin]);
+    const extraProgram = path.join(bin, entry[pin].program);
+    writeFileSync(extraProgram, readFileSync(extra));
+    if (!target.startsWith("win32")) chmodSync(extraProgram, 0o755);
   }
   return program;
 }

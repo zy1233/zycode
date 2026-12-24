@@ -52,7 +52,10 @@ the servers of the client, and then the package logs a warning and does nothing.
   512 KB. The text of the file is what the server wrote: it may hold what the server was given.
 - **Servers on this machine.** An `http` or `sse` server at `localhost`, `127.0.0.1` or `::1` is
   reached directly, not through the proxy of the system (`httpx` would send it there).
-- **Not supported:** MCP resources, prompts, sampling, roots, elicitation, OAuth, `tools/list_changed`,
+- **Pages of tools (MCP Apps).** Off by default. When the CLI has `[mcp_apps] enabled = true` and the
+  client can show pages, a tool result can have an interactive page of its server. See
+  `docs/MCP-APPS.md` in the repository.
+- **Not supported:** MCP resources (except the page of a tool), prompts, sampling, roots, elicitation, OAuth, `tools/list_changed`,
   websocket servers.
 
 ## Settings

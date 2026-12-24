@@ -36,7 +36,13 @@ export function setupText(info: SetupInfo | undefined): string {
   }
 }
 
-export type TurnFailure = "key" | "model" | "connection" | "stalled";
+export type TurnFailure = "setup" | "key" | "model" | "connection" | "stalled";
+
+/**
+ * The turn of an agent that has no model or key. `pi-rust` opens the session and answers so; the
+ * Python agent refuses the session instead (`classifyAuthRequired`).
+ */
+const NOT_SET_UP = /^Error: (?:No model is set\.|The variable \S+ has no value\.)/;
 
 const KEY = /error code:\s*(401|403)\b|incorrect api key|invalid[ _]api[ _]key|missing credentials|authentication|unauthori[sz]ed|permission denied for this key/i;
 const MODEL = /error code:\s*404\b|model\b[^\n]{0,80}(not found|does not exist|not exist)|no such model|unknown model|unsupported model/i;
@@ -73,6 +79,7 @@ export function classifyTurnFailure(agentText: string): TurnFailure | undefined 
   const at = agentText.lastIndexOf("Error: ");
   if (at < 0) return undefined;
   const text = agentText.slice(at, at + 1500);
+  if (NOT_SET_UP.test(text)) return "setup";
   if (STALLED.test(text)) return "stalled";
   if (KEY.test(text)) return "key";
   if (MODEL.test(text)) return "model";
@@ -99,6 +106,14 @@ export interface FailureContext {
 
 export function failureNotice(kind: TurnFailure, context: FailureContext = {}): { text: string; actions: NoticeAction[] } {
   switch (kind) {
+    case "setup":
+      return {
+        text: "zycode has no model or no key yet. Run the setup: it asks for a provider, a model and an API key.",
+        actions: [
+          { id: "runSetup", label: "Run setup" },
+          { id: "openGuide", label: "Open the guide" },
+        ],
+      };
     case "stalled": {
       // The text does not say whether the server sent a part of the answer (`chunks_received` can be 0), so the
       // notice does not either.

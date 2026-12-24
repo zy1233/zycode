@@ -6,9 +6,14 @@
 (() => {
   const config = JSON.parse(document.getElementById("config").textContent);
   const frame = document.getElementById("app");
-  // The desktop app's web view (NSH). `null`: a browser tab.
-  const native =
-    window.nsh && typeof window.nsh.postMessage === "function" ? window.nsh : null;
+  // What shows this page and hears from it: the frame's parent in VS Code (`embedded`; only a
+  // web view of VS Code may frame this page then), or the web view of the desktop app (NSH).
+  // `null`: a browser tab.
+  const native = config.embedded
+    ? { postMessage: (text) => window.parent.postMessage(text, "*") }
+    : window.nsh && typeof window.nsh.postMessage === "function"
+      ? window.nsh
+      : null;
   const MIN_HEIGHT = 40;
   const MAX_HEIGHT = 4000;
 
@@ -17,7 +22,8 @@
   let nextLink = 1;
   const links = new Map();
 
-  // `key` lets the desktop app tell these messages from those that another frame could post.
+  // `key` lets the desktop app and VS Code tell these messages from those that another frame could
+  // post.
   const tellNative = (message) => {
     if (native) native.postMessage(JSON.stringify({ key: config.key, ...message }));
   };
@@ -45,7 +51,7 @@
     }
   };
 
-  // The user decides about each link: the desktop app asks, or the browser does here.
+  // The user decides about each link: the desktop app or VS Code asks, or the browser does here.
   const openLink = (id, params) => {
     const url = webUrl(params && params.url);
     if (!url) return refuse(id, -32602, "url must be an http or https address");
@@ -118,8 +124,8 @@
     }
   });
 
-  // What the desktop app calls.
-  window.zycodeAppHost = Object.freeze({
+  // What the desktop app calls, and VS Code asks for with a message.
+  const host = Object.freeze({
     setTheme(theme) {
       if (theme !== "light" && theme !== "dark") return;
       context = { ...context, theme };
@@ -133,6 +139,15 @@
       else refuse(id, -32000, "The user did not open the link");
     },
   });
+  window.zycodeAppHost = host;
+  if (config.embedded) {
+    window.addEventListener("message", (event) => {
+      const message = event.data;
+      if (event.source !== window.parent || !message || message.key !== config.key) return;
+      if (message.type === "theme") host.setTheme(message.theme);
+      else if (message.type === "link-answer") host.linkAnswer(message.link, message.opened === true);
+    });
+  }
 
   frame.src = config.appUrl;
 })();

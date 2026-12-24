@@ -199,6 +199,24 @@
           "scope": "machine",
           "markdownDescription": "Arguments for `#zycode.agentPath#`. For a Python install: path `python`, arguments `[\"-m\", \"pi_agent_cli\"]`."
         },
+        "zycode.engine": {
+          "type": "string",
+          "enum": [
+            "python",
+            "rust"
+          ],
+          "enumItemLabels": [
+            "Python",
+            "Rust"
+          ],
+          "enumDescriptions": [
+            "zycode-agent, with everything that zycode has.",
+            "pi-rust, the default agent of zypi and of the desktop app. It has no workflows, no codemode, no computer use and no Python extensions."
+          ],
+          "default": "python",
+          "scope": "machine",
+          "markdownDescription": "The agent that runs the chat. Both are in this extension and use the same `agent.toml`, keys and chats. It is not used while `#zycode.agentPath#` is set. The Agents window does not read this setting. zycode asks to restart the agent after a change."
+        },
         "zycode.daemonPath": {
           "type": "string",
           "default": "",

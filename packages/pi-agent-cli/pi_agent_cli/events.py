@@ -88,6 +88,8 @@ BLOCKS_META = "pi/blocks"
 SUBAGENT_EVENTS_META = "pi/subagentEvents"
 #: ``_meta`` key of a permission request's ``toolCall`` carrying runtime attribution (X16).
 ORIGIN_META = "pi/origin"
+#: ``_meta`` key of a finished ``tool_call_update``: the call has a page (MCP Apps, X17).
+MCP_APP_META = "pi/mcpApp"
 
 
 def _progress_meta(result: Any) -> dict[str, Any] | None:
@@ -385,6 +387,12 @@ def project_event(
         else:
             content_list = _result_content(name, args, event.result, event.is_error)
             field_meta = _progress_meta(event.result)
+            # X17: the call has a page. Only here, in the live update: a chat that is opened again
+            # has no page to open.
+            details = getattr(event.result, "event_details", None)
+            page = details.get("mcpApp") if isinstance(details, dict) else None
+            if page is not None and not event.is_error:
+                field_meta = {**(field_meta or {}), MCP_APP_META: page}
 
         prog = update_tool_call(
             event.tool_call_id,

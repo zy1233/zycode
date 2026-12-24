@@ -1350,6 +1350,7 @@ class AgentHarness:
         tool_input: dict[str, Any],
         *,
         origin: dict[str, Any] | None = None,
+        annotations: Mapping[str, Any] | None = None,
     ) -> dict[str, Any] | None:
         """Run this harness's ``tool_call`` hook chain for a call made outside its own loop.
 
@@ -1365,8 +1366,11 @@ class AgentHarness:
         The event carries what this harness's tool of that name declares about itself
         (``ToolCallEvent.annotations``): for the session's own loop and for sub-agents alike,
         the hooks judge a call by the session's tool, and a name the session lacks has none.
+        *annotations* are for a caller that knows such a tool (one that an MCP server offers to
+        its pages only); they never replace what the session's own tool declares.
         """
-        hints = getattr(self._tools.get(tool_name), "annotations", None)
+        own = self._tools.get(tool_name)
+        hints = getattr(own, "annotations", None) if own is not None else annotations
         result = await self._emit_tool_call_hook(
             ToolCallEvent(
                 toolCallId=tool_call_id,

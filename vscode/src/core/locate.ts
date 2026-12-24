@@ -3,16 +3,22 @@ import path from "node:path";
 
 export type AgentSource = "setting" | "bundled";
 
+/** The values of `zycode.engine`: the two agents that a VSIX has. */
+export type EngineName = "python" | "rust";
+
 export interface AgentCommand {
   command: string;
   args: string[];
   source: AgentSource;
+  /** Set for the bundled `pi-rust`. It has no `--setup`: the setup runs with the Python agent. */
+  engine?: "rust";
 }
 
 export type ResolveResult = { ok: true; command: AgentCommand } | { ok: false; reason: string };
 
-export function bundledBinaryName(platform: NodeJS.Platform): string {
-  return platform === "win32" ? "zycode-agent.exe" : "zycode-agent";
+export function bundledBinaryName(platform: NodeJS.Platform, engine: EngineName = "python"): string {
+  const name = engine === "rust" ? "pi-rust" : "zycode-agent";
+  return platform === "win32" ? `${name}.exe` : name;
 }
 
 function pathFlavour(platform: NodeJS.Platform): path.PlatformPath {
@@ -20,12 +26,13 @@ function pathFlavour(platform: NodeJS.Platform): path.PlatformPath {
 }
 
 /**
- * Which program to start: the setting, then the bundled binary. Nothing else: the extension does
- * not search `PATH` for a program the user did not name.
+ * Which program to start: `zycode.agentPath`, then the bundled program of `zycode.engine`. Nothing
+ * else: the extension does not search `PATH` for a program the user did not name.
  */
 export function resolveAgentCommand(input: {
   agentPath: string;
   agentArgs: string[];
+  engine?: EngineName;
   extensionPath: string;
   platform: NodeJS.Platform;
   exists: (file: string) => boolean;
@@ -42,9 +49,16 @@ export function resolveAgentCommand(input: {
     }
     return { ok: true, command: { command: configured, args: [...input.agentArgs], source: "setting" } };
   }
-  const bundled = flavour.join(input.extensionPath, "bin", bundledBinaryName(input.platform));
+  const rust = input.engine === "rust";
+  const bundled = flavour.join(input.extensionPath, "bin", bundledBinaryName(input.platform, input.engine));
   if (input.exists(bundled)) {
-    return { ok: true, command: { command: bundled, args: [], source: "bundled" } };
+    return { ok: true, command: { command: bundled, args: [], source: "bundled", ...(rust ? { engine: "rust" } : {}) } };
+  }
+  if (rust) {
+    return {
+      ok: false,
+      reason: "This copy of zycode has no bundled Rust agent (pi-rust). Set zycode.engine to python, or set zycode.agentPath to a pi-rust program.",
+    };
   }
   return {
     ok: false,

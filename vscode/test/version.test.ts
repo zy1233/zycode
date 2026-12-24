@@ -23,6 +23,7 @@ describe("checkAgentIdentity", () => {
   it("fails a program with another protocol version or another name", () => {
     expect(checkAgentIdentity({ ...ok, protocolVersion: 2 }).kind).toBe("fail");
     expect(checkAgentIdentity({ ...ok, agentName: "other" }).kind).toBe("fail");
+    expect(checkAgentIdentity({ ...ok, agentName: "pi-rust" }).kind).toBe("ok");
     expect(checkAgentIdentity({ ...ok, agentName: undefined, source: "setting" }).kind).toBe("fail");
   });
 });

@@ -497,6 +497,8 @@ class CliConfig:
     task: TaskToolConfig = field(default_factory=TaskToolConfig)
     # ``[post_edit_checks]``: commands that run after ``edit`` and ``write`` (rule U1; off).
     post_edit_checks: PostEditChecksConfig = field(default_factory=PostEditChecksConfig)
+    # ``[mcp_apps] enabled``: show the pages of MCP tools (``pi_agent_cli.mcp_apps``; off).
+    mcp_apps: bool = False
     # ``[pdd_kit]``: the PDD Kit environment bridge (``pi_agent_cli.pdd_kit``; off).
     pdd_kit: PddKitConfig = field(default_factory=PddKitConfig)
     computer_use: ComputerUseConfig = field(default_factory=ComputerUseConfig)
@@ -944,6 +946,9 @@ def _from_toml(data: dict[str, Any]) -> CliConfig:
     task = _task_tool_config(data.get("task"))
     if task.notes:
         auto = replace(auto, notes=(*auto.notes, *task.notes))
+    mcp_apps, mcp_apps_notes = _mcp_apps_enabled(data.get("mcp_apps"))
+    if mcp_apps_notes:
+        auto = replace(auto, notes=(*auto.notes, *mcp_apps_notes))
     post_edit_checks = _post_edit_checks_config(data.get("post_edit_checks"))
     if post_edit_checks.notes:
         auto = replace(auto, notes=(*auto.notes, *post_edit_checks.notes))
@@ -993,6 +998,7 @@ def _from_toml(data: dict[str, Any]) -> CliConfig:
         btw=btw,
         advisor=advisor,
         swarm=swarm,
+        mcp_apps=mcp_apps,
         task=task,
         post_edit_checks=post_edit_checks,
         pdd_kit=pdd_kit,
@@ -1327,6 +1333,25 @@ def _btw_config(value: object) -> BtwConfig:
         timeout_seconds=timeout_seconds,
         notes=tuple(notes),
     )
+
+
+def _mcp_apps_enabled(value: object) -> tuple[bool, tuple[str, ...]]:
+    """``enabled`` of the ``[mcp_apps]`` table (off by default), and what is wrong with it.
+    ``pi-rust`` reads the same table."""
+    if value is None:
+        return False, ()
+    if not isinstance(value, dict):
+        return False, ("mcp_apps in agent.toml is not a table, and it is ignored.",)
+    notes = [
+        f'The key "{key}" in [mcp_apps] is not known, and it is ignored.'
+        for key in value
+        if key != "enabled"
+    ]
+    enabled = value.get("enabled", False)
+    if not isinstance(enabled, bool):
+        notes.append("enabled in [mcp_apps] must be true or false. MCP Apps are off.")
+        enabled = False
+    return enabled, tuple(notes)
 
 
 _SWARM_KEYS = frozenset({"enabled", "workers", "rounds", "timeout_seconds"})

@@ -130,6 +130,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       case "ready":
         this.webviewReady = true;
         this.latestMentionRequest = 0;
+        controller.closeApps?.();
         this.post(controller.stateMessage());
         this.post({ type: "reset", transcript: controller.transcript() });
         {
@@ -219,6 +220,15 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       case "showContext":
         await controller.showContext(message.count);
         return;
+      case "openApp":
+        await controller.openApp(message.toolCallId, message.theme);
+        return;
+      case "closeApp":
+        controller.closeApp(message.toolCallId);
+        return;
+      case "appLink":
+        await controller.openAppLink(message.toolCallId, message.link, message.url);
+        return;
       case "showDiff": {
         const info = controller.diffFor(message.toolCallId);
         if (info) await this.actions.showDiff(info);
@@ -238,6 +248,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       `script-src 'nonce-${token}'`,
       `img-src ${webview.cspSource} data:`,
       `font-src ${webview.cspSource}`,
+      // The pages of MCP tools (X17), which the agent serves on this computer.
+      "frame-src http://127.0.0.1:*",
     ].join("; ");
     return `<!DOCTYPE html>
 <html lang="en">

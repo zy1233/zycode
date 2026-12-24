@@ -1735,6 +1735,14 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                       })
                     : t("settings.daemon.disconnected")}
                 </Text>
+                {Boolean(store.activeSnapshot()) ? (
+                  <Text testID="settings-active-session-seq" class="text-xs text-muted-foreground">
+                    {t("approvals.sessionSeq", {
+                      session: store.activeSnapshot()?.session_meta.session_id.slice(0, 12) ?? "",
+                      seq: store.activeSnapshot()?.snapshot_seq ?? 0,
+                    })}
+                  </Text>
+                ) : null}
               </View>
               <View class="flex-row flex-wrap items-center gap-2">
                 <Text class="text-xs text-foreground">{t("settings.daemon.idleTimeout")}</Text>

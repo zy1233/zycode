@@ -265,6 +265,7 @@
       "trust": "信任",
       "revokeTrustA11y": "撤销 %{name} 的信任",
       "grantTrustA11y": "信任 %{name}",
+      "newSessionA11y": "在 %{name} 中新建会话",
       "worktreesCount": "工作树（%{count}）",
       "worktreeToggleA11y": "展开或收起创建工作树表单",
       "wtBranchA11y": "新工作树分支名",
@@ -294,7 +295,7 @@
     "defaultHeading": "智能体对话",
     "sessionHeading": "会话 %{id}",
     "cancelled": "已取消",
-    "statusLine": "状态=%{status} | 序号=%{seq} | 引擎=%{engine} | 模式=%{mode}",
+    "statusLine": "状态=%{status} | 引擎=%{engine} | 模式=%{mode}",
     "statusDisconnected": "请先连接 zycode-daemon 或新建会话。",
     "contextBtnA11y": "按组成部分查看上下文占用",
     "contextMeter": "上下文 %{used}/%{size}（%{pct}%）",
@@ -1156,5 +1157,11 @@
     "paste": "粘贴",
     "selectAll": "全选",
     "clear": "清空"
+  },
+  "textViewMenu": {
+    "ariaLabel": "输出内容菜单",
+    "copy": "复制",
+    "copyAll": "复制全部",
+    "copyMarkdown": "复制 Markdown"
   }
 }

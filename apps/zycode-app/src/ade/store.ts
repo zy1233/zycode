@@ -302,6 +302,32 @@ export function createAdeStore() {
     return anyMsgChanged ? { ...snap, committed_messages: hydratedMessages } : snap;
   };
 
+  const sameCommittedMessages = (a: CommittedMessage[], b: CommittedMessage[]): boolean => {
+    if (a === b) return true;
+    if (a.length !== b.length) return false;
+    if (a.length === 0) return true;
+    const lastA = a[a.length - 1];
+    const lastB = b[b.length - 1];
+    return (
+      lastA.id === lastB.id &&
+      lastA.text === lastB.text &&
+      (lastA.thinking ?? "") === (lastB.thinking ?? "") &&
+      (lastA.tool_calls?.length ?? 0) === (lastB.tool_calls?.length ?? 0) &&
+      a[0].id === b[0].id
+    );
+  };
+
+  const sameSessionMetaSummary = (a: SessionMeta, b: SessionMeta): boolean =>
+    a.session_id === b.session_id &&
+    a.status === b.status &&
+    a.permission_mode === b.permission_mode &&
+    a.thinking_level === b.thinking_level &&
+    a.model === b.model &&
+    a.cwd === b.cwd &&
+    a.workspace_root === b.workspace_root &&
+    a.worktree_path === b.worktree_path &&
+    a.last_stop_reason === b.last_stop_reason;
+
   const flushSnapshots = () => {
     flushScheduled = false;
     if (pendingSnapshots.size === 0) return;
@@ -311,16 +337,26 @@ export function createAdeStore() {
       snapshots.update((prev) => {
         const next = { ...prev };
         for (const [sid, snap] of entries) {
-          next[sid] = snap;
+          const prior = prev[sid];
+          next[sid] =
+            prior && sameCommittedMessages(prior.committed_messages, snap.committed_messages)
+              ? { ...snap, committed_messages: prior.committed_messages }
+              : snap;
         }
         return next;
       });
-      sessions.update((prev) =>
-        prev.map((meta) => {
+      sessions.update((prev) => {
+        let changed = false;
+        const next = prev.map((meta) => {
           const updated = entries.find(([sid]) => sid === meta.session_id)?.[1];
-          return updated ? updated.session_meta : meta;
-        }),
-      );
+          if (!updated || sameSessionMetaSummary(meta, updated.session_meta)) {
+            return meta;
+          }
+          changed = true;
+          return updated.session_meta;
+        });
+        return changed ? next : prev;
+      });
     });
   };
 
@@ -1078,6 +1114,34 @@ export function createAdeStore() {
     }
   };
 
+  const findRegisteredWorkspaceForPath = (path: string): WorkspaceRecord | null => {
+    const target = normalizePathForCompare(path);
+    if (!target) return null;
+    let best: WorkspaceRecord | null = null;
+    let bestLen = -1;
+    for (const ws of workspaces()) {
+      const normWs = normalizePathForCompare(ws.path);
+      if (!normWs) continue;
+      if (target === normWs || target.startsWith(`${normWs}/`)) {
+        if (normWs.length > bestLen) {
+          best = ws;
+          bestLen = normWs.length;
+        }
+      }
+    }
+    return best;
+  };
+
+  const syncActiveWorkspaceForPath = (path?: string | null) => {
+    if (!path) return;
+    const matched = findRegisteredWorkspaceForPath(path);
+    if (!matched) return;
+    if (normalizePathForCompare(activeWorkspacePath()) !== normalizePathForCompare(matched.path)) {
+      activeWorkspacePath.set(matched.path);
+      void Promise.all([refreshGitState(matched.path), refreshSkills(matched.path)]);
+    }
+  };
+
   const createSession = async (
     cwdOverride?: string,
     permissionMode: string | null = null,
@@ -1093,11 +1157,16 @@ export function createAdeStore() {
     lastSteerStatus.set(null);
     sessionError.set(null);
     creatingSession.set(true);
-    const cwd = cwdOverride ?? (activeWorkspacePath() || ZycodeEnv.currentDir());
+    const activeWsPath = activeWorkspacePath();
+    const cwd = cwdOverride ?? (activeWsPath || ZycodeEnv.currentDir());
+    const matchedWs = findRegisteredWorkspaceForPath(cwd);
+    const workspaceRoot =
+      options?.workspaceRoot ??
+      (!cwdOverride && activeWsPath ? activeWsPath : (matchedWs?.path ?? undefined));
     if (
       permissionMode === null &&
       configSummary()?.permission === "always-approve" &&
-      !workspaceTrustedAt(cwd)
+      !workspaceTrustedAt(workspaceRoot || cwd)
     ) {
       permissionMode = "ask";
       pushLog(
@@ -1107,14 +1176,14 @@ export function createAdeStore() {
     const task = (async () => {
       try {
         const raw =
-          options?.workspaceRoot || options?.worktreePath
+          workspaceRoot || options?.worktreePath
             ? await native.createSessionExt(
                 cwd,
                 null,
                 mockMode() ? "mock" : null,
                 permissionMode,
-                options.workspaceRoot ?? null,
-                options.worktreePath ?? null,
+                workspaceRoot ?? null,
+                options?.worktreePath ?? null,
               )
             : await native.createSession(
                 cwd,
@@ -1123,6 +1192,9 @@ export function createAdeStore() {
                 permissionMode,
               );
         const created = JSON.parse(raw) as CreateSessionResponse;
+        if (workspaceRoot) {
+          syncActiveWorkspaceForPath(workspaceRoot);
+        }
         await refreshSessions();
         activeSessionId.set(created.session_id);
         await reattachSession(created.session_id);
@@ -1141,6 +1213,13 @@ export function createAdeStore() {
     })();
     pendingCreateSession = task;
     return task;
+  };
+
+  const createSessionInWorkspace = async (workspacePath: string) => {
+    await selectWorkspace(workspacePath);
+    return createSession(workspacePath, null, {
+      workspaceRoot: workspacePath,
+    });
   };
 
   const createSessionInWorktree = async (worktreePath: string) => {
@@ -1238,6 +1317,7 @@ export function createAdeStore() {
     try {
       const raw = await native.loadSession(item.session_id, item.cwd, null);
       const loaded = JSON.parse(raw) as LoadSessionResponse;
+      syncActiveWorkspaceForPath(item.cwd);
       await refreshSessions();
       activeSessionId.set(loaded.session_id);
       await reattachSession(loaded.session_id);
@@ -1261,7 +1341,12 @@ export function createAdeStore() {
   const selectSession = async (sessionId: string) => {
     lastSteerStatus.set(null);
     activeSessionId.set(sessionId);
+    const meta =
+      sessions().find((s) => s.session_id === sessionId) ?? snapshots()[sessionId]?.session_meta;
+    syncActiveWorkspaceForPath(meta?.workspace_root || meta?.cwd);
     await reattachSession(sessionId);
+    const attachedMeta = snapshots()[sessionId]?.session_meta;
+    syncActiveWorkspaceForPath(attachedMeta?.workspace_root || attachedMeta?.cwd);
   };
 
   const loadEarlierHistory = async (limit = 100) => {
@@ -1741,7 +1826,11 @@ export function createAdeStore() {
   };
 
   const activeSessionWorkspaceTrusted = (): boolean =>
-    workspaceTrustedAt(activeSnapshot()?.session_meta.cwd || activeWorkspacePath());
+    workspaceTrustedAt(
+      activeSnapshot()?.session_meta.workspace_root ||
+        activeSnapshot()?.session_meta.cwd ||
+        activeWorkspacePath(),
+    );
 
   const activeWorkspace = (): WorkspaceRecord | null => {
     const target = normalizePathForCompare(activeWorkspacePath());
@@ -2309,6 +2398,7 @@ export function createAdeStore() {
     removeWorktree,
     listWorkspaceFiles,
     createSession,
+    createSessionInWorkspace,
     createSessionInWorktree,
     closeSession,
     deleteSession,

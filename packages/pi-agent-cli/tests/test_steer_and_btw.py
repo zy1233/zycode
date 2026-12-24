@@ -140,6 +140,7 @@ async def test_initialize_advertises_steer_and_btw_capabilities(tmp_path: Path):
         "progress": True,
         "blocks": ["facts", "table", "files", "checklist"],
         "subagentStream": True,
+        "mcpApps": False,
         "intelligentUi": True,
     }
 
@@ -1394,6 +1395,7 @@ async def test_stdio_wire_capabilities_steer_and_btw(tmp_path: Path):
             "progress": True,
             "blocks": ["facts", "table", "files", "checklist"],
             "subagentStream": True,
+            "mcpApps": False,
             "intelligentUi": True,
         }
 

@@ -12,6 +12,8 @@ export interface AgentAssets {
       program: string;
       /** The zycode-daemon of the same release (decision D8), when pinned. */
       daemon?: { asset: string; size: number; sha256: string; program: string };
+      /** The pi-rust of the same release (`zycode.engine = rust`), when pinned. */
+      rust?: { asset: string; size: number; sha256: string; program: string };
     }
   >;
 }
