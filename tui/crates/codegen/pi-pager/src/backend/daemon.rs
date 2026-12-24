@@ -1798,7 +1798,7 @@ impl Pump {
                 Out::Update(update) => self.sink.update(&self.session_id, update).await,
                 Out::Ext(method, params) => self.sink.ext(method, &params).await,
                 Out::Ask(approval) => self.ask(*approval).await,
-                Out::Question(question) => self.ask_question(*question),
+                Out::Question(question) => self.ask_question(*question).await,
                 Out::TurnFinished(stop_reason) => {
                     if !self.turn_finished(stop_reason) {
                         return Err(Again::Rebuild);
@@ -1845,13 +1845,8 @@ impl Pump {
         let mut request = daemon_map::permission_request(&self.session_id, &approval);
         if let Some(computer) = self.api.computer() {
             if approval.kind == ApprovalKind::ProjectTrust {
-                let text = format!(
-                    "{computer} asks if you trust the project in {}. A remote connection may not \
-                     answer this, and the session waits. Answer it on {computer}: run `{}` there.",
-                    self.cwd,
-                    attach_command(None, &self.session_id)
-                );
-                self.notice(text).await;
+                let asks = format!("asks if you trust the project in {}", self.cwd);
+                self.answered_there(computer, &asks).await;
                 return;
             }
             // The daemon refuses it from a remote client.
@@ -1895,9 +1890,19 @@ impl Pump {
         });
     }
 
+    /// The daemon of `computer` takes no answer to this question from a remote client.
+    async fn answered_there(&self, computer: &str, asks: &str) {
+        let command = attach_command(None, &self.session_id);
+        self.notice(format!(
+            "{computer} {asks}. A remote connection may not answer this, and the session waits. \
+             Answer it on {computer}: run `{command}` there."
+        ))
+        .await;
+    }
+
     /// Show a form question in the pager and send its answer to the daemon. The pager's
     /// session id goes in the request (the agent's own session id may differ).
-    fn ask_question(&mut self, question: PendingQuestion) {
+    async fn ask_question(&mut self, question: PendingQuestion) {
         let request_id = question.request_id;
         if self.asked_forms.contains_key(&request_id) {
             return;
@@ -1920,6 +1925,12 @@ impl Pump {
         let (waiting, waits) = oneshot::channel::<()>();
         self.asked_forms
             .insert(request_id.clone(), (call, Asked { withdraw, waits }));
+        if let Some(computer) = self.api.computer() {
+            let message = params["message"].as_str().unwrap_or_default();
+            let asks = format!("asks {message:?}");
+            self.answered_there(computer, &asks).await;
+            return;
+        }
         let answered = self.sink.elicit(&params);
         let api = self.api.clone();
         let stopped = self.stopped.clone();
@@ -1959,7 +1970,7 @@ impl Pump {
                 self.keep_forms(|asked| questions.iter().any(|q| q.request_id == asked))
                     .await;
                 for question in questions {
-                    self.ask_question(question);
+                    self.ask_question(question).await;
                 }
             }
             Err(error) => {

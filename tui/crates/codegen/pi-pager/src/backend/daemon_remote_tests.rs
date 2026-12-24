@@ -211,9 +211,12 @@ impl Remote {
         .await;
     }
 
-    /// The user allows the call of the question that the pager holds.
+    /// The user allows the call of the first open question that the pager holds.
     fn allow(&self) {
-        let held = self.pager.held.lock().unwrap().as_mut().unwrap().remove(0);
+        let mut held = self.pager.held.lock().unwrap();
+        let held = held.as_mut().unwrap();
+        let open = held.iter().position(Question::is_open);
+        let held = held.remove(open.expect("no question is open"));
         let Question::Approval(question) = held else {
             panic!("not an approval");
         };
@@ -423,6 +426,60 @@ async fn a_lost_prompt_waits_when_the_desk_sends_its_state() {
     );
 }
 
+/// The desk sends its state (RM-1), and the questions agree with it: the one that the desk answered
+/// goes, the one that came in the meantime comes one time, and an open one does not come again.
+#[tokio::test]
+async fn a_question_comes_one_time_when_the_desk_sends_its_state() {
+    let mut r = Remote::start().await;
+    r.pager.hold_questions();
+    let id = r.open("r-snapshot-question", None).await;
+    let desk = ZycodeClient::connect_home(&r.desk_home, "another client").await;
+    let desk = Arc::new(desk.expect("a client on the desk"));
+    let turn = |command: &'static str| {
+        let (desk, session) = (desk.clone(), id.clone());
+        tokio::spawn(async move { desk.prompt(&session, command).await })
+    };
+    let first = turn("/approve first");
+    let shown = r.pager.wait_for("held ").await;
+
+    r.wire.set(Net::Down);
+    r.pager.wait_for("is lost").await;
+    let bus = r.server.as_ref().expect("the daemon runs").state();
+    let bus = bus.get_session_bus(&id).await.expect("session");
+    let question = bus.snapshot().await.pending_approvals.remove(0).request_id;
+    assert!(bus.respond_approval(&question, "reject".to_owned()).await);
+    let ended = in_time("the first turn", first).await.expect("the task");
+    assert_eq!(ended.expect("the turn"), "end_turn");
+    let second = turn("/approve second");
+    r.on_desk(&id, |s| s.pending_approvals.len() == 1).await;
+    r.drop_events(&id).await;
+    r.wire.set(Net::Up);
+
+    r.pager.wait_for(RESYNC_END).await;
+    r.pager.wait_for(QUESTIONS_WITHDRAWN).await;
+    assert_ne!(r.pager.wait_for("held ").await, shown);
+    assert_eq!(r.pager.questions_open(), [false, true]);
+
+    // The same again, while the second question is open.
+    r.wire.set(Net::Down);
+    r.pager.wait_for("is lost").await;
+    r.drop_events(&id).await;
+    r.wire.set(Net::Up);
+    r.pager.wait_for(RESYNC_END).await;
+    r.pager.wait_for("Connected to desk again.").await;
+    assert_eq!(r.pager.questions_open(), [false, true]);
+
+    r.allow();
+    let ended = in_time("the second turn", second).await.expect("the task");
+    assert_eq!(ended.expect("the turn"), "end_turn");
+    r.on_desk(&id, |s| {
+        committed(s, "Approved (allow_once) and ran `second`") == 1
+            && committed(s, "Rejected (reject) command `first`") == 1
+    })
+    .await;
+    assert_eq!(r.pager.count("held "), 2, "{:#?}", r.pager.seen());
+}
+
 /// A turn of another client ends. It is not the end of the prompt that the network lost.
 #[tokio::test]
 async fn the_turn_of_another_client_does_not_end_a_lost_prompt() {
@@ -563,6 +620,38 @@ async fn a_project_trust_question_names_the_computer_that_answers_it() {
 
     assert_eq!(end(prompt).await.unwrap(), "EndTurn");
     assert_eq!(r.pager.count("ask "), 0, "{:#?}", r.pager.seen());
+}
+
+/// The daemon takes no answer to a form question from a remote client. The pager shows no form
+/// whose answer would be lost, and says where to answer.
+#[tokio::test]
+async fn a_form_question_names_the_computer_that_answers_it() {
+    let mut r = Remote::start().await;
+    let id = r.open("r-form", None).await;
+    let shows = ClientCapabilitiesRequest { questions: true };
+    let declared = r.desk.declare_capabilities(shows).await;
+    declared.expect("the desk shows questions");
+    let request = AttachRequest {
+        session_id: id.clone(),
+        last_epoch: None,
+        after_seq: None,
+    };
+    let _events = r.desk.attach(request).await.expect("attach on the desk");
+    let prompt = r.prompt(&id, "/ask Ship it?");
+
+    let told = r.pager.wait_for(SESSION_NOTICE).await;
+    assert!(
+        told.contains("Ship it?")
+            && told.contains("Answer it on desk: run `zypi attach r-form` there"),
+        "{told}"
+    );
+    let open = r.desk.list_questions(&id).await.expect("open questions");
+    let answer = r.desk.respond_question(yes(&id, &open[0].request_id)).await;
+    assert!(answer.expect("the desk answers").claimed);
+
+    assert_eq!(end(prompt).await.unwrap(), "EndTurn");
+    r.pager.wait_for("text The user answered \"Yes\".").await;
+    assert_eq!(r.pager.count("question "), 0, "{:#?}", r.pager.seen());
 }
 
 /// The daemon refuses an "allow always" from a remote client, so the pager does not offer it.

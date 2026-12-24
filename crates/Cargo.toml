@@ -63,6 +63,8 @@ grep-regex = "0.1"
 grep-searcher = "0.1"
 ignore = "0.4"
 similar = "2"
+# Tests only: random inputs.
+proptest = { version = "1.12", default-features = false, features = ["std"] }
 # TCP keepalive on the connections of paired devices; tokio has it already.
 socket2 = "0.6"
 regex = "1"

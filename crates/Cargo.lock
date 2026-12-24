@@ -3476,6 +3476,7 @@ version = "1.10.0"
 dependencies = [
  "futures-util",
  "libc",
+ "proptest",
  "serde",
  "serde_json",
  "socket2",

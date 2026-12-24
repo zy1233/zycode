@@ -161,6 +161,26 @@
         assert_eq!(app.agents[&AgentId(0)].prompt.text(), "my draft");
     }
 
+    /// `zypi attach` rebuilds the view from the state of the session, and asks only what the pager
+    /// does not have. So an open question must stay, with what the user typed for it.
+    #[test]
+    fn a_question_stays_when_the_view_is_rebuilt() {
+        use crate::backend::in_process::{RESYNC_BEGIN, RESYNC_END};
+        let mut app = make_app_with_agent("s-w");
+        let _open = ask(&mut app, "s-w", "call-1");
+        app.agents.get_mut(&AgentId(0)).unwrap().prompt.set_text("use the other");
+
+        for (method, running) in [(RESYNC_BEGIN, true), (RESYNC_END, true)] {
+            let params = serde_json::json!({"sessionId": "s-w", "running": running});
+            let raw = serde_json::value::to_raw_value(&params).unwrap();
+            let notification = acp::ExtNotification::new(method, raw.into());
+            assert!(handle_ext_notification(&notification, &mut app));
+        }
+
+        assert_eq!(asked(&app), ["call-1"]);
+        assert_eq!(app.agents[&AgentId(0)].prompt.text(), "use the other");
+    }
+
     /// The user types an answer to the first question while the second one goes.
     #[test]
     fn a_question_behind_the_first_goes_without_touching_what_the_user_types() {

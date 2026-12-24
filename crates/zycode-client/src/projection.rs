@@ -5,11 +5,11 @@ use std::collections::{BTreeMap, VecDeque};
 
 use zycode_protocol::{
     AttachResponse, CommittedMessage, DEFAULT_COMMITTED_WINDOW, EventEnvelope, InFlightAssistant,
-    MAX_RUNNING_TOOL_OUTPUT_BYTES, PendingApproval, PendingSteer, RunningTool, SessionEventKind,
-    SessionMeta, SessionStateSnapshot, SessionStatus, ToolCallRecord,
+    MAX_RETAINED_MESSAGES, MAX_RUNNING_TOOL_OUTPUT_BYTES, PendingApproval, PendingSteer,
+    RunningTool, SessionEventKind, SessionMeta, SessionStateSnapshot, SessionStatus,
+    ToolCallRecord,
 };
 
-const MAX_RETAINED_CLIENT_MESSAGES: usize = 5000;
 const MAX_TOOL_RECORD_OUTPUT_BYTES: usize = 128 * 1024;
 const MAX_TOOL_PROGRESS_LINES: usize = 64;
 
@@ -71,11 +71,12 @@ impl ClientSessionProjection {
 
     fn push_committed(&mut self, msg: CommittedMessage) {
         self.committed_messages.push_back(msg);
-        while self.committed_messages.len() > MAX_RETAINED_CLIENT_MESSAGES {
+        while self.committed_messages.len() > MAX_RETAINED_MESSAGES {
             self.committed_messages.pop_front();
         }
         zycode_protocol::trim_committed_swarm_transcripts(self.committed_messages.iter_mut());
-        self.total_messages = self.committed_messages.len().max(self.total_messages + 1);
+        // As the daemon counts them: at the limit its oldest message goes, and the others move up.
+        self.total_messages = (self.total_messages + 1).min(MAX_RETAINED_MESSAGES);
         self.history_start_index = self.total_messages.saturating_sub(DEFAULT_COMMITTED_WINDOW);
         self.has_more_history = self.history_start_index > 0;
     }
@@ -149,7 +150,9 @@ impl ClientSessionProjection {
         if env.seq <= self.last_seq {
             return Ok(());
         }
-        if self.last_seq > 0 && env.seq != self.last_seq + 1 {
+        // Without a state yet, any event can be the first one.
+        let has_state = self.last_seq > 0 || self.session_meta.is_some();
+        if has_state && env.seq != self.last_seq + 1 {
             return Err(ProjectionGap::MissingEvents {
                 expected_seq: self.last_seq + 1,
                 got_seq: env.seq,
