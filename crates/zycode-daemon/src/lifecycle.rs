@@ -29,7 +29,7 @@ pub enum LifecycleError {
 /// Uses `std::fs::File::try_lock()` (`flock` on Unix, `LockFileEx` on Windows).
 /// Dropping this handle releases the lock automatically, even on crash.
 pub struct DaemonInstanceLock {
-    _file: File,
+    file: File,
     lock_path: PathBuf,
 }
 
@@ -42,10 +42,7 @@ impl DaemonInstanceLock {
         let lock_path = daemon_lock_path(home);
         let file = open_private_rw(&lock_path)?;
         match file.try_lock() {
-            Ok(()) => Ok(Self {
-                _file: file,
-                lock_path,
-            }),
+            Ok(()) => Ok(Self { file, lock_path }),
             Err(std::fs::TryLockError::WouldBlock) => {
                 Err(LifecycleError::AlreadyRunning(lock_path))
             }
@@ -55,6 +52,14 @@ impl DaemonInstanceLock {
 
     pub fn path(&self) -> &Path {
         &self.lock_path
+    }
+}
+
+impl Drop for DaemonInstanceLock {
+    /// Closing the file is not enough on Unix: the lock stays until each copy of the handle is
+    /// closed, and a child process has one between its fork and its exec.
+    fn drop(&mut self) {
+        let _ = self.file.unlock();
     }
 }
 
@@ -604,6 +609,24 @@ pub fn reap_stale_socket_dirs_in(base_dir: &Path, empty_grace: std::time::Durati
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A child process that starts at this moment has the file too, until it runs its own program.
+    /// Before, the lock stayed with it, and the next daemon of this process was refused.
+    #[test]
+    fn a_dropped_lock_is_free_while_another_process_has_the_file() {
+        let home = tempfile::tempdir().unwrap();
+        let lock = DaemonInstanceLock::acquire(home.path()).expect("the first lock");
+        let of_the_child = lock
+            .file
+            .try_clone()
+            .expect("a second handle of the same file");
+
+        drop(lock);
+
+        let next = DaemonInstanceLock::acquire(home.path());
+        assert!(next.is_ok(), "{:?}", next.err());
+        drop(of_the_child);
+    }
 
     #[test]
     fn merge_and_sanitize_gui_path_strips_relative_and_empty_segments() {
