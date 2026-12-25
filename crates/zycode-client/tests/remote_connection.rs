@@ -592,6 +592,10 @@ async fn two_computers_with_one_name_stay_apart() {
     assert!(laptop.store.forget("desk").unwrap());
     assert!(!laptop.store.forget("desk").unwrap());
     assert_eq!(laptop.store.computers().unwrap(), [second]);
+
+    // Also when the name of the link is free again: "desk" was the other computer.
+    let again = laptop.pair(&two.link().await).await.expect("pair again");
+    assert_eq!(again.name, "desk-2");
     one.server.shutdown().await;
     two.server.shutdown().await;
 }
