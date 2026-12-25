@@ -65,6 +65,7 @@ def _name(verdict: PlanVerdict) -> str:
         plan_mode.REFUSED_EDIT: "refuse:edit",
         plan_mode.REFUSED_SUBAGENT_EDIT: "refuse:subagent_edit",
         plan_mode.REFUSED_SWARM: "refuse:swarm",
+        plan_mode.REFUSED_REMEMBER: "refuse:remember",
     }[verdict.text]
 
 

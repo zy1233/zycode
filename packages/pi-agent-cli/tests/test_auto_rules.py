@@ -248,6 +248,44 @@ def test_edits_that_must_ask(world, tool, path, reason, rule_id) -> None:
     assert_ask(run_edit(world, tool, path), reason, rule_id)
 
 
+@pytest.mark.parametrize("tool", ["write", "edit"])
+@pytest.mark.parametrize(
+    "path",
+    ["AGENTS.md", "./src/agents.md", "src/AGENTS.override.md", "CLAUDE.md", "docs/Claude.MD"],
+)
+def test_a_change_of_an_instruction_file_asks(world, tool, path) -> None:
+    """H3: also when git tracks the file, in a trusted project. Every later session reads it."""
+    decision = run_edit(world, tool, path)
+    assert_ask(decision, Reason.PROTECTED_PATH, "edit.instruction_file")
+
+
+@pytest.mark.parametrize("path", ["docs/agents-guide.md", "AGENTS.md.txt", "agents/x.md"])
+def test_other_markdown_files_do_not_ask(world, path) -> None:
+    assert run_edit(world, "write", path).outcome is Outcome.ALLOW
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "cp notes.txt AGENTS.md",
+        "sed -i s/a/b/ CLAUDE.md",
+        "echo x >> AGENTS.md",
+        "echo x > src/agents.md",
+        "git add AGENTS.md",
+    ],
+)
+def test_a_command_that_can_change_an_instruction_file_asks(world, command) -> None:
+    assert_ask(run_bash(world, command), Reason.PROTECTED_PATH, "path.instruction_file")
+
+
+@pytest.mark.parametrize(
+    "command",
+    ["cat AGENTS.md", "head -n 5 CLAUDE.md", "wc -l < AGENTS.md", "cat *.md", "git diff AGENTS.md"],
+)
+def test_a_read_of_an_instruction_file_does_not_ask(world, command) -> None:
+    assert run_bash(world, command).outcome is Outcome.ALLOW
+
+
 def test_the_agents_own_home_is_protected(world) -> None:
     for name in ("agent.toml", "local.env", "agent/trust.json", "extensions/x.py", "sessions/s"):
         decision = run_edit(world, "write", str(world.pi / name))

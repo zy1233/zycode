@@ -64,6 +64,8 @@ pub const MODE_GUIDELINE_PDD: &str = "PDD Kit is on. For work that `pdd-kit-manu
 pub const REFUSED_EDIT: &str = "Plan mode is on, so no file was changed. Finish the plan and call `submit_plan`; you can write files after the user approves it.";
 pub const REFUSED_SUBAGENT_EDIT: &str =
     "Plan mode is on, so a sub-agent cannot change files. Give the text back to the main agent.";
+pub const REFUSED_REMEMBER: &str =
+    "Plan mode is on, so no note was saved. Call `remember` after the user approves the plan.";
 pub const REFUSED_SWARM: &str =
     "Plan mode is on, and `swarm` writes code. Finish the plan and call `submit_plan` first.";
 pub const NOT_ON: &str = "Plan mode is not on, so there is no plan to approve. Go on with the work, or call `enter_plan` first.";
@@ -139,6 +141,7 @@ pub fn decide(call: &PlanCall<'_>, context: &PlanContext<'_>) -> PlanVerdict {
     match call.name {
         "edit" | "write" => return decide_edit(call, context),
         "swarm" => return PlanVerdict::Refuse(REFUSED_SWARM),
+        "remember" => return PlanVerdict::Refuse(REFUSED_REMEMBER),
         _ => {}
     }
     if call.harmless {
@@ -823,6 +826,7 @@ mod tests {
                 REFUSED_EDIT => "refuse:edit",
                 REFUSED_SUBAGENT_EDIT => "refuse:subagent_edit",
                 REFUSED_SWARM => "refuse:swarm",
+                REFUSED_REMEMBER => "refuse:remember",
                 other => panic!("an unknown refusal: {other}"),
             }
             .into(),

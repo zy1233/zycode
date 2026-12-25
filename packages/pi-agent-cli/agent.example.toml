@@ -241,6 +241,16 @@ paths = ["~/.zycode/skills", ".pi/skills"]
 # thinking = "off"           # "off" (default, fastest) | "inherit" (match session thinking_level)
 # timeout_seconds = 120      # per-question timeout in seconds (5 to 600)
 
+[memory]
+# Notes for later sessions, and the search in old ones (both engines). Not in the chat gateway,
+# with `-p` or in sub-agents. Design: docs/specs/2026-12-25-memory-and-session-search.md
+# remember = true            # `/remember <text>` and the `remember` tool: a note goes into the section
+#                            # "## Remembered" of <home>/agent/AGENTS.md or of the project's AGENTS.md.
+#                            # Nothing is saved before you say yes to the exact text, in any mode
+# search_sessions = false    # `search_sessions` and `read_session`: the model can search the text of
+#                            # your earlier sessions of the same project. What they find goes to the
+#                            # provider of the current model, also from sessions with another model
+
 [post_edit_checks]
 # Commands that run after a successful `edit` or `write` of a file that their glob matches
 # (both engines). A failing command adds its output to the tool result, so the model sees it at

@@ -1,0 +1,198 @@
+{
+ "about": "The notes of `/remember` and `remember` (docs/specs/2026-12-25-memory-and-session-search.md): what a change makes of AGENTS.md, and which texts are saved. Written from the design, not from the code. Consumers: packages/pi-agent-cli/tests/test_memory.py, crates/zycode-acp/src/memory.rs.",
+ "today": "2026-12-25",
+ "edits": [
+  {
+   "name": "an empty file gets the section",
+   "before": "",
+   "op": "add",
+   "note": "use tabs",
+   "after": "## Remembered\n\n- use tabs (2026-12-25)\n"
+  },
+  {
+   "name": "the section goes to the end, after an empty line",
+   "before": "# Rules\n\nBe nice.\n",
+   "op": "add",
+   "note": "use tabs",
+   "after": "# Rules\n\nBe nice.\n\n## Remembered\n\n- use tabs (2026-12-25)\n"
+  },
+  {
+   "name": "a file with no newline at its end",
+   "before": "Be nice.",
+   "op": "add",
+   "note": "n",
+   "after": "Be nice.\n\n## Remembered\n\n- n (2026-12-25)\n"
+  },
+  {
+   "name": "a file that ends with an empty line",
+   "before": "Be nice.\n\n",
+   "op": "add",
+   "note": "n",
+   "after": "Be nice.\n\n## Remembered\n\n- n (2026-12-25)\n"
+  },
+  {
+   "name": "CRLF stays CRLF",
+   "before": "A\r\n\r\n## Remembered\r\n\r\n- one (2026-01-02)\r\n",
+   "op": "add",
+   "note": "two",
+   "after": "A\r\n\r\n## Remembered\r\n\r\n- one (2026-01-02)\r\n- two (2026-12-25)\r\n"
+  },
+  {
+   "name": "a CRLF file with no section",
+   "before": "A\r\n",
+   "op": "add",
+   "note": "two",
+   "after": "A\r\n\r\n## Remembered\r\n\r\n- two (2026-12-25)\r\n"
+  },
+  {
+   "name": "a section in the middle: the text after it stays",
+   "before": "# A\n\n## Remembered\n\n- one (2026-01-02)\n\n## Build\n\nmake\n",
+   "op": "add",
+   "note": "two",
+   "after": "# A\n\n## Remembered\n\n- one (2026-01-02)\n- two (2026-12-25)\n\n## Build\n\nmake\n"
+  },
+  {
+   "name": "a section with only its heading",
+   "before": "## Remembered",
+   "op": "add",
+   "note": "n",
+   "after": "## Remembered\n\n- n (2026-12-25)\n"
+  },
+  {
+   "name": "the last note has no newline",
+   "before": "## Remembered\n\n- one (2026-01-02)",
+   "op": "add",
+   "note": "two",
+   "after": "## Remembered\n\n- one (2026-01-02)\n- two (2026-12-25)\n"
+  },
+  {
+   "name": "a heading in a code block is not the section",
+   "before": "```md\n## Remembered\n- x\n```\n",
+   "op": "add",
+   "note": "n",
+   "after": "```md\n## Remembered\n- x\n```\n\n## Remembered\n\n- n (2026-12-25)\n"
+  },
+  {
+   "name": "a code block in the section does not end it",
+   "before": "## Remembered\n\n- one (2026-01-02)\n```\n# not a heading\n```\n",
+   "op": "add",
+   "note": "n",
+   "after": "## Remembered\n\n- one (2026-01-02)\n```\n# not a heading\n```\n- n (2026-12-25)\n"
+  },
+  {
+   "name": "a smaller heading does not end the section",
+   "before": "## Remembered\n\n### Style\n- one\n",
+   "op": "add",
+   "note": "n",
+   "after": "## Remembered\n\n### Style\n- one\n- n (2026-12-25)\n"
+  },
+  {
+   "name": "Chinese text",
+   "before": "",
+   "op": "add",
+   "note": "提交前先跑测试",
+   "after": "## Remembered\n\n- 提交前先跑测试 (2026-12-25)\n"
+  },
+  {
+   "name": "a byte order mark and other text stay",
+   "before": "﻿# A\n",
+   "op": "add",
+   "note": "n",
+   "after": "﻿# A\n\n## Remembered\n\n- n (2026-12-25)\n"
+  },
+  {
+   "name": "fifty notes are the most",
+   "before": "## Remembered\n\n- note 0 (2026-01-02)\n- note 1 (2026-01-02)\n- note 2 (2026-01-02)\n- note 3 (2026-01-02)\n- note 4 (2026-01-02)\n- note 5 (2026-01-02)\n- note 6 (2026-01-02)\n- note 7 (2026-01-02)\n- note 8 (2026-01-02)\n- note 9 (2026-01-02)\n- note 10 (2026-01-02)\n- note 11 (2026-01-02)\n- note 12 (2026-01-02)\n- note 13 (2026-01-02)\n- note 14 (2026-01-02)\n- note 15 (2026-01-02)\n- note 16 (2026-01-02)\n- note 17 (2026-01-02)\n- note 18 (2026-01-02)\n- note 19 (2026-01-02)\n- note 20 (2026-01-02)\n- note 21 (2026-01-02)\n- note 22 (2026-01-02)\n- note 23 (2026-01-02)\n- note 24 (2026-01-02)\n- note 25 (2026-01-02)\n- note 26 (2026-01-02)\n- note 27 (2026-01-02)\n- note 28 (2026-01-02)\n- note 29 (2026-01-02)\n- note 30 (2026-01-02)\n- note 31 (2026-01-02)\n- note 32 (2026-01-02)\n- note 33 (2026-01-02)\n- note 34 (2026-01-02)\n- note 35 (2026-01-02)\n- note 36 (2026-01-02)\n- note 37 (2026-01-02)\n- note 38 (2026-01-02)\n- note 39 (2026-01-02)\n- note 40 (2026-01-02)\n- note 41 (2026-01-02)\n- note 42 (2026-01-02)\n- note 43 (2026-01-02)\n- note 44 (2026-01-02)\n- note 45 (2026-01-02)\n- note 46 (2026-01-02)\n- note 47 (2026-01-02)\n- note 48 (2026-01-02)\n- note 49 (2026-01-02)\n",
+   "op": "add",
+   "note": "n",
+   "error": "full"
+  },
+  {
+   "name": "replace changes one line, only in the section",
+   "before": "# A\n- one\n\n## Remembered\n\n- one (2026-01-02)\n- two (2026-01-03)\n\n## B\n- two\n",
+   "op": "replace",
+   "old": "one",
+   "note": "uno",
+   "after": "# A\n- one\n\n## Remembered\n\n- uno (2026-12-25)\n- two (2026-01-03)\n\n## B\n- two\n"
+  },
+  {
+   "name": "delete takes one line, only in the section",
+   "before": "# A\n- one\n\n## Remembered\n\n- one (2026-01-02)\n- two (2026-01-03)\n\n## B\n- two\n",
+   "op": "delete",
+   "old": "two",
+   "after": "# A\n- one\n\n## Remembered\n\n- one (2026-01-02)\n\n## B\n- two\n"
+  },
+  {
+   "name": "a note that a person wrote with no date",
+   "before": "## Remembered\r\n- by hand\r\n",
+   "op": "replace",
+   "old": "by hand",
+   "note": "n",
+   "after": "## Remembered\r\n- n (2026-12-25)\r\n"
+  },
+  {
+   "name": "a note that ends with a date of its own",
+   "before": "## Remembered\n- due (2026-02-03) (2026-01-02)\n",
+   "op": "delete",
+   "old": "due (2026-02-03)",
+   "after": "## Remembered\n"
+  },
+  {
+   "name": "a note that is gone",
+   "before": "# A\n- one\n\n## Remembered\n\n- one (2026-01-02)\n- two (2026-01-03)\n\n## B\n- two\n",
+   "op": "delete",
+   "old": "three",
+   "error": "changed"
+  }
+ ],
+ "notes": [
+  {
+   "text": "  use\t tabs \n please ",
+   "note": "use tabs please"
+  },
+  {
+   "text": "- use tabs",
+   "note": "use tabs"
+  },
+  {
+   "text": "",
+   "error": "empty"
+  },
+  {
+   "text": " - ",
+   "error": "empty"
+  },
+  {
+   "text": "字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字",
+   "note": "字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字"
+  },
+  {
+   "text": "字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字",
+   "error": "too_long"
+  },
+  {
+   "text": "use​ tabs",
+   "error": "hidden"
+  },
+  {
+   "text": "use ‮tabs",
+   "error": "hidden"
+  },
+  {
+   "text": "a\u0007b",
+   "error": "hidden"
+  },
+  {
+   "text": "a󠁁b",
+   "error": "hidden"
+  },
+  {
+   "text": "the key is sk-abcdefghijklmnop1234",
+   "error": "secret"
+  },
+  {
+   "text": "password: hunter2hunter2",
+   "error": "secret"
+  }
+ ]
+}

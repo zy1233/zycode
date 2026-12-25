@@ -1,6 +1,6 @@
 //! ISO times as `pi-python` writes them: UTC, milliseconds, `Z`.
 
-use chrono::{DateTime, SecondsFormat, Utc};
+use chrono::{DateTime, Local, SecondsFormat, Utc};
 
 pub fn iso_now() -> String {
     iso_of(Utc::now())
@@ -14,6 +14,11 @@ pub fn iso_of(time: DateTime<Utc>) -> String {
 /// `file_lock.py` writes it).
 pub fn iso_now_seconds() -> String {
     Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string()
+}
+
+/// Today in the time zone of the user, `2026-12-25`.
+pub fn local_day() -> String {
+    Local::now().format("%Y-%m-%d").to_string()
 }
 
 /// Milliseconds since the epoch of an ISO time; 0 when it cannot be read.

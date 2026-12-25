@@ -74,6 +74,12 @@ fn tool_prompt(name: &str) -> Option<(&'static str, &'static [&'static str])> {
         crate::advisor::NAME => (crate::advisor::SNIPPET, &[crate::advisor::GUIDELINE]),
         crate::swarm::NAME => (crate::swarm::SNIPPET, &[crate::swarm::GUIDELINE]),
         crate::ask::NAME => (crate::ask::SNIPPET, &[crate::ask::GUIDELINE]),
+        crate::memory::NAME => (crate::memory::SNIPPET, &[crate::memory::GUIDELINE]),
+        crate::session_search::SEARCH_NAME => (
+            crate::session_search::SEARCH_SNIPPET,
+            &[crate::session_search::SEARCH_GUIDELINE],
+        ),
+        crate::session_search::READ_NAME => (crate::session_search::READ_SNIPPET, &[]),
         crate::plan::ENTER_NAME => (crate::plan::ENTER_SNIPPET, &[crate::plan::ENTER_GUIDELINE]),
         crate::plan::SUBMIT_NAME => (crate::plan::SUBMIT_SNIPPET, &[]),
         _ => return None,
@@ -86,7 +92,8 @@ pub struct ContextFile {
     pub content: String,
 }
 
-fn find_repo_root(start: &Path) -> PathBuf {
+/// The closest folder with a `.git`, else `start`.
+pub(crate) fn find_repo_root(start: &Path) -> PathBuf {
     let mut current = start.to_path_buf();
     loop {
         if current.join(".git").exists() {

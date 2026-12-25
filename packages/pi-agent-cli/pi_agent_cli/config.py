@@ -368,6 +368,21 @@ class TaskToolConfig:
     notes: tuple[str, ...] = ()
 
 
+@dataclass(frozen=True)
+class MemoryConfig:
+    """The ``[memory]`` table of ``agent.toml``; ``pi-rust`` reads the same table.
+
+    ``remember``: ``/remember`` and the ``remember`` tool (``pi_agent_cli.memory``). On: nothing
+    is saved without the user's yes. ``search_sessions``: the tools ``search_sessions`` and
+    ``read_session`` (``pi_agent_cli.session_search``). Off: they give text of old sessions to
+    the model of this one.
+    """
+
+    remember: bool = True
+    search_sessions: bool = False
+    notes: tuple[str, ...] = ()
+
+
 ComputerUsePermissionMode = Literal["standard", "bounded"]
 ComputerUseExposure = Literal["curated", "deferred", "all"]
 _VALID_COMPUTER_USE_PERMISSION_MODES: set[str] = {"standard", "bounded"}
@@ -495,6 +510,7 @@ class CliConfig:
     advisor: AdvisorConfig = field(default_factory=AdvisorConfig)
     swarm: SwarmConfig = field(default_factory=SwarmConfig)
     task: TaskToolConfig = field(default_factory=TaskToolConfig)
+    memory: MemoryConfig = field(default_factory=MemoryConfig)
     # ``[post_edit_checks]``: commands that run after ``edit`` and ``write`` (rule U1; off).
     post_edit_checks: PostEditChecksConfig = field(default_factory=PostEditChecksConfig)
     # ``[mcp_apps] enabled``: show the pages of MCP tools (``pi_agent_cli.mcp_apps``; off).
@@ -946,6 +962,9 @@ def _from_toml(data: dict[str, Any]) -> CliConfig:
     task = _task_tool_config(data.get("task"))
     if task.notes:
         auto = replace(auto, notes=(*auto.notes, *task.notes))
+    memory = _memory_config(data.get("memory"))
+    if memory.notes:
+        auto = replace(auto, notes=(*auto.notes, *memory.notes))
     mcp_apps, mcp_apps_notes = _mcp_apps_enabled(data.get("mcp_apps"))
     if mcp_apps_notes:
         auto = replace(auto, notes=(*auto.notes, *mcp_apps_notes))
@@ -1000,6 +1019,7 @@ def _from_toml(data: dict[str, Any]) -> CliConfig:
         swarm=swarm,
         mcp_apps=mcp_apps,
         task=task,
+        memory=memory,
         post_edit_checks=post_edit_checks,
         pdd_kit=pdd_kit,
         computer_use=computer_use,
@@ -1433,6 +1453,29 @@ def _task_tool_config(value: object) -> TaskToolConfig:
     elif raw is not None:
         notes.append("enabled in [task] must be true or false. The task tool stays on.")
     return TaskToolConfig(enabled=enabled, notes=tuple(notes))
+
+
+def _memory_config(value: object) -> MemoryConfig:
+    """The ``[memory]`` table: ``remember`` and ``search_sessions``."""
+    if value is None:
+        return MemoryConfig()
+    if not isinstance(value, dict):
+        return MemoryConfig(notes=("memory in agent.toml is not a table, and it is ignored.",))
+    defaults = {"remember": True, "search_sessions": False}
+    notes = [
+        f'The key "{key}" in [memory] is not known, and it is ignored.'
+        for key in value
+        if key not in defaults
+    ]
+    flags = dict(defaults)
+    for key, default in defaults.items():
+        raw = value.get(key)
+        if isinstance(raw, bool):
+            flags[key] = raw
+        elif raw is not None:
+            stays = "on" if default else "off"
+            notes.append(f"{key} in [memory] must be true or false. It stays {stays}.")
+    return MemoryConfig(**flags, notes=tuple(notes))
 
 
 _ADVISOR_KEYS = frozenset({"model", "thinking", "max_calls_per_turn", "timeout_seconds"})

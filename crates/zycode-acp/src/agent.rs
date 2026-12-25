@@ -100,6 +100,8 @@ struct SessionState {
     /// The client opened the session with `_meta.planMode: false`: no Plan mode (the daemon, for
     /// a remote client).
     no_plan: bool,
+    /// The notes that the user said no to ([`crate::memory`]).
+    declined_notes: Arc<crate::memory::Declined>,
     /// X9: the steers of the running prompt, and where that prompt is.
     steers: Mutex<SteerState>,
     /// Auto for this session (`AutoSession`): on while the mode is `auto`.
@@ -541,10 +543,16 @@ const COMPACT_COMMAND_DESCRIPTION: &str =
 /// `^\s*/compact(?:\s+(?P<instructions>.*))?$`, any case): `Some` with the instructions
 /// (stripped; `None` when there are none), `None` when the prompt is not this command.
 fn literal_compact(text: &str) -> Option<Option<String>> {
+    literal_command(text, COMPACT_COMMAND)
+}
+
+/// `/<command> [text]` as a prompt, any case: `Some` with the text (stripped; `None` when there
+/// is none), `None` when the prompt is not this command.
+fn literal_command(text: &str, command: &str) -> Option<Option<String>> {
     let rest = text.trim_start_matches(zycode_safety::pytext::is_space);
     // The command is ASCII, and no other character matches one of its letters in any case.
-    let name = rest.get(..COMPACT_COMMAND.len() + 1)?;
-    if !name.eq_ignore_ascii_case(&format!("/{COMPACT_COMMAND}")) {
+    let name = rest.get(..command.len() + 1)?;
+    if !name.eq_ignore_ascii_case(&format!("/{command}")) {
         return None;
     }
     let after = &rest[name.len()..];
@@ -1121,6 +1129,7 @@ impl Agent {
                 .and_then(|m| m.get("planMode"))
                 .and_then(Value::as_bool)
                 == Some(false),
+            declined_notes: Arc::default(),
             steers: Mutex::new(SteerState::default()),
             auto,
             mcp,
@@ -1500,6 +1509,37 @@ impl Agent {
             }
         }
         from_wire(self.config_options(&state))
+    }
+
+    /// Whether other people than the owner can write in the session: the chat gateway, or a
+    /// session that a remote client opened in the daemon.
+    fn is_chat(&self, state: &SessionState) -> bool {
+        !self.client_plan.load(Ordering::SeqCst) || state.no_plan
+    }
+
+    /// The notes of a session (`_memory_of`), for a client that can show the question; not in a
+    /// chat, and not while context files are off (no session would read a note).
+    fn memory(self: &Arc<Self>, state: &Arc<SessionState>) -> Option<crate::memory::Memory> {
+        if !self.offers_memory(state) {
+            return None;
+        }
+        Some(crate::memory::Memory {
+            files: crate::memory::MemoryFiles::of(&self.config().home, &state.cwd),
+            host: Arc::new(SessionBridge {
+                agent: self.clone(),
+                state: state.clone(),
+            }),
+            declined: state.declined_notes.clone(),
+            today: zycode_harness::time::local_day(),
+        })
+    }
+
+    fn offers_memory(&self, state: &SessionState) -> bool {
+        let config = self.config();
+        config.memory.remember
+            && !config.no_context_files
+            && !self.is_chat(state)
+            && self.client_elicitation.load(Ordering::SeqCst)
     }
 
     /// Whether the session has Plan mode: its mode, tools and command. A session that is in it
@@ -2471,6 +2511,14 @@ impl Agent {
                 "input": {"hint": "<task> | on | off"},
             }));
         }
+        if self.offers_memory(state) {
+            seen.insert(crate::memory::COMMAND.to_string());
+            commands.push(json!({
+                "name": crate::memory::COMMAND,
+                "description": crate::memory::COMMAND_DESCRIPTION,
+                "input": {"hint": crate::memory::COMMAND_HINT},
+            }));
+        }
         for skill in state.skills().iter() {
             let name = format!("skill:{}", skill.name);
             if !seen.insert(name.clone()) {
@@ -2593,6 +2641,25 @@ impl Agent {
             drop(turn);
             return Ok(acp::PromptResponse::new(acp::StopReason::EndTurn));
         }
+        // `/remember <text>`: the note is saved after a question. No turn runs, and the prompt is
+        // not written.
+        if let Some(note) = literal_command(&text, crate::memory::COMMAND) {
+            let answer = match self.memory(&state) {
+                None => crate::memory::COMMAND_NOT_HERE.to_string(),
+                Some(memory) => tokio::select! {
+                    _ = token.cancelled() => {
+                        return Ok(acp::PromptResponse::new(acp::StopReason::Cancelled));
+                    }
+                    answer = memory.command(note.as_deref().unwrap_or("")) => answer,
+                },
+            };
+            self.update(
+                &state.id,
+                crate::projection::chunk("agent_message_chunk", &answer, None),
+            );
+            drop(turn);
+            return Ok(acp::PromptResponse::new(acp::StopReason::EndTurn));
+        }
         // Auto's model step reads what the user typed (never text of the assistant or a tool).
         state.auto.note_user_message(&text);
         // `/auto-log`, `/mcp` and `/goal`: commands of the session, answered with no model call
@@ -2699,6 +2766,21 @@ impl Agent {
         // (`task`, a swarm worker) never gets it: its tools are not built here.
         if self.client_elicitation.load(Ordering::SeqCst) {
             tools.push(Arc::new(crate::ask::AskTool::new(bridge.clone())));
+        }
+        if let Some(memory) = self.memory(&state) {
+            tools.push(Arc::new(crate::memory::RememberTool(memory)));
+        }
+        if self.config().memory.search_sessions && !self.is_chat(&state) {
+            let search = Arc::new(crate::session_search::SessionSearch {
+                directory: self.config().home.join("sessions"),
+                cwd: state.cwd.clone(),
+                session_id: state.id.clone(),
+                limit: crate::session_search::TIME_LIMIT,
+            });
+            tools.push(Arc::new(crate::session_search::SearchSessionsTool(
+                search.clone(),
+            )));
+            tools.push(Arc::new(crate::session_search::ReadSessionTool(search)));
         }
         if self.offers_plan(&state) {
             tools.push(Arc::new(crate::plan::EnterPlanTool(bridge.clone())));

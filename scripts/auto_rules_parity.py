@@ -316,6 +316,32 @@ _EDGE_COMMANDS = (
 )
 
 
+# The files that every later session reads: a change asks, a read does not.
+_INSTRUCTION_PATHS = (
+    "AGENTS.md",
+    "src/agents.md",
+    "AGENTS.override.md",
+    "docs/Claude.MD",
+    "\uff21GENTS.md",
+    "CLAUDE.md.",
+    "AGENTS.md.txt",
+    "agents/x.md",
+)
+_INSTRUCTION_COMMANDS = (
+    "cp notes.txt AGENTS.md",
+    "sed -i s/a/b/ CLAUDE.md",
+    "echo x >> AGENTS.md",
+    "echo x > src/agents.md",
+    "echo x > notes.txt",
+    "ls > .github",
+    "git add AGENTS.md",
+    "cat AGENTS.md",
+    "wc -l < AGENTS.md",
+    "cat *.md",
+    "git diff AGENTS.md",
+)
+
+
 def _random_commands(rng: random.Random, count: int) -> list[str]:
     tokens = _TOKENS.split(" ")
     out: list[str] = []
@@ -488,6 +514,13 @@ def _rule_rows(contexts: dict[str, dict[str, Any]]) -> list[list[Any]]:
         for name in ("trusted", "home"):
             call = ToolCall("write", {"path": path}, None, True)
             rows.append(_decision_row(name, built[name], call))
+    for path in _INSTRUCTION_PATHS:
+        for tool in ("write", "edit"):
+            call = ToolCall(tool, {"path": path}, None, True)
+            rows.append(_decision_row("trusted", built["trusted"], call))
+    for command in _INSTRUCTION_COMMANDS:
+        call = ToolCall("bash", {"command": command}, None, True)
+        rows.append(_decision_row("trusted", built["trusted"], call))
     for index, command in enumerate(commands):
         name = ("trusted", "untrusted", "home", "roots", "mounts")[index % 5]
         call = ToolCall("bash", {"command": command}, None, True)

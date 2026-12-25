@@ -13,7 +13,7 @@ use crate::reasons::Reason;
 use crate::rules::{
     DEV_ENDLESS, DEV_OK, Env, MAX_COMMAND_BYTES, MAX_CWD_CANDIDATES, MAX_GIT_SPEC_PARTS,
     MAX_WRAPPER_DEPTH, Outcome, R, RuleDecision, SHELL_START, ToolCall, allow, ask, floor,
-    has_glob,
+    has_glob, is_instruction_file,
 };
 use crate::shell::{Simple, Word, is_assign, lex, may_hold_comment, parse};
 
@@ -721,7 +721,8 @@ fn check_path(text: &str, glob: bool, st: &mut State, force: bool, leading: bool
         }
         leading = false;
     }
-    if force || looks_like_path(text) {
+    // `cp notes.txt AGENTS.md` makes the file: an instruction file counts before it is there.
+    if force || looks_like_path(text) || (leading && is_instruction_file(text)) {
         for cwd in &st.cwds {
             env.path_floor(&resolve(text, cwd, env)?, leading)?;
         }
@@ -1745,7 +1746,7 @@ fn analyze_words(simple: Simple, st: &mut State) -> R<()> {
     }
     for redirect in &simple.redirects {
         if let Some(target) = &redirect.target {
-            check_word(target, st, true, false)?;
+            check_word(target, st, true, redirect.op != "<")?;
             if redirect.op != "<" && !DEV_OK.contains(&target.text.as_str()) {
                 st.proven = false;
             }

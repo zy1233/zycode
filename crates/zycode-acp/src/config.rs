@@ -168,6 +168,8 @@ pub struct AgentConfig {
     /// `[task]`: `enabled = false` removes the `task` tool (for the single-agent row of the
     /// swarm comparison).
     pub task: TaskToolConfig,
+    /// `[memory]`: `/remember` and the `remember` tool (on), the search in old sessions (off).
+    pub memory: MemoryConfig,
     /// `[post_edit_checks]`: commands that run after `edit` and `write` (rule U1). Off by
     /// default.
     pub post_edit_checks: PostEditChecksConfig,
@@ -523,6 +525,26 @@ impl Default for TaskToolConfig {
     }
 }
 
+/// `[memory]` of `agent.toml` (`MemoryConfig` of `pi-python`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct MemoryConfig {
+    /// `/remember` and the `remember` tool ([`crate::memory`]): nothing is saved without the
+    /// user's yes.
+    pub remember: bool,
+    /// `search_sessions` and `read_session` ([`crate::session_search`]): they give text of old
+    /// sessions to the model of this one.
+    pub search_sessions: bool,
+}
+
+impl Default for MemoryConfig {
+    fn default() -> Self {
+        Self {
+            remember: true,
+            search_sessions: false,
+        }
+    }
+}
+
 /// `_swarm_config`: an entry that is not valid falls back to the default and leaves a note.
 fn read_swarm(value: Option<&Toml>, notes: &mut Vec<String>) -> SwarmConfig {
     let mut config = SwarmConfig::default();
@@ -617,6 +639,42 @@ fn read_task(value: Option<&Toml>, notes: &mut Vec<String>) -> TaskToolConfig {
         Some(Toml::Boolean(b)) => config.enabled = *b,
         Some(_) => {
             notes.push("enabled in [task] must be true or false. The task tool stays on.".into())
+        }
+    }
+    config
+}
+
+/// `_memory_config`: `remember` and `search_sessions`.
+fn read_memory(value: Option<&Toml>, notes: &mut Vec<String>) -> MemoryConfig {
+    let mut config = MemoryConfig::default();
+    let table = match value {
+        None => return config,
+        Some(Toml::Table(table)) => table,
+        Some(_) => {
+            notes.push("memory in agent.toml is not a table, and it is ignored.".into());
+            return config;
+        }
+    };
+    for key in table.keys() {
+        if key != "remember" && key != "search_sessions" {
+            notes.push(format!(
+                "The key \"{key}\" in [memory] is not known, and it is ignored."
+            ));
+        }
+    }
+    for (key, flag) in [
+        ("remember", &mut config.remember),
+        ("search_sessions", &mut config.search_sessions),
+    ] {
+        match table.get(key) {
+            None => {}
+            Some(Toml::Boolean(b)) => *flag = *b,
+            Some(_) => {
+                let stays = if *flag { "on" } else { "off" };
+                notes.push(format!(
+                    "{key} in [memory] must be true or false. It stays {stays}."
+                ));
+            }
         }
     }
     config
@@ -1447,6 +1505,7 @@ pub fn load_config(home: &Path) -> AgentConfig {
     let advisor = read_advisor(table.get("advisor"), &mut notes);
     let swarm = read_swarm(table.get("swarm"), &mut notes);
     let task = read_task(table.get("task"), &mut notes);
+    let memory = read_memory(table.get("memory"), &mut notes);
     let post_edit_checks = read_post_edit_checks(table.get("post_edit_checks"), &mut notes);
     let pdd_kit = read_pdd_kit(table.get("pdd_kit"), &mut notes);
     let mcp_apps = read_mcp_apps(table.get("mcp_apps"), &mut notes);
@@ -1494,6 +1553,7 @@ pub fn load_config(home: &Path) -> AgentConfig {
         advisor,
         swarm,
         task,
+        memory,
         post_edit_checks,
         pdd_kit,
         mcp_apps,
