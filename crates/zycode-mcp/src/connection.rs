@@ -189,8 +189,10 @@ impl ServerConnection {
         self.inner.lock_ignore_poison().log_path.clone()
     }
 
+    /// The tools of the model (a server can have more, for its pages only).
     pub fn tool_count(&self) -> usize {
-        self.inner.lock_ignore_poison().tools.len()
+        let inner = self.inner.lock_ignore_poison();
+        inner.tools.values().filter(|tool| tool.ui.model).count()
     }
 
     /// A tool of the server, as it listed it.

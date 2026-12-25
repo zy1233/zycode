@@ -49,6 +49,9 @@ async fn the_model_does_not_get_the_tools_of_the_page() {
         assert!(names.contains(&"mcp__mock__model_only".to_string()));
         assert!(!names.iter().any(|n| n.contains("refresh")), "{names:?}");
         assert_eq!(manager.public_name("mock", "refresh"), None);
+        // `/mcp` says how many tools the model has, as in `pi-python`.
+        let count = connection(&manager, "mock").tool_count();
+        assert_eq!(count, names.len(), "{names:?}");
         let ui = connection(&manager, "mock").tool("refresh").unwrap().ui;
         assert!(ui.app && !ui.model);
         lab.close().await;
