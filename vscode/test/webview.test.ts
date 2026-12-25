@@ -434,6 +434,78 @@ describe.skipIf(!chrome || !built)("webview in headless Chrome", () => {
     });
   });
 
+  it("gives running text a longest line of 65ch in a wide view, and code and tables the whole width, also in a list", () => {
+    const text = [
+      "# " + "A long heading of the answer ".repeat(6),
+      "A long paragraph of the answer. ".repeat(12),
+      "- " + "A long item of a list. ".repeat(12),
+      "1. Run this command:\n\n   ```sh\n   npm run check\n   ```",
+      "```sh\nnpm test\n```",
+      "| File | Change |\n| --- | --- |\n| a.ts | new |",
+    ].join("\n\n");
+    const out = run(`${state}
+      state({});
+      host({ type: "agentText", messageId: "a", text: ${lit(text)} });
+      host({ type: "turnEnd" });
+      const body = document.querySelector(".msg.agent .body");
+      const width = (selector) => body.querySelector(selector).getBoundingClientRect().width;
+      const probe = body.appendChild(document.createElement("div"));
+      probe.style.width = "65ch";
+      const measure = probe.getBoundingClientRect().width;
+      probe.remove();
+      window.__result = {
+        measure, view: body.getBoundingClientRect().width,
+        heading: width("h1"), paragraph: width(":scope > p"), item: width("ul li"),
+        listCode: width("ol .code-block"), list: width("ol li"), code: width(":scope > .code-block"), table: width(".table-wrap"),
+      };`) as Record<string, number>;
+    expect(out.ok).toBe(true);
+    // The test says nothing in a view that is not wider than the text may be.
+    expect(out.view).toBeGreaterThan(out.measure! * 1.2);
+    for (const part of ["paragraph", "item"]) expect(out[part], part).toBeCloseTo(out.measure!, 0);
+    expect(out.heading).toBeLessThanOrEqual(out.measure! * 1.1);
+    for (const part of ["code", "table"]) expect(out[part], part).toBeCloseTo(out.view!, 0);
+    expect(out.listCode).toBeCloseTo(out.list!, 0);
+    expect(out.listCode).toBeGreaterThan(out.measure!);
+  });
+
+  it("draws small text in 12px and 11px at the 13px of VS Code, and in the same shares of another size", () => {
+    const out = run(`${state}
+      state({ status: "busy" });
+      host({ type: "agentThought", messageId: "a", text: "I read the file first." });
+      host({ type: "agentText", messageId: "a", text: "Run it:\\n\\n\\\`\\\`\\\`sh\\nnpm test\\n\\\`\\\`\\\`" });
+      host({ type: "toolCall", toolCall: { id: "t1", title: "date", kind: "execute", status: "completed", rawInput: { command: "date" }, terminal: { output: "Wed Nov  4", exitCode: 0 } } });
+      host({ type: "permission", requestId: "p1", kind: "tool", title: "bash", summary: "ls", canDiff: false, options: [{ id: "allow-once", name: "Allow once", kind: "allow_once" }] });
+      const size = (selector, pseudo) => Number.parseFloat(getComputedStyle(document.querySelector(selector), pseudo).fontSize);
+      const sizes = () => ({
+        text: size(".msg.agent .body p"), code: size("pre.code code"), title: size(".tool-title"),
+        // Before: 0.9em in 0.92em, so 10.8px.
+        thinking: size(".thought > summary"),
+        // Before: 0.78em in 0.9em, so 9.1px.
+        copyLabel: size(".perm-summary", "::after"),
+        who: size(".msg .who"), lang: size(".code-lang"), badge: size(".tool .badge"), copy: size(".copy-btn"),
+      });
+      const at13 = sizes();
+      document.documentElement.style.setProperty("--vscode-font-size", "26px");
+      window.__result = { at13, at26: sizes() };`);
+    const at13 = { text: 13, code: 12, title: 12, thinking: 12, copyLabel: 11, who: 11, lang: 11, badge: 11, copy: 11 };
+    expect(out).toMatchObject({ ok: true, at13, at26: Object.fromEntries(Object.entries(at13).map(([part, px]) => [part, px * 2])) });
+  });
+
+  it("wraps finished paragraphs with a look ahead, and the last two blocks of a growing answer without one", () => {
+    const out = run(`${state}
+      state({ status: "busy" });
+      const wraps = () => [...document.querySelectorAll(".msg.agent .body > *")].map((node) => getComputedStyle(node).textWrap);
+      host({ type: "agentText", messageId: "a", text: "# Title\\n\\nOne.\\n\\nTwo.\\n\\nThree." });
+      const growing = wraps();
+      host({ type: "turnEnd" });
+      window.__result = { growing, finished: wraps() };`);
+    expect(out).toMatchObject({
+      ok: true,
+      growing: ["balance", "pretty", "wrap", "wrap"],
+      finished: ["balance", "pretty", "pretty", "pretty"],
+    });
+  });
+
   it("puts the fonts of VS Code first when chatFont is editor, and the bundled fonts back after", () => {
     const out = run(`${state}
       state({});

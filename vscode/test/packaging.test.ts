@@ -559,7 +559,7 @@ describe("manifest contributions", () => {
     expect(ignore).toContain("!media/fonts/**");
     const css = readFileSync(path.join(root, "media", "chat.css"), "utf8");
     const files = [...css.matchAll(/url\("fonts\/([^"]+)"\)/g)].map((m) => m[1]!);
-    expect(files.length).toBe(8);
+    expect(files.length).toBe(10);
     for (const file of files) expect(existsSync(path.join(root, "media", "fonts", file)), file).toBe(true);
     for (const license of ["Inter-OFL.txt", "OpenMono-OFL.txt"]) {
       expect(readFileSync(path.join(root, "media", "fonts", license), "utf8")).toMatch(/SIL Open Font License, Version 1\.1/);

@@ -89,7 +89,8 @@ export function ApprovalCenter(props: { store: AdeStore }) {
                     <TextView
                       markdown={`\`\`\`json\n${JSON.stringify(ap.payload, null, 2)}\n\`\`\``}
                       selectable
-                      class="w-full min-w-0 text-xs text-foreground"
+                      typography="compact"
+                      class="w-full min-w-0 text-foreground"
                     />
                   </Scroll>
 
@@ -188,7 +189,8 @@ export function ApprovalCenter(props: { store: AdeStore }) {
                       testID={`approval-plan-${ap.request_id}`}
                       markdown={plan.plan}
                       selectable
-                      class="w-full min-w-0 text-sm text-foreground"
+                      typography="reading"
+                      class="w-full min-w-0 text-foreground"
                     />
                   </Scroll>
                 ) : (
@@ -203,7 +205,8 @@ export function ApprovalCenter(props: { store: AdeStore }) {
                       <TextView
                         markdown={`\`\`\`json\n${JSON.stringify(ap.payload, null, 2)}\n\`\`\``}
                         selectable
-                        class="w-full min-w-0 text-xs text-foreground"
+                        typography="compact"
+                        class="w-full min-w-0 text-foreground"
                       />
                     </Scroll>
                   </View>

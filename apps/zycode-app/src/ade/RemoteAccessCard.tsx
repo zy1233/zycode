@@ -87,7 +87,8 @@ export function RemoteAccessCard(props: {
         <TextView
           markdown={CONFIG_EXAMPLE}
           selectable
-          class="w-full min-w-0 text-xs text-foreground"
+          typography="compact"
+          class="w-full min-w-0 text-foreground"
         />
       ) : null}
       {remote.notice() ? (
