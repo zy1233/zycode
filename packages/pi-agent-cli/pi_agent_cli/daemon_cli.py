@@ -32,6 +32,10 @@ LAUNCHD_LABEL = "dev.zycode.daemon"
 WINDOWS_TASK_NAME = "ZycodeDaemon"
 METHOD_NOT_FOUND = -32601
 PAIR_POLL_SECONDS = 1.0
+RPC_TIMEOUT_SECONDS = 5.0
+#: How a call of the daemon fails: no connection or a timeout, the daemon closed the connection, or
+#: its answer is not JSON.
+CALL_ERRORS = (OSError, RuntimeError, ValueError)
 
 
 def resolve_daemon_home(explicit: Path | str | None = None) -> Path:
@@ -127,6 +131,8 @@ def render_systemd_unit(daemon_bin: str, home: Path, *, ahp: bool = False) -> st
 
 
 def _systemd_quote(value: str) -> str:
+    # systemd reads `%h` and the like as specifiers, also in quotes.
+    value = value.replace("%", "%%")
     if any(ch.isspace() or ch in "\"'\\$" for ch in value):
         escaped = value.replace("\\", "\\\\").replace('"', '\\"').replace("$", "$$")
         return f'"{escaped}"'
@@ -254,7 +260,7 @@ def _unix_rpc_sequence(
 ) -> list[dict[str, Any]]:
     responses: list[dict[str, Any]] = []
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
-        sock.settimeout(5.0)
+        sock.settimeout(RPC_TIMEOUT_SECONDS)
         sock.connect(endpoint)
         reader = sock.makefile("r", encoding="utf-8", errors="replace")
         for idx, (method, params) in enumerate(sequence, start=1):
@@ -326,7 +332,7 @@ def _cmd_status(args: argparse.Namespace) -> int:
     endpoint = str(discovery.get("ipc_endpoint") or "")
     try:
         responses = _ipc_rpc_sequence(endpoint, token, [("zycode/daemon/status", {})])
-    except OSError as exc:
+    except CALL_ERRORS as exc:
         if args.json:
             print(
                 json.dumps(
@@ -393,9 +399,17 @@ def _cmd_stop(args: argparse.Namespace) -> int:
             token,
             [("zycode/daemon/drain_and_restart", {"force": bool(args.force)})],
         )
-    except OSError as exc:
-        print(f"zycode-daemon: already stopped or unreachable ({exc})")
+    except (FileNotFoundError, ConnectionRefusedError) as exc:
+        # Nobody listens: the daemon did not remove its files when it ended.
+        print(f"zycode-daemon: already stopped ({exc})")
         return 0
+    except CALL_ERRORS as exc:
+        print(
+            f"zycode-daemon did not answer, so it can still run ({exc}). "
+            "Look with `zycode daemon status`.",
+            file=sys.stderr,
+        )
+        return 1
 
     drain_resp = responses[1]
     if "error" in drain_resp:
@@ -440,11 +454,13 @@ def _cmd_install_service(args: argparse.Namespace) -> int:
 
     if platform == "linux" and shutil.which("systemctl"):
         _run_best_effort(["systemctl", "--user", "daemon-reload"])
-        _run_best_effort(["systemctl", "--user", "enable", "--now", SYSTEMD_UNIT_NAME])
+        if not _run_best_effort(["systemctl", "--user", "enable", "--now", SYSTEMD_UNIT_NAME]):
+            return _service_not_started()
     elif platform == "macos" and shutil.which("launchctl"):
         uid = os.getuid() if hasattr(os, "getuid") else 0
         _run_best_effort(["launchctl", "bootout", f"gui/{uid}", str(target)], quiet_error=True)
-        _run_best_effort(["launchctl", "bootstrap", f"gui/{uid}", str(target)])
+        if not _run_best_effort(["launchctl", "bootstrap", f"gui/{uid}", str(target)]):
+            return _service_not_started()
     elif platform == "windows" and shutil.which("schtasks"):
         create = ["schtasks", "/Create", "/F", "/TN", WINDOWS_TASK_NAME, "/XML", str(target)]
         if not _run_best_effort(create):
@@ -453,6 +469,11 @@ def _cmd_install_service(args: argparse.Namespace) -> int:
         # The task waits for the next login. The services of the other systems start now.
         _run_best_effort(["schtasks", "/Run", "/TN", WINDOWS_TASK_NAME])
     return 0
+
+
+def _service_not_started() -> int:
+    print("zycode daemon install-service: the service did not start.", file=sys.stderr)
+    return 1
 
 
 def _cmd_uninstall_service(args: argparse.Namespace) -> int:
@@ -501,7 +522,7 @@ def _call_running(home: Path, calls: list[tuple[str, dict[str, Any]]]) -> list[d
     try:
         endpoint = str(discovery.get("ipc_endpoint") or "")
         responses = _ipc_rpc_sequence(endpoint, token, calls)
-    except (OSError, RuntimeError) as exc:
+    except CALL_ERRORS as exc:
         raise _RemoteError(f"{not_running} ({exc})") from exc
     results = []
     for response in responses[1:]:
