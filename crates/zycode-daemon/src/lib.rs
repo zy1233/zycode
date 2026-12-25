@@ -47,6 +47,10 @@ use crate::workspace::TrustedRepoGate;
 /// What the user reads when a session does not start in the `always-approve` of `agent.toml`.
 const ASKS_WITHOUT_TRUST: &str = "This session asks before each action. agent.toml sets \
      always-approve, but this folder is not trusted. Trust the folder to use always-approve here.";
+/// The same for a session that a remote client opens in a trusted folder.
+const ASKS_FROM_AFAR: &str = "This session asks before each action. agent.toml sets \
+     always-approve, but a remote client opened the session, and remote_always_approve in the \
+     [daemon] section of agent.toml is off.";
 
 #[derive(Debug, Error)]
 pub enum DaemonError {
@@ -370,29 +374,36 @@ impl DaemonState {
     }
 
     /// A request that names no permission mode gets the one of `agent.toml`, which only the agent
-    /// knows. When that is `always-approve` and the folder is not trusted, the session asks
-    /// instead, and a line in the chat says why. (A request that names the mode is refused before
-    /// an agent starts: [`Self::check_permission_mode_allowed`].)
-    async fn ask_without_trust(
+    /// knows. When that is `always-approve`, the session asks instead, and a line in the chat says
+    /// why, if the folder is not trusted, or if a remote client opens the session and
+    /// `[daemon] remote_always_approve` is off (the user, 2026-12-25). (A request that names the
+    /// mode is refused before an agent starts: [`Self::check_permission_mode_allowed`] and
+    /// `transport::check_remote_client`.)
+    async fn limit_default_mode(
         &self,
         worker: &PythonAcpWorker,
         bus: &SessionBus,
+        remote: bool,
     ) -> Result<(), EngineError> {
         if !worker.opened_always_approve() {
             return Ok(());
         }
         // The folder as the agent has it: a saved chat can have another one than the request.
         let cwd = bus.snapshot().await.session_meta.cwd;
-        if self.workspace_gate.is_trusted_async(Path::new(&cwd)).await {
+        let why = if !self.workspace_gate.is_trusted_async(Path::new(&cwd)).await {
+            ASKS_WITHOUT_TRUST
+        } else if remote && !self.remote_always_approve_allowed() {
+            ASKS_FROM_AFAR
+        } else {
             return Ok(());
-        }
+        };
         worker.set_base_permission_mode("ask".to_owned()).await?;
-        tracing::info!("always-approve of agent.toml not used: the folder is not trusted");
+        tracing::info!(remote, "always-approve of agent.toml not used: {why}");
         bus.emit(SessionEventKind::MessageCommitted {
             message: CommittedMessage {
                 id: format!("notice-{}", uuid::Uuid::now_v7()),
                 role: "system".to_owned(),
-                text: ASKS_WITHOUT_TRUST.to_owned(),
+                text: why.to_owned(),
                 timestamp_ms: now_unix_ms(),
                 ..Default::default()
             },
@@ -488,7 +499,7 @@ impl DaemonState {
             // The standby was taken: make the next one also when the session failed.
             self.ensure_warm_standby().await;
             let py = py.map_err(|e| RpcError::new(error_codes::ENGINE_ERROR, e.to_string()))?;
-            self.ask_without_trust(&py, &bus)
+            self.limit_default_mode(&py, &bus, remote)
                 .await
                 .map_err(|e| RpcError::new(error_codes::ENGINE_ERROR, e.to_string()))?;
             SessionWorker::Python(py)
@@ -671,7 +682,7 @@ impl DaemonState {
                 // The standby was taken: make the next one also when the load failed.
                 self.ensure_warm_standby().await;
                 let py = py.map_err(|e| RpcError::new(error_codes::ENGINE_ERROR, e.to_string()))?;
-                self.ask_without_trust(&py, &bus)
+                self.limit_default_mode(&py, &bus, remote)
                     .await
                     .map_err(|e| RpcError::new(error_codes::ENGINE_ERROR, e.to_string()))?;
                 SessionWorker::Python(py)

@@ -1,6 +1,7 @@
 //! A session whose request names no permission mode gets the one of the user's `agent.toml`. When
 //! that is `always-approve`, a folder with no project trust must not get it: the session asks, and
-//! the chat says why. A trusted folder keeps the mode.
+//! the chat says why. A trusted folder keeps the mode, but not for a remote client while
+//! `[daemon] remote_always_approve` is off (the user, 2026-12-25).
 //!
 //! A stub ACP agent stands for the engines. It reports its modes as `pi-python`
 //! (`permission_modes.py`) and `pi-rust` (`listed_modes`) do: `always-approve` is listed only when
@@ -63,7 +64,7 @@ struct Lab {
     server: DaemonServer,
     trusted: TempDir,
     untrusted: TempDir,
-    _home: TempDir,
+    home: TempDir,
 }
 
 impl Lab {
@@ -94,7 +95,7 @@ impl Lab {
             server,
             trusted,
             untrusted: TempDir::new().unwrap(),
-            _home: home,
+            home,
         }
     }
 
@@ -195,6 +196,36 @@ async fn a_trusted_folder_keeps_the_default_always_approve() {
     let planning = lab.load("planning", cwd, false).await;
     assert_eq!(mode(&planning), "plan");
     assert_eq!(lab.leave_plan("planning").await, "always-approve");
+}
+
+/// A remote client may not turn on always-approve, so it does not get it by naming no mode either.
+/// Only `[daemon] remote_always_approve` changes that, and only in a trusted folder.
+#[tokio::test]
+async fn a_remote_client_gets_the_default_always_approve_only_when_the_owner_allows_it() {
+    let lab = Lab::new("always-approve").await;
+    let (trusted, untrusted) = (lab.trusted.path(), lab.untrusted.path());
+    let new = lab.create(trusted, None, true).await;
+    let loaded = lab.load("saved-off", trusted, true).await;
+    for (what, session) in [("new", &new), ("history", &loaded)] {
+        assert_eq!(mode(session), "ask", "{what}");
+        let told = notices(session);
+        assert_eq!(told.len(), 1, "{what}: {told:?}");
+        assert!(
+            told[0].contains("remote_always_approve"),
+            "{what}: {told:?}"
+        );
+    }
+
+    let config = "[daemon]\nremote_always_approve = true\n";
+    std::fs::write(lab.home.path().join("agent.toml"), config).unwrap();
+    let new = lab.create(trusted, None, true).await;
+    let loaded = lab.load("saved-on", trusted, true).await;
+    for (what, session) in [("new", &new), ("history", &loaded)] {
+        assert_eq!(mode(session), "always-approve", "{what}");
+        assert_eq!(notices(session), Vec::<&str>::new(), "{what}");
+    }
+    let new = lab.create(untrusted, None, true).await;
+    assert_asks_and_says_why(&new, "the folder still needs trust");
 }
 
 /// The other modes, and a mode that the request names, are as before: no line in the chat.

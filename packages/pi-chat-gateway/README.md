@@ -465,7 +465,8 @@ these rules on that connection, whatever the gateway does (design doc, section 1
 3. A remote client cannot turn on `always-approve`, unless `agent.toml` (in the home folder,
    not in a project) has `[daemon] remote_always_approve = true`. The chat cannot set that. The
    gateway's own `allow_always_approve` and the group rules (rule 1) still apply, and the
-   daemon also wants the folder to be trusted.
+   daemon also wants the folder to be trusted. Without this key, a session that a remote client
+   opens also asks when `always-approve` is the default of `agent.toml`.
 4. A remote client cannot turn on Plan mode, and a session that it opens has none
    ([design](https://github.com/zy1233/zycode/blob/main/docs/specs/2026-12-23-plan-mode.md)). When you turn it on in another client
    of a session that the chat uses too, the chat does not turn it off: until the plan is
