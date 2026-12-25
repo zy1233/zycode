@@ -24,6 +24,7 @@ struct Faulty {
     hole: Arc<AtomicBool>,
     full: Arc<AtomicBool>,
     attaches: Mutex<Vec<AttachRequest>>,
+    loads: Mutex<Vec<LoadSessionRequest>>,
     cut: Mutex<CancellationToken>,
     dead: Mutex<Option<u64>>,
 }
@@ -65,6 +66,7 @@ impl DaemonApi for Faulty {
         req: LoadSessionRequest,
     ) -> Result<LoadSessionResponse, ClientError> {
         self.alive()?;
+        self.loads.lock().unwrap().push(req.clone());
         self.inner.load_session(req).await
     }
 
@@ -414,6 +416,7 @@ impl Harness {
             hole: Arc::new(AtomicBool::new(false)),
             full: Arc::new(AtomicBool::new(false)),
             attaches: Mutex::new(Vec::new()),
+            loads: Mutex::new(Vec::new()),
             cut: Mutex::new(CancellationToken::new()),
             dead: Mutex::new(None),
         });
@@ -880,6 +883,90 @@ async fn a_daemon_that_starts_again_gets_the_session_again() {
     let answer = h.prompt(&id, "after").await;
     assert_eq!(answer.stop_reason, acp::StopReason::EndTurn);
     h.pager.wait_for("text mock-echo: after").await;
+}
+
+/// The new daemon must not open the session as a new one would be: with the default permission
+/// mode of `agent.toml` (it can be always-approve) and the default engine.
+#[tokio::test]
+async fn a_session_keeps_its_mode_and_engine_in_the_daemon_that_starts_again() {
+    let mut h = Harness::start().await;
+    let (id, engine) = ("attach-restart-mode", "rust");
+    let create = CreateSessionRequest {
+        cwd: h.cwd.to_string_lossy().into_owned(),
+        session_id: Some(id.to_owned()),
+        engine: Some(engine.to_owned()),
+        permission_mode: Some("ask".to_owned()),
+        workspace_root: None,
+        worktree_path: None,
+    };
+    h.api.create_session(create).await.expect("create");
+    let load = acp::LoadSessionRequest::new(id, &h.cwd);
+    h.backend.load_session(load).await.expect("attach");
+    let change = PermissionModeChanged {
+        yolo_mode: false,
+        auto_mode: true,
+        permission_mode: "auto".into(),
+    };
+    h.backend.permission_mode_changed(change).await.unwrap();
+    h.pager.wait_for(r#""currentModeId":"auto""#).await;
+
+    h.api.cut();
+    h.server.take().expect("the daemon runs").shutdown().await;
+    h.server = Some(DaemonServer::start(config(&h.home)).await.expect("start"));
+    h.pager.wait_for(RESYNC_END).await;
+
+    let asked = h.api.loads.lock().unwrap().last().cloned().expect("a load");
+    assert_eq!(asked.permission_mode.as_deref(), Some("auto"));
+    assert_eq!(asked.engine.as_deref(), Some(engine));
+    let live = h.api.live_sessions().await.unwrap();
+    assert_eq!(live[0].permission_mode, "auto");
+    assert_eq!(live[0].engine, engine);
+}
+
+/// A zypi whose own mode is always-approve, in a folder that is not trusted: the session starts,
+/// asks, and the user hears why. The daemon refuses the mode, not the session.
+#[tokio::test]
+async fn an_untrusted_folder_gets_a_session_that_asks() {
+    let mut h = Harness::start().await;
+    let yolo = || {
+        let mut meta = acp::Meta::new();
+        meta.insert("yoloMode".into(), json!(true));
+        meta
+    };
+    let request = acp::NewSessionRequest::new(&h.cwd).meta(yolo());
+    let new = h.backend.new_session(request).await.expect("new session");
+    let told = h.pager.wait_for(SESSION_NOTICE).await;
+    assert!(told.contains("untrusted workspace"), "{told}");
+    let live = h.api.live_sessions().await.unwrap();
+    assert_eq!(live[0].session_id, new.session_id.0.to_string());
+    assert_eq!(live[0].permission_mode, "ask");
+
+    // A saved chat: the daemon does not have it open.
+    let saved = acp::LoadSessionRequest::new("untrusted-saved", &h.cwd).meta(yolo());
+    h.backend.load_session(saved).await.expect("load");
+    let told = h.pager.wait_for(SESSION_NOTICE).await;
+    assert!(told.contains("untrusted workspace"), "{told}");
+    let asked = h.api.loads.lock().unwrap().last().cloned().expect("a load");
+    assert_eq!(asked.permission_mode.as_deref(), Some("ask"));
+}
+
+/// The daemon refuses always-approve in a folder that is not trusted: the user hears that the mode
+/// did not change.
+#[tokio::test]
+async fn a_refused_mode_is_told() {
+    let mut h = Harness::start().await;
+    h.new_session("refused-mode").await;
+    let change = PermissionModeChanged {
+        yolo_mode: true,
+        auto_mode: false,
+        permission_mode: "always-approve".into(),
+    };
+    h.backend.permission_mode_changed(change).await.unwrap();
+    let told = h.pager.wait_for(SESSION_NOTICE).await;
+    assert!(
+        told.contains("The permission mode did not change"),
+        "{told}"
+    );
 }
 
 /// Shift+Tab to Plan and back: the daemon's session is in Plan mode, a change of the permission

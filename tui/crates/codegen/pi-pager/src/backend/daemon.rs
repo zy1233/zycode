@@ -877,6 +877,13 @@ fn is_forbidden(error: &ClientError) -> bool {
     matches!(error, ClientError::Rpc(rpc) if rpc.code == error_codes::REMOTE_CLIENT_FORBIDDEN)
 }
 
+/// The daemon refuses the permission mode, not the session: a remote client may not choose it, or
+/// the folder is not trusted.
+fn is_mode_refused(error: &ClientError) -> bool {
+    is_forbidden(error)
+        || matches!(error, ClientError::Rpc(rpc) if rpc.code == error_codes::UNTRUSTED_PROJECT)
+}
+
 /// The connection is gone: connecting again may help.
 fn is_disconnect(error: &ClientError) -> bool {
     match error {
@@ -984,9 +991,10 @@ impl SessionBackend for DaemonClientBackend {
         let mut notice = None;
         let created = match self.api.create_session(create.clone()).await {
             // The mode of this zypi (its configuration can have it) is not one that a remote
-            // client may choose. The session asks then, and the user knows why.
+            // client may choose, or not one for a folder that is not trusted. The session asks
+            // then, and the user knows why.
             Err(error)
-                if is_forbidden(&error) && create.permission_mode.as_deref() != Some("ask") =>
+                if is_mode_refused(&error) && create.permission_mode.as_deref() != Some("ask") =>
             {
                 notice = Some(self.keeps_asking(&error));
                 create.permission_mode = Some("ask".to_owned());
@@ -1024,10 +1032,18 @@ impl SessionBackend for DaemonClientBackend {
         };
         let mut notice = None;
         let loaded = match self.api.load_session(load.clone()).await {
-            // As in `new_session`. A session that is open keeps the mode that it has.
-            Err(error) if is_forbidden(&error) && load.permission_mode.is_some() => {
+            // As in `new_session`. A session that is open keeps the mode that it has. "ask" and
+            // not none: with none, the session gets the default of `agent.toml`, which can be
+            // the mode that was just refused.
+            Err(error)
+                if is_mode_refused(&error)
+                    && load
+                        .permission_mode
+                        .as_deref()
+                        .is_some_and(|mode| mode != "ask") =>
+            {
                 notice = Some(self.keeps_asking(&error));
-                load.permission_mode = None;
+                load.permission_mode = Some("ask".to_owned());
                 self.api.load_session(load).await
             }
             loaded => loaded,
@@ -1302,10 +1318,8 @@ impl SessionBackend for DaemonClientBackend {
                 .await
             {
                 tracing::warn!(session_id = %id, %error, "the daemon did not take the mode");
-                if self.api.computer().is_some() {
-                    let text = format!("The permission mode did not change: {}", why(&error));
-                    self.sink.notice(&id, &text).await;
-                }
+                let text = format!("The permission mode did not change: {}", why(&error));
+                self.sink.notice(&id, &text).await;
             }
         }
         Ok(())
@@ -2106,14 +2120,7 @@ impl Pump {
         let attached = match self.api.attach(cursor.clone()).await {
             Err(error) if is_not_found(&error) => {
                 // A new daemon: it loads the session from its saved history.
-                self.api
-                    .load_session(LoadSessionRequest {
-                        session_id: self.session_id.clone(),
-                        cwd: Some(self.cwd.clone()),
-                        permission_mode: None,
-                        engine: None,
-                    })
-                    .await?;
+                self.load_again().await?;
                 self.api
                     .attach(AttachRequest {
                         last_epoch: None,
@@ -2157,6 +2164,37 @@ impl Pump {
             }
         }
         self.ask_open_questions().await;
+        Ok(())
+    }
+
+    /// Load the session in a daemon that does not have it open, with the permission mode and the
+    /// engine that it had. With none, it would get the defaults of a new session, and the default
+    /// mode can be always-approve.
+    async fn load_again(&self) -> Result<(), ClientError> {
+        let had = self.meta_now();
+        let mode = match had.permission_mode.as_str() {
+            mode @ ("auto" | "always-approve") => mode,
+            // The agent keeps Plan mode itself. The mode under it is not known here.
+            _ => "ask",
+        };
+        let mut load = LoadSessionRequest {
+            session_id: self.session_id.clone(),
+            cwd: Some(self.cwd.clone()),
+            permission_mode: Some(mode.to_owned()),
+            engine: Some(had.engine).filter(|engine| !engine.is_empty()),
+        };
+        match self.api.load_session(load.clone()).await {
+            // The folder lost its trust, or this device may not choose the mode.
+            Err(error) if is_mode_refused(&error) && mode != "ask" => {
+                load.permission_mode = Some("ask".to_owned());
+                self.api.load_session(load).await?;
+                let text = format!("The session asks before each action now: {}", why(&error));
+                self.notice(text).await;
+            }
+            loaded => {
+                loaded?;
+            }
+        }
         Ok(())
     }
 
