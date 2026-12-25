@@ -176,9 +176,10 @@ def _lines(content: str) -> list[str]:
     return [*lines, parts[-1]] if parts[-1] else lines
 
 
-def _section(lines: list[str]) -> tuple[int, int] | None:
+def _section(lines: list[str]) -> tuple[tuple[int, int] | None, str]:
     """The heading of the section and the line after its end. A heading inside a code block does
-    not count."""
+    not count. With no section, the second value is the mark of a code block that the file never
+    closes (``""``: there is none)."""
     fence = ""
     start: int | None = None
     for index, line in enumerate(lines):
@@ -194,12 +195,12 @@ def _section(lines: list[str]) -> tuple[int, int] | None:
             if text == SECTION:
                 start = index
         elif _HEADING.match(text):
-            return start, index
-    return None if start is None else (start, len(lines))
+            return (start, index), ""
+    return (None, fence) if start is None else ((start, len(lines)), "")
 
 
 def _notes(lines: list[str]) -> list[tuple[int, str]]:
-    section = _section(lines)
+    section, _ = _section(lines)
     if section is None:
         return []
     found = ((index, note_of_line(lines[index])) for index in range(section[0] + 1, section[1]))
@@ -213,19 +214,22 @@ def saved_notes(content: str) -> list[str]:
 
 def add_note(content: str, note: str, today: str) -> str:
     """*content* with one more note at the end of the section; the section is made at the end
-    of the file when there is none. No other line changes."""
+    of the file when there is none. No other line changes. A code block that is still open there
+    is closed first, or the section would be in it."""
     lines = _lines(content)
     if len(_notes(lines)) >= MAX_NOTES:
         raise NoteError(FULL)
     eol = "\r\n" if "\r\n" in content else "\n"
     entry = f"- {note} ({today}){eol}"
-    section = _section(lines)
+    section, fence = _section(lines)
     if section is None:
         before = content
         if before.strip(" \t\r\n\ufeff"):
             if not before.endswith("\n"):
                 before += eol
-            if lines[-1].strip(" \t\r\n"):
+            if fence:
+                before += fence + eol
+            if fence or lines[-1].strip(" \t\r\n"):
                 before += eol
         return f"{before}{SECTION}{eol}{eol}{entry}"
     start, end = section

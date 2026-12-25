@@ -21,7 +21,7 @@ import {
   parseContextArgument,
   parseContextBreakdown,
 } from "./contextBreakdown";
-import { normalizePathForPlatform } from "./historyGroups";
+import { deepestWorkspaceFor, normalizePathForPlatform } from "./historyGroups";
 import { createMcpApps, type OpenedMcpApp } from "./mcpApps";
 import { createRemoteAccess } from "./remoteAccess";
 import {
@@ -1114,23 +1114,8 @@ export function createAdeStore() {
     }
   };
 
-  const findRegisteredWorkspaceForPath = (path: string): WorkspaceRecord | null => {
-    const target = normalizePathForCompare(path);
-    if (!target) return null;
-    let best: WorkspaceRecord | null = null;
-    let bestLen = -1;
-    for (const ws of workspaces()) {
-      const normWs = normalizePathForCompare(ws.path);
-      if (!normWs) continue;
-      if (target === normWs || target.startsWith(`${normWs}/`)) {
-        if (normWs.length > bestLen) {
-          best = ws;
-          bestLen = normWs.length;
-        }
-      }
-    }
-    return best;
-  };
+  const findRegisteredWorkspaceForPath = (path: string): WorkspaceRecord | null =>
+    deepestWorkspaceFor(path, workspaces(), normalizePathForCompare);
 
   const syncActiveWorkspaceForPath = (path?: string | null) => {
     if (!path) return;
@@ -1163,10 +1148,11 @@ export function createAdeStore() {
     const workspaceRoot =
       options?.workspaceRoot ??
       (!cwdOverride && activeWsPath ? activeWsPath : (matchedWs?.path ?? undefined));
+    // The daemon reads the trust of the folder of the session, so a worktree has its own.
     if (
       permissionMode === null &&
       configSummary()?.permission === "always-approve" &&
-      !workspaceTrustedAt(workspaceRoot || cwd)
+      !workspaceTrustedAt(cwd)
     ) {
       permissionMode = "ask";
       pushLog(
@@ -1826,11 +1812,7 @@ export function createAdeStore() {
   };
 
   const activeSessionWorkspaceTrusted = (): boolean =>
-    workspaceTrustedAt(
-      activeSnapshot()?.session_meta.workspace_root ||
-        activeSnapshot()?.session_meta.cwd ||
-        activeWorkspacePath(),
-    );
+    workspaceTrustedAt(activeSnapshot()?.session_meta.cwd || activeWorkspacePath());
 
   const activeWorkspace = (): WorkspaceRecord | null => {
     const target = normalizePathForCompare(activeWorkspacePath());

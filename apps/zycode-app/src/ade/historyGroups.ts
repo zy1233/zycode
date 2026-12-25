@@ -52,6 +52,26 @@ function isSameOrChildPath(normChild: string, normRoot: string): boolean {
   );
 }
 
+/** The registered workspace that has `path`: the deepest one when they are nested. */
+export function deepestWorkspaceFor(
+  path: string,
+  workspaces: readonly WorkspaceRecord[],
+  normalizePath: (p: string) => string,
+): WorkspaceRecord | null {
+  const target = normalizePath(path);
+  if (!target) return null;
+  let best: WorkspaceRecord | null = null;
+  let bestLen = -1;
+  for (const ws of workspaces) {
+    const root = normalizePath(ws.path);
+    if (root.length > bestLen && isSameOrChildPath(target, root)) {
+      best = ws;
+      bestLen = root.length;
+    }
+  }
+  return best;
+}
+
 export interface HistoryWorkspaceGroup {
   key: string;
   path: string;

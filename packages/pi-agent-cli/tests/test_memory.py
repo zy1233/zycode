@@ -89,6 +89,30 @@ def test_a_change_touches_only_its_line(case: dict[str, Any]) -> None:
         assert change() == case["after"]
 
 
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        (
+            "# A\n\n```sh\nmake\n",
+            "# A\n\n```sh\nmake\n```\n\n## Remembered\n\n- n (2026-12-25)\n",
+        ),
+        ("~~~~\n~~~\nx", "~~~~\n~~~\nx\n~~~~\n\n## Remembered\n\n- n (2026-12-25)\n"),
+        (
+            "```\r\nx\r\n",
+            "```\r\nx\r\n```\r\n\r\n## Remembered\r\n\r\n- n (2026-12-25)\r\n",
+        ),
+    ],
+)
+def test_a_code_block_that_is_never_closed_does_not_hold_the_section(
+    before: str, after: str
+) -> None:
+    """The same pairs as in crates/zycode-acp/src/memory.rs. In the block, the note was not found
+    again: it was saved twice, and no one could change or delete it."""
+    with_note = memory.add_note(before, "n", TODAY)
+    assert with_note == after
+    assert memory.saved_notes(with_note) == ["n"]
+
+
 @pytest.mark.parametrize("case", EDITS["notes"], ids=lambda c: ascii(c["text"][:30]))
 def test_which_texts_are_saved(case: dict[str, Any]) -> None:
     if "error" in case:

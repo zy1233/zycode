@@ -1033,6 +1033,7 @@ export class ChatController {
     this.pendingSteers = [];
     this.pendingIdleFallbacks = [];
     this.piCapabilities = { ...NO_PI_CAPABILITIES };
+    this.dropApps();
     await this.stopProcess();
     this.sessionId = undefined;
     this.models = undefined;
@@ -1075,6 +1076,7 @@ export class ChatController {
     this.pendingSteers = [];
     this.pendingIdleFallbacks = [];
     this.piCapabilities = { ...NO_PI_CAPABILITIES };
+    this.dropApps();
     const text = this.exitText(info, proc);
     this.host.log.error(text);
     this.proc = undefined;
@@ -1614,6 +1616,13 @@ export class ChatController {
   /** The view was drawn again and shows no page now. */
   closeApps(): void {
     for (const toolCallId of [...this.apps.keys()]) this.closeApp(toolCallId);
+  }
+
+  /** The agent that served the pages is gone: the view closes them, and they can open again. */
+  private dropApps(): void {
+    const open = [...this.apps.keys()];
+    this.apps.clear();
+    for (const toolCallId of open) this.emit({ type: "appClosed", toolCallId });
   }
 
   private endApp(sessionId: string, page: AppPage): void {
