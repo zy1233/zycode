@@ -1,180 +1,317 @@
-# Intelligent UI: Hybrid Architecture (Option 3) Design
+# Intelligent UI (`iui` blocks): design
 
-Date: 2026-12-24. Status: **decided** (the owner, 2026-12-24: "可以，先做vscode插件端到端，最终采取方案3，把完整设计文档落库，然后提交PR").
+Date: 2026-12-24. Revision 2: 2026-12-25. Status: direction **decided** by the owner (2026-12-24: "可以，先做vscode插件端到端，最终采取方案3"); the details in revision 2 are **proposed**. ACP extension X18.
 
-Follows up on the 2026-12-21 research ("OpenAI Intelligent UI 调研与 zycode 借鉴", which led to X14 progress cards, X15 [structured result blocks](2026-12-21-structured-result-blocks.md), and [structured questions](2026-12-22-structured-questions.md)) and OpenAI's engineering post *"How we built Intelligent UI in ChatGPT"* (2026-12-18).
+Revision 2 keeps Option 3: one streaming parser and runtime that never runs model code, a small set of components, thin native adapters, an optional HTML escape hatch later. It replaces the rules for the language, errors, streaming, negotiation and fallback. Section 14 lists what changes in PR #279.
 
----
+Files that belong to this spec:
 
-## 0. Why
+- `crates/zycode-protocol/data/iui-catalog-v1.json`: the components, their props and their limits. The checker and the prompt use it. The Python package holds a copy, and a test keeps the two equal (as for `mcp_apps.html`).
+- `crates/zycode-protocol/data/iui-prompt-v1.txt`: the prompt, with one gap for the components.
+- `tests/conformance/iui/iui-v1.json`: test cases for every parser.
 
-X15 (`_meta["pi/blocks"]`) solved structured output for **tool results** (`table`, `facts`, `files`, `checklist`), where the tool code constructs fixed data shapes. It intentionally stopped short of **model-authored interactive UI** in assistant replies because early research assumed each frontend (`apps/zycode-app`, `vscode/`, `zypi`) would need its own compiler, JS sandbox, and rendering engine.
+## 1. Rules
 
-That assumption is unnecessary. By splitting Intelligent UI into **one shared streaming parser + zero-`eval` reactive runtime** producing a **14-primitive UI Tree IR**, and pairing it with **thin native adapters (~120–150 LOC per frontend)** plus an **optional WebView escape hatch reusing X17**, zycode gets model-authored interactive answers without maintaining multiple rendering engines.
+1. **Text first.** The Markdown of the reply holds the complete answer, with the numbers for the start values. A block only adds to it. (The same as rule 3 of X15.)
+2. **A strict part of React.** Everything that the parser accepts means the same as in React and JavaScript, except for the deviations in section 3.5. Everything else is an error. The parser never guesses.
+3. **No silent error.** A wrong block shows its source and the reason. A value that cannot be computed shows `n/a`. The view never shows `0` or an empty space for an error.
+4. **No code runs.** No `eval`, no HTML, no URL, no image, no network, no tool call.
+5. **The controls change the view only.** The model does not see them, and the prompt says so.
+6. **Bounded.** Section 7 has the limits. A cut is always visible.
 
----
+X15 stays as it is for tool results. Its rule 1 ("the model's text stays Markdown") gets the exception "and `iui` blocks (X18)".
 
-## 1. Architecture (Option 3: Hybrid)
+## 2. Parts
 
 ```
-Assistant Markdown stream (```iui ... ```)
-          │
-          ▼
-┌───────────────────────────────────────────────────────────┐
-│  1. Single Streaming Parser + Safe Reactive Runtime       │
-│     • Splits Markdown prose & ```iui``` blocks            │
-│     • Auto-closes unclosed JSX tags while streaming       │
-│     • Drops half-written trailing tags/expressions        │
-│     • Preserves user-interacted state across chunks       │
-│     • Zero `eval` / `new Function` (recursive-descent     │
-│       evaluator + pure built-ins + prototype blocklist)   │
-└───────────────────────────────────────────────────────────┘
-          │  Normalized UI Tree IR (UiNode[]) + Action IDs
-          ▼
-┌─────────────────────┬─────────────────────┬───────────────┐
-│  VS Code (`vscode`) │ Desktop (`nsh`)     │ TUI (`zypi`)  │
-│  Thin DOM adapter   │ Thin nsh TSX adapter│ Unicode box / │
-│  (`textContent`)    │ (`<View>/<Text>/    │ bar / table   │
-│  ~150 LOC           │  <Button>`) ~120 LOC│ ~130 LOC      │
-└─────────────────────┴─────────────────────┴───────────────┘
-          │ (Optional escape hatch, Phase 3)
-          ▼
-┌───────────────────────────────────────────────────────────┐
-│  <HtmlView> Escape Hatch (off by default)                 │
-│  Reuses X17 MCP Apps dual-origin 127.0.0.1 + CSP sandbox  │
-│  for arbitrary SVG / Canvas / interactive mini-apps       │
-└───────────────────────────────────────────────────────────┘
+assistant Markdown -> fence `iui` -> parser + checker -> Doc
+                                                          |  state (kept by the frontend, for each block)
+                                                          v
+                                                       runtime -> View { status, nodes, error, warnings }
+                                                          |                 |
+                                                          v                 v
+                                                     snapshot()        adapter (DOM, nsh)
+                                                     (copy, TUI)
 ```
 
-### Why Option 3 over pure WebView (Option 1) or pure declarative (Option 2)
+- `parse(source, closed) -> Doc` is a pure function. It gives an AST. Expressions are parsed once and evaluated many times.
+- `Runtime.update(source, closed)`, `Runtime.dispatch(actionId, value)` and `Runtime.snapshot()` are the whole interface to an adapter.
+- Status is `streaming`, `ready` or `error`.
+- A node is `{ id, type, props, children }`. `id` is the path in the AST (`0.2.1`), so it does not change when more text arrives or when a sibling is hidden. An action id is `<node id>:<prop>`.
 
-| Dimension | Option 1: Single WebView | Option 2: Declarative IR only | **Option 3: Hybrid (Decided)** |
-|---|---|---|---|
-| Native look & scroll perf in `zycode-app` (`nsh`) | Poor (multiple WebViews per chat feed risk OOM and scroll jank) | Strong (native `nsh` `<View>`/`<Text>`) | **Strong** (native for 80%+ answers) |
-| Security boundary | Relies on WebView/iframe CSP for every answer | Zero arbitrary JS execution | **Zero JS by default**; X17 CSP sandbox only for opt-in `<HtmlView>` |
-| Maintenance cost across 3+ frontends | 1 Web renderer, but TUI gets nothing | 1 core + 3 thin (~130 LOC) mappers | **1 core + 3 thin mappers + existing X17** |
-| Complex visuals (custom SVG/Canvas/games) | Supported | Not supported | **Supported via `<HtmlView>` (Phase 3)** |
+## 3. The language
 
----
+### 3.1 The fence
 
-## 2. Authoring Format (`iui` Fenced Blocks)
+- The fence name is `iui`, and nothing else. (`intelligent-ui` is removed.) Words after the name are ignored.
+- A change that old clients cannot read gets a new fence name, `iui2`. Old clients then show it as code. New components and new props do not need a new name (section 9).
+- A block that contains three backticks needs a longer outer fence. This is normal CommonMark.
 
-The model writes normal Markdown and embeds interactive UI inside a fenced code block tagged `iui` (or `intelligent-ui`):
+### 3.2 Grammar
 
-````markdown
-For 7 bagels, multiply the 3-bagel recipe by 7/3:
-
-```iui
-const [bagels, setBagels] = useState(7)
-
-<Card title="Bagel Recipe Scaler" subtitle="Adjust batch size locally">
-  <Row>
-    <Metric label="Batch size" value="{bagels} bagels" delta="{round(bagels / 3, 2)}x base" />
-    <Metric label="Total dough" value="{round(bagels * 122)} g" />
-  </Row>
-  <Slider label="Bagels" value={bagels} min={1} max={24} onChange={setBagels} />
-  <Row>
-    <Button label="-1" onClick={() => setBagels(max(1, bagels - 1))} />
-    <Button label="+1" onClick={() => setBagels(min(24, bagels + 1))} />
-  </Row>
-  <Table columns="Ingredient,Amount">
-    <Tr cells="Bread flour,{round(bagels * 75)} g" />
-    <Tr cells="Water,{round(bagels * 45)} g" />
-    <Tr cells="Salt,{round(bagels * 2)} g" />
-  </Table>
-</Card>
 ```
-````
+block     = { decl } element { element }
+decl      = ("const" | "let") "[" name "," name "]" "=" ["React."] "useState" "(" expr ")" end
+          | ("const" | "let") name "=" expr end
+end       = ";" | end of line                     // outside brackets, an expression does not cross the end of the line
+element   = "<" Name { prop } ( "/>" | ">" { child } "</" Name ">" )
+prop      = name [ "=" ( quoted | "{" expr "}" | "{" action "}" ) ]
+child     = text | element | "{" "}" | "{" expr "}"
+          | "{" expr "&&" [ "(" ] element [ ")" ] "}"
+          | "{" expr "?" [ "(" ] element [ ")" ] ":" ( "null" | [ "(" ] element [ ")" ] ) "}"
+expr      = ?: over || ?? && == === != !== < <= > >= + - * / % and unary ! - +, with the JavaScript precedence
+primary   = number | string | template | name | "true" | "false" | "null" | "[" list "]" | "(" expr ")"
+postfix   = primary { "[" expr "]" | ".length" | ".toFixed(" [ expr ] ")" | ".toLocaleString()" }
+          | "Math." ( round floor ceil abs sqrt pow log2 log10 min max ) "(" list ")"
+action    = setter | params "=>" call | params "=>" "{" { call [ ";" ] } "}"
+params    = name | "(" [ name ] ")"
+call      = setter "(" expr ")" | setter "(" ( name | "(" name ")" ) "=>" expr ")"    // setX(p => p + 1)
+```
 
-### Design properties
+Comments (`//`, `/* */`) are allowed between tokens.
 
-1. **Familiar syntax**: Markdown + React `useState` + JSX primitives. Models already know this syntax from pretraining, so system prompt guidance stays compact (~350 tokens) and works across OpenAI, Anthropic, Google, DeepSeek, and local models.
-2. **Graceful degradation & free replay**: Because ```` ```iui ```` lives inside standard assistant Markdown text, session persistence and `session/load` replay work with zero schema changes, and any client that does not know Intelligent UI renders the text cleanly.
-3. **Streaming-first**:
-   - Complete `const [x, setX] = useState(init)` lines take effect as soon as the line finishes.
-   - Incomplete trailing tags (`<Metr`, unclosed quotes or `{...}`) are dropped until complete so raw syntax never flickers.
-   - Unclosed container tags (`<Card>`, `<Row>`, `<Col>`, `<Grid>`, `<Table>`, `<TabPanel>`) are auto-closed at EOF so every partial prefix yields a valid UI tree.
-   - User-interacted state values are preserved across subsequent stream chunks (keyed by message ID + block index).
+### 3.3 Declarations
 
----
+- Declarations come before the first element. A later declaration is an error. Reason: a name must be known when the elements that use it are drawn.
+- The first value of a state is a constant: it uses no name.
+- A plain `const` is computed again at each draw. It can use only names that are declared before it.
+- **A declaration ends at the end of its line.** In JavaScript, `const t = n * 5` and then `<Card>` on the next line is the comparison `n * 5 < Card`. Models leave out the `;`, so the parser must not read on.
 
-## 3. Primitive Catalog (v1: 14 Primitives)
+### 3.4 Text and values
 
-Every primitive has sensible visual defaults so the model does not spend tokens on CSS/layout details. Unknown tags fall back to rendering their children.
+- A quoted prop is plain text, as in JSX: `label="{x}"` shows `{x}`. To put a value in a text, use a template: ``label={`${x} g`}``. This lets a text hold `{`, `}`, `,` and `;`.
+- In element text, `{expr}` is a value. Lines are trimmed and joined with one space, as in JSX. `&lt; &gt; &amp; &quot; &apos; &#39; &nbsp;` are decoded.
+- `<` before a space, a digit or `=` is text (`latency < 5ms`). JSX refuses this. It has only one meaning, so we accept it.
+- `null`, `true` and `false` draw nothing as a child, as in React.
+- An event handler gets the value, not an event: `onChange={(v) => setN(v)}`.
 
-| Primitive | Props | Purpose |
+### 3.5 Values and numbers
+
+The values are number, string, boolean, null, list, and `n/a`. `n/a` is the result of a division by zero, a result that is not finite, a type that does not fit, an index outside the list, or a string over the limit. An operation on `n/a` gives `n/a`. As a condition, `n/a` is false. A setter never stores `n/a`: the old value stays.
+
+Deviations from JavaScript, all for the user's eye or for equal results in two languages:
+
+| Case | Rule |
+|---|---|
+| `==`, `!=` | the same as `===`, `!==` |
+| Text of an integer up to 2^53 - 1 | exact |
+| Text of another number | at most 12 significant digits (`0.1 + 0.2` is `0.3`) |
+| Text above 2^53 - 1 or below 0.000001 | `1.84467e19` (6 significant digits) |
+| `-0` | `0` |
+| `toLocaleString()` | always `1,234.5`: comma, at most 3 decimals, on every computer |
+
+The Rust port must not use `f64::round` or `{:.0}`. `Math.round(-2.5)` is `-2` and Rust gives `-3`; `(2.5).toFixed(0)` is `3` and Rust gives `2`. The `numbers` part of the test file covers this.
+
+### 3.6 Not in version 1
+
+`.map`, functions, objects, other hooks, `useEffect`, event objects, fragments, HTML tags, `style`, `className`, `import`, a component wrapper (`export default function App`). Each one gives the error `unsupported` with its name. The test in section 13 counts the errors, and the counts decide what version 1.1 adds.
+
+## 4. Components (version 1)
+
+`iui-catalog-v1.json` is the source. The names of #279 stay, except `TabPanel` (use `{tab === "A" && <Col>…</Col>}`) and `Diff` (use `Code`).
+
+| Component | Props (**required**) | Children |
 |---|---|---|
-| `Card` | `title`, `subtitle` | Bounded surface container with optional header |
-| `Row` | — | Horizontal wrapping flex row |
-| `Col` | — | Vertical stack |
-| `Grid` | `cols` | Responsive multi-column grid (default `2`) |
-| `Text` | `value` (or children), `variant` (`body\|muted\|bold\|mono\|heading`), `tone` | Styled prose/label |
-| `Badge` | `label`, `tone` (`default\|ok\|warn\|danger\|accent`) | Compact status pill |
-| `Metric` | `label`, `value`, `delta`, `tone` | Key/value stat tile |
-| `Button` | `label`, `variant` (`primary\|secondary\|ghost`), `onClick` | Triggers a state setter action |
-| `Slider` | `label`, `value`, `min`, `max`, `step`, `onChange` | Numeric range input bound to state |
-| `Tabs` | `value`, `options` (comma-separated), `onChange` | Segmented tab switcher |
-| `TabPanel` | `when` (boolean expression) | Conditional container rendered only when `when` is truthy |
-| `Table` + `Tr` | `columns` (comma-separated) / `cells` (comma-separated) | Compact structured table |
-| `BarChart` | `items` (`"Label:Value; ..."`), `unit` | Horizontal comparison bar chart |
-| `Diff` | `title`, `before`, `after` | Side-by-side / stacked red-green diff |
-| `Progress` | `label`, `value`, `max` | Percentage progress bar |
-| `Divider` | — | Horizontal rule |
+| `Card` | title, subtitle | any |
+| `Row`, `Col` | none | any |
+| `Grid` | cols (1 to 4) | any |
+| `Text` | variant, tone | text |
+| `Badge` | **label**, tone | none |
+| `Metric` | **label**, **value**, delta, tone | none |
+| `Button` | **label**, **onClick**, variant | none |
+| `Slider` | **label**, **value**, **min**, **max**, **onChange**, step | none |
+| `Tabs` | **value**, **options** (list, at most 8), **onChange** | none |
+| `Table` | **columns** (list, at most 12) | `Tr` only |
+| `Tr` | **cells** (list; not more than the columns) | none |
+| `BarChart` | **items** (list of `[label, number]`, at most 24), unit | none |
+| `Code` | **code**, lang (`diff`, `ts`, ...) | none |
+| `Progress` | **label**, **value**, max | none |
+| `Divider` | none | none |
 
-### Safe Expression Language & Built-ins
+- `variant` of `Text`: `body muted bold mono heading`. `variant` of `Button`: `primary secondary ghost`. `tone`: `default ok warn danger accent`.
+- A list prop is an array literal, the name of a declaration that is one, or `a ? list : list`. A string is an error. So `"1,234 USD"` stays one cell.
+- `Code` uses the highlighter that the frontend has. For a plain code change without a control, the prompt asks for a normal `diff` fence.
+- A component has no style props. It must look right with only its required props.
 
-Evaluated by a dedicated recursive-descent parser (no `eval`, no `new Function`, no host globals):
+## 5. Errors
 
-- **Operators**: `+`, `-`, `*`, `/`, `%`, `==`, `===`, `!=`, `!==`, `<`, `<=`, `>`, `>=`, `&&`, `||`, `!`, ternary `c ? a : b`, parentheses, array/object literals, property/index access.
-- **Pure built-ins**: `round(x, d?)`, `floor(x)`, `ceil(x)`, `abs(x)`, `min(...)`, `max(...)`, `clamp(x, lo, hi)`, `fixed(x, d?)`, `pct(a, b)`, `pad2(x)`, `hour12(h)`, `len(x)`.
-- **Actions**: `onClick` / `onChange` accept `setX`, `setX(expr)`, `() => setX(expr)`, or `(v) => setX(expr)` (where `v` / `value` binds to the event value).
-- **Hard limits**: blocked keys (`__proto__`, `constructor`, `prototype`); expression depth and node count capped to prevent pathological inputs; all rendered strings assigned via `textContent` (never `innerHTML`).
+| Kind | Examples | What the user sees |
+|---|---|---|
+| Block error | `syntax`, `unexpected-end`, `unsupported`, `unknown-component`, `unknown-name`, `missing-prop`, `bad-prop`, `bad-child`, `not-constant`, `duplicate-name`, `too-large`, `empty` | The source as a code block, and one line: `This view cannot be drawn: unknown name "count" (line 4)` |
+| Warning | `unknown-prop`, `bad-value` (an enum value that is not known) | The view, without that prop. The warning goes to the log |
+| Value | `n/a` | The view, with `n/a` in that place |
 
----
+- The checker looks at the whole block, also at branches that are not drawn.
+- A block error is final: more text cannot repair it (section 6). So the frontend can switch to the source at once.
+- There is no automatic repair turn in version 1. It costs tokens, and the answer is already in the Markdown. Phase 2 adds a button that puts the error into the input box (section 8.4).
 
-## 4. Capability Negotiation (ACP Extension X18)
+## 6. Streaming
 
-Registered as **X18** in [`docs/specs/2026-11-05-acp-extension-registry.md`](2026-11-05-acp-extension-registry.md):
+`closed` is true when the fence has its closing line, or when the message has ended. A fence that is still open when the message ends (stop, token limit) is `unexpected-end`.
 
-- **Capability key**: `ACP_INTELLIGENT_UI_CAPABILITY = "intelligentUi"` (defined once in `crates/zycode-protocol`).
-- **Direction**:
-  - Client → Agent: `initialize` `clientCapabilities._meta["pi/capabilities"].intelligentUi = true`.
-  - Agent → Client: `initialize` `agentCapabilities._meta["pi/capabilities"].intelligentUi = true`.
-- **Engine behavior**:
-  - Only when the client announces `intelligentUi: true` (and the session is an interactive user session — not a sub-agent, headless `-p`, or chat gateway), the engine appends the compact Intelligent UI guidance section to the system prompt.
-  - Third-party clients (e.g. Zed) that do not announce `intelligentUi` receive normal Markdown with zero prompt overhead.
+| At the end of an open text | Rule |
+|---|---|
+| A declaration without its end | waits |
+| A start tag without `>` | waits |
+| `{…}` without `}` | waits, except for the element in `{cond && <X>…` |
+| An open element | is closed for now |
+| Element text | is shown as it arrives |
+| No element yet | the frontend shows one quiet line, "Preparing the view" |
 
----
+Three rules, tested on every prefix of every valid test case and of damaged copies:
 
-## 5. Phased Rollout Plan
+- **P1.** A prefix of a valid block never gives an error, and the last update gives the same view as one parse of the whole text.
+- **P2.** When a prefix gives an error, every longer prefix gives an error too.
+- **P3.** A node keeps its `id` and `type` while text arrives.
 
-### Phase 1 — VS Code Extension End-to-End (this PR)
+State:
 
-- **Protocol & Registry**: `ACP_INTELLIGENT_UI_CAPABILITY` in `crates/zycode-protocol`, X18 in `docs/specs/2026-11-05-acp-extension-registry.md`, and this design document.
-- **Both Engines (`pi-rust` and `pi-python`)**: read `clientCapabilities._meta["pi/capabilities"].intelligentUi`, announce `intelligentUi: true`, and inject the Intelligent UI system prompt section when negotiated.
-- **VS Code Extension (`vscode/`)**:
-  - Announce `intelligentUi: true` in `AcpConnection.initialize`.
-  - Streaming parser + zero-`eval` runtime in `vscode/src/core/intelligent-ui.ts`.
-  - DOM renderer in `vscode/src/webview/intelligent-ui-dom.ts` wired into `dom.ts` and `main.ts` with per-message `IntelligentUiRuntime` persistence across streaming `MarkdownStream` tail updates, plus a `Source` toggle to view/copy the raw `iui` block.
-  - VS Code theme-native styling in `vscode/media/chat.css`.
-  - Unit & webview integration tests in `vscode/test/intelligent-ui.test.ts` and `vscode/test/webview.test.ts`.
+- The frontend keeps one runtime for each block, by the message id and the number of the `iui` fence in the message (first, second, ...). It does not use the index of the Markdown block, because more text can join two blocks.
+- A state gets its first value once, when its declaration is complete. A value that the user changed stays.
+- The state is not saved. After the session is opened again, the view shows the start values.
 
-### Phase 2 — Desktop / Mobile App (`apps/zycode-app`)
+## 7. Limits
 
-- Share the TypeScript `intelligent-ui` parser + runtime (or port the core to `zycode-protocol` / shared TS package).
-- Add `apps/zycode-app/src/ade/IntelligentUiView.tsx` (~120 LOC) mapping the 14 IR primitives directly onto native `nsh` `<View>`, `<Text>`, `<Button>` controls (zero WebView).
-- Announce `intelligentUi: true` through `zycode-daemon` when attached clients support it.
+| Limit | Value | When it is reached |
+|---|---|---|
+| Source | 16,000 characters | `too-large` |
+| Elements / levels | 300 / 12 | `too-large` |
+| Declarations | 48 | `too-large` |
+| Levels of an expression | 24 | `too-large` |
+| Text of one value | 2,000 characters | `n/a` |
+| Evaluation steps for one draw | 20,000 | `n/a` |
+| Rows of a table | 100 | `+N more rows` under the table |
 
-### Phase 3 — TUI (`zypi`) & `<HtmlView>` Escape Hatch
+Without the text limit, a source of 967 characters makes 268 million characters.
 
-- Add a thin Rust TUI adapter in `tui/` rendering the 14 primitives as Unicode boxes, bars, tables, and diffs (or plain Markdown fallback when narrow).
-- Add the opt-in `<HtmlView>` escape hatch primitive behind a user setting (off by default), delegating execution to the existing X17 MCP Apps dual-origin `127.0.0.1` + CSP sandbox (`crates/zycode-acp/src/mcp_apps.rs` / `apps/zycode-app/src/ade/McpAppView.tsx`) and a sandboxed `<iframe>` with strict `sandbox="allow-scripts"` + `default-src 'none'` CSP in VS Code.
+## 8. Frontends
 
----
+### 8.1 All
 
-## 6. Security Invariants
+- A block is drawn only in the text of an assistant message. In a user message, a plan, a question, a permission card or a thought, `iui` is a normal code block.
+- The frame is drawn by the frontend, not by the model. It has the label "Interactive view · changes only this view" and the actions `Source` and `Copy source`. The view cannot draw outside its frame.
+- "Copy message" copies the Markdown with each block replaced by its `snapshot()`.
+- `snapshot()` is plain text: `label: value` for a metric, a slider and a progress bar, `a | b` for a table row. The open tab is written in its place. Then each other tab is written with its name and the lines that differ.
 
-1. **No arbitrary JS in the declarative layer**: `eval`, `new Function`, `innerHTML`, and external URLs/images are never used by the 14-primitive renderer.
-2. **Prototype & host isolation**: `evalExpr` resolves identifiers strictly against declared `useState` state and the pure `BUILTINS` table, and blocks `__proto__`, `constructor`, and `prototype`.
-3. **Bounded work**: Parser and evaluator enforce depth/size bounds so a malformed or adversarial model response degrades gracefully to a normal code block without freezing the UI.
-4. **Opt-in escape hatch**: `<HtmlView>` (Phase 3) is off by default and inherits all X17 origin/CSP/link-confirmation protections.
+### 8.2 VS Code
+
+1. **Closed fence.** `Block` of kind `code` gets `closed: boolean`. In markdown-it, a fence token covers one line more than its content plus the opening line when it has a closing line.
+2. **Keep the element.** `drawText` now removes and builds the tail at each draw (every 80 ms). A slider that the user drags is then removed from the page. Keep the root element of each block in the store. Compare the wanted child nodes with the present ones by identity, and change only the ones that differ. The root element must not leave the document.
+3. **Update, do not rebuild.** After `dispatch`, compare nodes by `id`. Same `id` and `type`: set the changed props on the same element. Do not write `value` to an input that the user holds.
+4. **CSS.** `.iui-stage[hidden] { display: none; }`. Set sizes with `element.style`, not with a `style` attribute, because the content security policy blocks the attribute. Use `--vscode-*` colours, and `--vscode-contrastBorder` in high contrast.
+5. **Keyboard and screen reader.** `Slider`: a native range input with a label and `aria-valuetext`. `Tabs`: the full tab pattern (arrow keys, one tab stop) or plain buttons with `aria-pressed`, not `role="tab"` without the keys. `BarChart`: the value as text beside each bar. A tone is never the only sign. A redraw is not a live region.
+
+### 8.3 Desktop app
+
+- nsh 0.10 `TextView` takes `extensions={[{ name: "iui", language: "iui" }]}` and `renderCustom`. The text is not split by the app. `nsh/base` has `Slider`, `Tabs`, `Progress` and `Button`.
+- nsh renders the custom block again while it is being written, so the runtime is kept outside the component, as in VS Code.
+- The app is TypeScript. It uses a copy of the core of the extension, and a test keeps the two equal.
+
+### 8.4 Values for the model (phase 2)
+
+When the user changed something, the frame shows "Use these values". It puts a line such as `Bagels = 12, tab = After` into the input box. The user can edit it and sends it, or not. Nothing is sent by the click. The same way, "Ask for a fix" puts the text of a block error into the input box.
+
+### 8.5 Terminal (`zypi`)
+
+A closed `iui` fence is drawn as `snapshot()` in a frame, with the hook that Mermaid uses (`pi-markdown/src/parse.rs`), the same `Copy Source` action, and a setting `auto | on | off`. An open fence shows its source. There are no controls. This needs the parser, the checker, the evaluator and `snapshot()` in Rust, and no streaming, state or actions. The crate is in the `tui` workspace, because the pager must not depend on `zycode_*` crates.
+
+### 8.6 Before a frontend can draw blocks
+
+Desktop app, `zypi` and the Agents window show one line, "Interactive view (open this chat in VS Code)", in place of the source, with `Copy source`. The Agents window gets text in small parts, so its projection holds back at most one line, until it knows if the line opens an `iui` fence.
+
+## 9. Negotiation (X18)
+
+- Client: `clientCapabilities._meta["pi/capabilities"].intelligentUi = {"version": 1, "components": ["Card", "Row", ...]}`.
+- Agent: `agentCapabilities._meta["pi/capabilities"].intelligentUi = {"version": 1}`, only when the feature is on.
+- A client that announces X18 draws at least the `base` components of the catalog (`Card Row Metric Slider Button Text`), which the example in the prompt uses. The engine adds only those of the other components that the client named. So a new engine never teaches an old client's model a component that the client cannot draw. A version that the engine does not know: no prompt.
+- `true` is not a valid value.
+- The engine adds the prompt when: the setting is on, **and** the client announced X18, **and** the session is interactive (no sub-agent, no headless run, no chat gateway). This is its own condition. It does not use the one of Plan mode.
+- The daemon serves several clients with one prompt. It announces X18 only after 8.6 is in all its clients.
+
+Setting, off by default, read by both engines (`~/.zycode/agent.toml`):
+
+```toml
+[intelligent_ui]
+enabled = true
+```
+
+The setting is for writing new blocks. A client draws the blocks of old sessions also when it is off.
+
+## 10. Prompt
+
+`iui-prompt-v1.txt` is about 2,300 characters with all components (#279 has about 1,500). The gap `{{components}}` gets the `prompt` text of each component from the catalog. Both engines use the same two files. An engine leaves out `ask_user_question` when the session does not have it. It says, in this order: when to use a block, the three rules (text first, controls change only the view, only what is shown works), one example that uses most of the language, the rest of the components. A test parses the example.
+
+Use a block for: a sizing or cost calculation, a trade-off, measured numbers side by side. Do not use it for: status, plans, lists, code changes, questions (`ask_user_question`), a table that nothing changes. At most one block in a reply.
+
+## 11. Security
+
+| Threat | Answer |
+|---|---|
+| Model text runs as code | No `eval`; own parser; text only through `textContent` or a native text control |
+| Data leaves through a link or an image | There is no URL in any prop |
+| A view that looks like an approval ("Approve" button) | The frame says that it changes only the view. A block is not drawn in a card of zycode. The prompt forbids it. A click has no effect outside the block |
+| Prototype access | Names are looked up in a map; the only members are the ones in 3.2; the catalog lookup uses own keys only |
+| Too much work | Section 7 |
+| `<HtmlView>` | Not in this design. It needs its own spec and the owner's decision. X17 already shows pages of MCP servers |
+
+## 12. Work and order
+
+| Step | Content | Size (estimate) |
+|---|---|---|
+| 1. #279, reworked | Core (parser, checker, evaluator, snapshot), VS Code adapter, catalog, setting, X18, prompt from one file, tests | about 1,000 lines core, 450 lines adapter |
+| 2. Test with real models | Section 13. **Gate:** no further step before the numbers are met | a script and one run |
+| 3. Fallback | 8.6 in three clients | about 200 lines |
+| 4. Desktop app | 8.3, 8.4; the daemon announces X18 | about 400 lines |
+| 5. Terminal | 8.5 | about 1,200 lines Rust |
+
+`<HtmlView>` is after step 5, if ever.
+
+## 13. Tests
+
+- `tests/conformance/iui/iui-v1.json`: `cases` (source, warnings, snapshot, steps with a snapshot after each), `errors` (source, code, line), `numbers`. TypeScript and Rust run the same file.
+- P1, P2 and P3 on every prefix of each case, and on damaged copies.
+- VS Code, in Chrome: drag the slider while text arrives; two `input` events keep the focus; `Source` hides the view; the block in a list; a stopped answer.
+- The prompt of both engines is equal, and it is there only in the cases of section 9.
+
+**Real models.** 24 questions, 3 models, 3 runs each. 12 questions should get a block (for example: "How many workers do I need for N requests per second at 80 ms each?", "Compare the three cache sizes that you just measured", "What does this cost for each month if traffic doubles?"). 12 should not (for example: "What failed in CI?", "Rename this function", "Which of these two libraries do you want me to use?").
+
+| Number | Goal |
+|---|---|
+| Blocks without an error at the first try | 95 % or more |
+| Replies whose Markdown has the complete answer | 95 % or more |
+| Blocks for the 12 questions that need none | 10 % or less |
+| A number in the block that differs from the Markdown | none |
+
+If the first number is under 95 %, use the error counts to change the prompt or the language, and test again. If the owner does not find the blocks useful, stop here: the setting stays off, and only VS Code and the prompt have code for it.
+
+## 14. What changes in #279
+
+| # | Now | Change |
+|---|---|---|
+| 1 | A wrong name, a missing function, a division by zero give `0` or nothing | Sections 3.5 and 5 |
+| 2 | Evaluates while it parses, at each draw | AST, check once, evaluate many times |
+| 3 | `"{x} g"` in quoted props | ``{`${x} g`}``; a quoted prop is plain text |
+| 4 | `cells="a,b"`, `options="A,B"`, `items="A:10; B:25"`, `columns="A,B"` | Lists |
+| 5 | `Diff`, `TabPanel`, 12 helper functions | `Code`, `{cond && <X/>}`, `Math.*`, `toFixed`, `toLocaleString` |
+| 6 | `const total = …`, `setN(n => n + 1)`, two setters in one click do not work | They work |
+| 7 | `intelligentUi: true` | Version and component list |
+| 8 | Always on | `[intelligent_ui] enabled`, off |
+| 9 | The condition of Plan mode | Its own condition |
+| 10 | The slider is rebuilt at each event and at each draw of the text | 8.2, points 2 and 3 |
+| 11 | Two prompt texts | One file |
+| 12 | The key of a block is its index | The number of the fence |
+
+## 15. Not checked
+
+- No real model wrote a block in this format. No frontend was run with it.
+- The rules in 3 to 7 ran in a prototype of about 370 lines: 20 valid and 28 wrong sources with P1 to P3 on each prefix (8,041), and 18,000 damaged copies without a crash or an endless loop. The code of #279 draws a view and gives no error for 25 of the 28 wrong sources. The nsh parts come from the nsh 0.10.0 documentation. The rule for the closed fence in markdown-it comes from its known behaviour and was not run.
+- The sizes in section 12 are estimates.
+
+## 16. Sources
+
+- [How we built Intelligent UI](https://openai.com/index/how-we-built-intelligent-ui/) (OpenAI) and the [report of The New Stack](https://thenewstack.io/chatgpt-intelligent-ui-compiler/): real syntax, defaults, open tags closed while streaming, state kept, a wrong colour replaced.
+- [A2UI 1.0](https://a2ui.org/specification/v1.0-a2ui/) and its [catalogs](https://a2ui.org/concepts/catalogs/): the client names what it can draw, the agent chooses from that; error codes; input stays local until an action.
+- [OpenUI renderer](https://www.openui.com/docs/openui-lang/renderer) and [its benchmark](https://www.openui.com/blog/generative-ui-benchmark) (by the maker): error codes; 96.5 %, 95.7 % and 80.2 % valid output for three formats; about 7 % errors at the first try in production.
+- [json-render](https://unpkg.com/@json-render/core@0.22.0/README.md): the prompt is made from the catalog.
+- [Adaptive Cards](https://learn.microsoft.com/en-us/adaptive-cards/rendering-cards/implement-a-renderer): a card with a version that is too new shows its fallback text.
+- [ChatGPT help](https://help.openai.com/en/articles/20001598-intelligent-ui-in-chatgpt) and a [request for an off switch](https://community.openai.com/t/feature-request-add-a-toggle-to-disable-intelligent-ui-interactive-buttons/1408083).

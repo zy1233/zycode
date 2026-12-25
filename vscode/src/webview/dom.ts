@@ -348,10 +348,13 @@ export function tokenizeCodeLine(line: string, lang?: string): Node[] {
 
 export interface RenderBlocksOptions {
   iuiStore?: IntelligentUiStore;
-  iuiKeyOffset?: number;
+  /** Mutable counter of `iui` fences seen so far in this assistant message (spec Section 6). */
+  iuiOrdinal?: { count: number };
+  /** True once the assistant message has ended (stop, token limit, or replay). */
+  messageClosed?: boolean;
 }
 
-function blockNodes(block: Block, index: number, opts?: RenderBlocksOptions): Node[] {
+function blockNodes(block: Block, opts?: RenderBlocksOptions): Node[] {
   switch (block.t) {
     case "p":
       return block.tight ? inlineNodes(block.inline) : [el("p", {}, ...inlineNodes(block.inline))];
@@ -360,9 +363,10 @@ function blockNodes(block: Block, index: number, opts?: RenderBlocksOptions): No
       return [el(tag, {}, ...inlineNodes(block.inline))];
     }
     case "code": {
-      if (isIntelligentUiLang(block.lang)) {
-        const key = String((opts?.iuiKeyOffset ?? 0) + index);
-        return [renderIntelligentUiBlock(block.text, key, opts?.iuiStore)];
+      if (opts?.iuiStore !== undefined && isIntelligentUiLang(block.lang)) {
+        const ordinal = opts.iuiOrdinal ? opts.iuiOrdinal.count++ : 0;
+        const closed = block.closed || opts.messageClosed === true;
+        return [renderIntelligentUiBlock(block.text, closed, ordinal, opts.iuiStore, tokenizeCodeLine)];
       }
       const langLabel = codeLanguageLabel(block.lang);
       const copyAria = block.lang ? `Copy ${block.lang} code` : "Copy code";
@@ -385,12 +389,12 @@ function blockNodes(block: Block, index: number, opts?: RenderBlocksOptions): No
       return [el("div", { class: "code-block" }, head, el("pre", { class: "code" }, codeEl))];
     }
     case "list": {
-      const list = el(block.ordered ? "ol" : "ul", {}, ...block.items.map((item) => el("li", {}, ...renderBlocks(item))));
+      const list = el(block.ordered ? "ol" : "ul", {}, ...block.items.map((item) => el("li", {}, ...renderBlocks(item, opts))));
       if (block.ordered && block.start !== 1) list.setAttribute("start", String(block.start));
       return [list];
     }
     case "quote":
-      return [el("blockquote", {}, ...renderBlocks(block.blocks))];
+      return [el("blockquote", {}, ...renderBlocks(block.blocks, opts))];
     case "table": {
       const head = el("thead", {}, el("tr", {}, ...block.head.map((cell, i) => cellNode("th", cell, block.align[i]))));
       const body = el("tbody", {}, ...block.rows.map((row) => el("tr", {}, ...row.map((cell, i) => cellNode("td", cell, block.align[i])))));
@@ -404,5 +408,5 @@ function blockNodes(block: Block, index: number, opts?: RenderBlocksOptions): No
 
 /** Builds DOM nodes from parsed Markdown. It never sets `innerHTML`. */
 export function renderBlocks(blocks: Block[], opts?: RenderBlocksOptions): Node[] {
-  return blocks.flatMap((block, index) => blockNodes(block, index, opts));
+  return blocks.flatMap((block) => blockNodes(block, opts));
 }

@@ -8,7 +8,7 @@ import logging
 import os
 import threading
 import time
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import Awaitable, Callable, Iterable, Sequence
 from concurrent.futures import Future
 from dataclasses import replace
 from pathlib import Path
@@ -27,6 +27,7 @@ from pi_agent_cli.config import (
 )
 from pi_agent_cli.create_harness import build_coding_agent_harness_system_prompt
 from pi_agent_cli.extension_trust import ProjectTrust, project_extensions_trusted
+from pi_agent_cli.intelligent_ui import render_prompt as render_intelligent_ui_prompt
 from pi_agent_cli.mcp_apps import AppStore
 from pi_agent_cli.pdd_kit import (
     MCP_SERVER,
@@ -420,7 +421,7 @@ async def create_session_harness(
     ask_user_question: Callable[[dict[str, Any]], Awaitable[Any]] | None = None,
     plan: PlanHost | None = None,
     mcp_apps: AppStore | None = None,
-    intelligent_ui: bool = False,
+    intelligent_ui_components: Sequence[str] | None = None,
 ) -> AgentHarness:
     """Build the harness for one session.
 
@@ -525,9 +526,18 @@ async def create_session_harness(
             ast_grep = built is not None and serves_ast_grep(built.client_mcp_servers)
             appended = [t for t in (options.append_system_prompt, pdd.prompt_block(ast_grep)) if t]
             options = replace(options, append_system_prompt="\n\n".join(appended))
-        if intelligent_ui:
-            appended = [t for t in (options.append_system_prompt, INTELLIGENT_UI_PROMPT) if t]
-            options = replace(options, append_system_prompt="\n\n".join(appended))
+        if intelligent_ui_components is not None:
+            has_ask = (
+                "ask_user_question" in active_names
+                if active_names is not None
+                else any(getattr(tool, "name", None) == "ask_user_question" for tool in all_tools)
+            )
+            iui_block = render_intelligent_ui_prompt(
+                intelligent_ui_components, has_ask_user_question=has_ask
+            )
+            if iui_block:
+                appended = [t for t in (options.append_system_prompt, iui_block) if t]
+                options = replace(options, append_system_prompt="\n\n".join(appended))
         return build_coding_agent_harness_system_prompt(
             cwd=cwd_s,
             tools=all_tools,
@@ -614,36 +624,3 @@ async def create_session_harness(
             ),
         )
     return harness
-
-
-# Compact guidance for Intelligent UI (``docs/specs/2026-12-24-intelligent-ui-design.md``).
-# Keep in sync with ``INTELLIGENT_UI_PROMPT`` in ``crates/zycode-acp/src/system_prompt.rs``.
-INTELLIGENT_UI_PROMPT = (
-    "## Interactive UI (`iui` blocks)\n"
-    "This client renders fenced ```iui code blocks as native interactive UI widgets inline in "
-    "your reply.\n"
-    "Use an `iui` block only when an interactive control, comparison, calculator, chart, or "
-    "tabbed view makes the answer clearer than plain Markdown; keep ordinary answers as "
-    "Markdown.\n"
-    "\n"
-    "Inside ```iui:\n"
-    "- Optional reactive state lines at the top: `const [x, setX] = useState(initial)`\n"
-    "- JSX tree composed from these primitives:\n"
-    '  - Layout: `<Card title="..." subtitle="...">`, `<Row>`, `<Col>`, `<Grid cols={2}>`, '
-    "`<Divider />`\n"
-    '  - Display: `<Text variant="body|muted|bold|mono|heading" '
-    'tone="default|ok|warn|danger|accent">`, `<Badge label="..." tone="..." />`, '
-    '`<Metric label="..." value="..." delta="..." tone="..." />`, '
-    '`<Progress label="..." value={n} max={100} />`, '
-    '`<Table columns="A,B"><Tr cells="1,2" /></Table>`, '
-    '`<BarChart items="A:10; B:25" unit="ms" />`, '
-    '`<Diff title="..." before="..." after="..." />`\n'
-    '  - Interactive: `<Button label="..." variant="primary|secondary|ghost" '
-    "onClick={() => setX(x + 1)} />`, "
-    '`<Slider label="..." value={x} min={1} max={20} onChange={setX} />`, '
-    '`<Tabs value={tab} options="A,B" onChange={setTab} />`, '
-    '`<TabPanel when={tab == "A">...</TabPanel>`\n'
-    "- Expressions support arithmetic, comparisons, ternary (`c ? a : b`), string interpolation "
-    '(`"{x} items"`), and pure helpers: `round`, `floor`, `ceil`, `abs`, `min`, `max`, `clamp`, '
-    "`fixed`, `pct`, `pad2`, `hour12`, `len`. Do not use arbitrary JS APIs, `fetch`, or raw HTML."
-)

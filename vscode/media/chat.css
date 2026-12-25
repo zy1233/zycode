@@ -1256,7 +1256,7 @@ mark.match {
 /* Intelligent UI (`iui` blocks, docs/specs/2026-12-24-intelligent-ui-design.md) */
 .iui-block {
   margin: 8px 0;
-  border: 1px solid var(--vscode-panel-border, var(--vscode-widget-border, rgba(128, 128, 128, 0.25)));
+  border: 1px solid var(--vscode-contrastBorder, var(--vscode-panel-border, var(--vscode-widget-border, rgba(128, 128, 128, 0.25))));
   border-radius: 8px;
   background: var(--vscode-editor-background);
   overflow: hidden;
@@ -1267,7 +1267,7 @@ mark.match {
   justify-content: space-between;
   gap: 8px;
   padding: 4px 8px;
-  border-bottom: 1px solid var(--vscode-panel-border, var(--vscode-widget-border, rgba(128, 128, 128, 0.2)));
+  border-bottom: 1px solid var(--vscode-contrastBorder, var(--vscode-panel-border, var(--vscode-widget-border, rgba(128, 128, 128, 0.2))));
   background: var(--vscode-editorWidget-background, transparent);
 }
 .iui-toolbar-label {
@@ -1285,17 +1285,33 @@ mark.match {
   padding: 2px 7px;
   background: transparent;
   color: var(--vscode-descriptionForeground);
-  border: 1px solid var(--vscode-panel-border, var(--vscode-widget-border, transparent));
+  border: 1px solid var(--vscode-contrastBorder, var(--vscode-panel-border, var(--vscode-widget-border, transparent)));
+}
+.iui-source-toggle[hidden] {
+  display: none;
 }
 .iui-source-toggle:hover {
   color: var(--vscode-foreground);
   background: var(--vscode-toolbar-hoverBackground, rgba(128, 128, 128, 0.12));
+}
+.iui-error {
+  padding: 6px 12px;
+  font-size: 0.85em;
+  color: var(--vscode-errorForeground);
+  background: var(--vscode-inputValidation-errorBackground, transparent);
+  border-bottom: 1px solid var(--vscode-contrastBorder, var(--vscode-inputValidation-errorBorder, var(--vscode-panel-border, rgba(128, 128, 128, 0.2))));
+}
+.iui-error[hidden] {
+  display: none;
 }
 .iui-stage {
   padding: 10px 12px;
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+.iui-stage[hidden] {
+  display: none;
 }
 .iui-streaming {
   font-size: 0.85em;
@@ -1305,6 +1321,9 @@ mark.match {
   margin: 0;
   border-radius: 0;
   border: none;
+}
+.iui-source[hidden] {
+  display: none;
 }
 .iui-card {
   display: flex;
@@ -1337,8 +1356,16 @@ mark.match {
   grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
   gap: 8px;
 }
+.iui-variant-heading {
+  font-weight: 600;
+  font-size: 1.05em;
+}
+.iui-variant-muted {
+  font-size: 0.85em;
+  color: var(--vscode-descriptionForeground);
+}
 .iui-metric {
-  border: 1px solid var(--vscode-panel-border, var(--vscode-widget-border, rgba(128, 128, 128, 0.2)));
+  border: 1px solid var(--vscode-contrastBorder, var(--vscode-panel-border, var(--vscode-widget-border, rgba(128, 128, 128, 0.2))));
   border-radius: 6px;
   padding: 6px 8px;
   display: flex;
@@ -1365,7 +1392,7 @@ mark.match {
   padding: 2px 8px;
   border-radius: 999px;
   font-size: 0.82em;
-  border: 1px solid var(--vscode-panel-border, var(--vscode-widget-border, rgba(128, 128, 128, 0.25)));
+  border: 1px solid var(--vscode-contrastBorder, var(--vscode-panel-border, var(--vscode-widget-border, rgba(128, 128, 128, 0.25))));
   background: var(--vscode-badge-background, transparent);
 }
 .iui-btn {
@@ -1373,6 +1400,7 @@ mark.match {
   font-size: 0.85em;
   background: var(--vscode-button-secondaryBackground);
   color: var(--vscode-button-secondaryForeground);
+  border: 1px solid var(--vscode-contrastBorder, transparent);
 }
 .iui-btn:hover {
   background: var(--vscode-button-secondaryHoverBackground);
@@ -1387,7 +1415,7 @@ mark.match {
 .iui-btn-ghost {
   background: transparent;
   color: var(--vscode-descriptionForeground);
-  border-color: var(--vscode-panel-border, var(--vscode-widget-border, transparent));
+  border-color: var(--vscode-contrastBorder, var(--vscode-panel-border, var(--vscode-widget-border, transparent)));
 }
 .iui-slider {
   display: flex;
@@ -1416,19 +1444,19 @@ mark.match {
   flex-wrap: wrap;
   gap: 4px;
   padding-bottom: 6px;
-  border-bottom: 1px solid var(--vscode-panel-border, var(--vscode-widget-border, rgba(128, 128, 128, 0.2)));
+  border-bottom: 1px solid var(--vscode-contrastBorder, var(--vscode-panel-border, var(--vscode-widget-border, rgba(128, 128, 128, 0.2))));
 }
 .iui-tab {
   font-size: 0.85em;
   padding: 3px 9px;
   background: transparent;
   color: var(--vscode-descriptionForeground);
-  border: 1px solid var(--vscode-panel-border, var(--vscode-widget-border, transparent));
+  border: 1px solid var(--vscode-contrastBorder, var(--vscode-panel-border, var(--vscode-widget-border, transparent)));
 }
 .iui-tab.is-active {
   background: var(--vscode-button-background);
   color: var(--vscode-button-foreground);
-  border-color: var(--vscode-button-background);
+  border-color: var(--vscode-contrastBorder, var(--vscode-button-background));
 }
 .iui-progress {
   display: flex;
@@ -1475,20 +1503,20 @@ mark.match {
   font-family: var(--zy-mono);
   font-variant-numeric: tabular-nums;
 }
-.iui-diff {
-  border: 1px solid var(--vscode-panel-border, var(--vscode-widget-border, rgba(128, 128, 128, 0.2)));
+.iui-code {
+  margin: 0;
+  border: 1px solid var(--vscode-contrastBorder, var(--vscode-panel-border, var(--vscode-widget-border, rgba(128, 128, 128, 0.2))));
   border-radius: 6px;
-  padding: 6px 8px;
-  font-family: var(--zy-mono);
-  font-size: 0.85em;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
 }
-.iui-diff-title {
+.iui-table-more {
+  margin-top: 4px;
+  font-size: 0.82em;
   color: var(--vscode-descriptionForeground);
-  margin-bottom: 2px;
 }
-.iui-diff-del { color: var(--vscode-charts-red, var(--vscode-errorForeground)); }
-.iui-diff-add { color: var(--vscode-charts-green, var(--vscode-testing-iconPassed)); }
+.iui-divider {
+  border: none;
+  border-top: 1px solid var(--vscode-contrastBorder, var(--vscode-panel-border, var(--vscode-widget-border, rgba(128, 128, 128, 0.25))));
+  margin: 4px 0;
+}
+
 

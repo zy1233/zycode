@@ -365,9 +365,11 @@ pub struct Agent {
     client_plan: AtomicBool,
     /// The client can show the pages of MCP tools (X17: `_meta["pi/capabilities"].mcpApps`).
     client_mcp_apps: AtomicBool,
-    /// Whether the client can render `iui` interactive UI blocks
-    /// (`clientCapabilities._meta["pi/capabilities"]["intelligentUi"]`, X18).
-    client_intelligent_ui: AtomicBool,
+    /// Parsed X18 client capability (`{version: 1, components: [...]}`).
+    client_intelligent_ui: Mutex<Option<zycode_protocol::IntelligentUiClientCap>>,
+    /// Whether the connected client is an interactive user client (not chat gateway).
+    /// Used by X18 independently of Plan mode.
+    client_interactive: AtomicBool,
     /// The side chats in flight, by session and `btwId` (X10).
     btw_runs: Mutex<HashMap<(String, String), CancellationToken>>,
     /// One change of a session's mode at a time (`_mode_lock`).
@@ -655,7 +657,8 @@ impl Agent {
             client_elicitation: AtomicBool::new(false),
             client_plan: AtomicBool::new(true),
             client_mcp_apps: AtomicBool::new(false),
-            client_intelligent_ui: AtomicBool::new(false),
+            client_intelligent_ui: Mutex::new(None),
+            client_interactive: AtomicBool::new(true),
             btw_runs: Mutex::new(HashMap::new()),
             mode_lock: tokio::sync::Mutex::new(()),
             tokenizers,
@@ -747,13 +750,10 @@ impl Agent {
                     .and_then(Value::as_bool)
                     == Some(true);
                 self.client_mcp_apps.store(mcp_apps, Ordering::SeqCst);
-                let intelligent_ui = params
-                    .pointer("/clientCapabilities/_meta/pi~1capabilities")
-                    .and_then(|c| c.get(zycode_protocol::ACP_INTELLIGENT_UI_CAPABILITY))
-                    .and_then(Value::as_bool)
-                    == Some(true);
-                self.client_intelligent_ui
-                    .store(intelligent_ui, Ordering::SeqCst);
+                let intelligent_ui = zycode_protocol::parse_intelligent_ui_client_cap(
+                    params.pointer("/clientCapabilities/_meta"),
+                );
+                *self.client_intelligent_ui.lock_ignore_poison() = intelligent_ui;
                 let elicitation = params
                     .pointer("/clientCapabilities/elicitation/form")
                     .is_some_and(Value::is_object);
@@ -761,6 +761,7 @@ impl Agent {
                 let gateway = info.and_then(|i| i.get("name")).and_then(Value::as_str)
                     == Some(CHAT_GATEWAY_CLIENT);
                 self.client_plan.store(!gateway, Ordering::SeqCst);
+                self.client_interactive.store(!gateway, Ordering::SeqCst);
                 Ok(self.initialize())
             }
             "authenticate" => Ok(json!({})),
@@ -875,6 +876,22 @@ impl Agent {
     }
 
     fn initialize(&self) -> Value {
+        let mut pi_caps = serde_json::Map::new();
+        pi_caps.insert("steer".into(), json!(true));
+        pi_caps.insert("btw".into(), json!(true));
+        pi_caps.insert("singleWriter".into(), json!(true));
+        pi_caps.insert("toolName".into(), json!(true));
+        pi_caps.insert("contextBreakdown".into(), json!(true));
+        pi_caps.insert("progress".into(), json!(true));
+        pi_caps.insert("blocks".into(), json!(zycode_protocol::BLOCK_KINDS));
+        pi_caps.insert("subagentStream".into(), json!(true));
+        pi_caps.insert("mcpApps".into(), json!(self.shows_mcp_apps()));
+        if self.config().intelligent_ui {
+            pi_caps.insert(
+                zycode_protocol::ACP_INTELLIGENT_UI_CAPABILITY.into(),
+                zycode_protocol::intelligent_ui_agent_cap(),
+            );
+        }
         json!({
             "protocolVersion": 1,
             "agentCapabilities": {
@@ -896,12 +913,10 @@ impl Agent {
             // X15: result blocks in `_meta["pi/blocks"]`, of the kinds listed.
             // X16: live sub-agent stream (`_meta["pi/subagentEvents"]`) and origin (`_meta["pi/origin"]`).
             // X17: the pages of MCP tools (`_meta["pi/mcpApp"]`, `pi/session/mcp_app_open`).
-            // X18: model-authored `iui` interactive UI blocks in Markdown.
-            "_meta": {"pi/capabilities": {
-                "steer": true, "btw": true, "singleWriter": true, "toolName": true,
-                "contextBreakdown": true, "progress": true, "blocks": zycode_protocol::BLOCK_KINDS,
-                "subagentStream": true, "mcpApps": self.shows_mcp_apps(), "intelligentUi": true,
-            }},
+            // X18: model-authored `iui` interactive views (`{version: 1}`, only when enabled).
+            "_meta": {
+                "pi/capabilities": Value::Object(pi_caps),
+            },
         })
     }
 
@@ -3183,8 +3198,21 @@ impl Agent {
         options.pdd_kit = state.pdd.as_ref().map(|pdd| {
             crate::pdd_kit::prompt_block(&pdd.status.lock_ignore_poison(), pdd.ast_grep)
         });
-        options.intelligent_ui = self.client_intelligent_ui.load(Ordering::SeqCst)
-            && self.client_plan.load(Ordering::SeqCst);
+        options.intelligent_ui = if config.intelligent_ui
+            && self.client_interactive.load(Ordering::SeqCst)
+        {
+            self.client_intelligent_ui
+                .lock_ignore_poison()
+                .as_ref()
+                .and_then(|cap| {
+                    zycode_protocol::render_intelligent_ui_prompt(
+                        &cap.components,
+                        tools.contains(&crate::ask::NAME),
+                    )
+                })
+        } else {
+            None
+        };
         if config.git_enabled && trusted {
             options.git_status = snapshot_git_context(
                 &cwd,

@@ -62,7 +62,7 @@ For an item that is in use and fails a rule, `docs/DESIGN.md` section 8.5 says: 
 | X15 | `_meta["pi/blocks"]`: structured result blocks of a tool call (`facts`, `table`, `files`, `checklist`) | key in `tool_call_update` | agent to client | in use (2026-12-22; `docs/specs/2026-12-21-structured-result-blocks.md`) |
 | X16 | `_meta["pi/subagentEvents"]` and `_meta["pi/origin"]`: live sub-agent transcripts, usage, status, and permission attribution | keys in `tool_call_update` and `session/request_permission` `toolCall` | agent to client | in use (2026-12-22; `docs/specs/2026-12-22-swarm-live-observability.md`) |
 | X17 | `_meta["pi/mcpApp"]`, `pi/session/mcp_app_open`, `pi/session/mcp_app_close`: the page of an MCP tool (MCP Apps) | key in `tool_call_update` + requests | agent to client (key), client to agent (requests) | in use, off by default (2026-12-24; `docs/MCP-APPS.md`) |
-| X18 | `_meta["pi/capabilities"]["intelligentUi"]`: client/agent capability for model-authored `iui` interactive blocks in Markdown | capability key in `initialize` | bidirectional | in use, VS Code first (2026-12-24; `docs/specs/2026-12-24-intelligent-ui-design.md`) |
+| X18 | `_meta["pi/capabilities"]["intelligentUi"]`: versioned client/agent capability for model-authored `iui` interactive views | capability key in `initialize` | bidirectional | in use, off by default (`[intelligent_ui] enabled`), VS Code first (2026-12-24; `docs/specs/2026-12-24-intelligent-ui-design.md`) |
 
 Registered in another spec: the terminal login (`clientCapabilities.auth.terminal`, `_meta["terminal-auth"]`, the authentication method `pi-setup`). Zed defines the first two. The spec `docs/specs/2026-10-28-acp-terminal-auth-setup-design.md` (section 3.2) describes all three. They are not repeated here.
 
@@ -260,12 +260,12 @@ Paths of the pager are relative to `tui/crates/codegen/pi-pager/src/`. Paths of 
 
 ### X18. `_meta["pi/capabilities"]["intelligentUi"]` (Intelligent UI)
 
-- **Capability.** Bidirectional capability in `initialize`: the client sends `clientCapabilities._meta["pi/capabilities"]["intelligentUi"] = true` when it can render model-authored ```` ```iui ```` interactive blocks in assistant Markdown; the agent answers with `agentCapabilities._meta["pi/capabilities"]["intelligentUi"] = true`.
-- **Wire.** No new RPC methods or `_meta` keys on `session/update`. When negotiated for an interactive session (not sub-agents, headless `-p`, or chat gateway), the agent appends compact authoring guidance for ```` ```iui ```` fenced blocks to the system prompt. Replies flow over standard `agent_message_chunk` Markdown and replay automatically via `session/load`.
-- **Type.** `ACP_INTELLIGENT_UI_CAPABILITY` in `crates/zycode-protocol/src/lib.rs`; streaming parser & zero-`eval` runtime in `vscode/src/core/intelligent-ui.ts`.
-- **Sent by / Read by.** Client: `vscode/src/core/acp-connection.ts` (`initialize`). Engines: `crates/zycode-acp/src/{agent,system_prompt}.rs` (`pi-rust`) and `packages/pi-agent-cli/pi_agent_cli/{agent,factory,system_prompt}.py` (`pi-python`).
-- **Tests.** `crates/zycode-acp/src/system_prompt.rs`, `packages/pi-agent-cli/tests/test_acp_agent.py`, `vscode/test/intelligent-ui.test.ts`, and `vscode/test/webview.test.ts`.
-- **Status.** In use (2026-12-24; `docs/specs/2026-12-24-intelligent-ui-design.md`). Meets all five admission rules.
+- **Capability.** Bidirectional capability in `initialize`: the client sends `clientCapabilities._meta["pi/capabilities"]["intelligentUi"] = {"version": 1, "components": [...]}` listing at least the `base` components of `iui-catalog-v1.json` (`true` is not valid); the agent answers with `agentCapabilities._meta["pi/capabilities"]["intelligentUi"] = {"version": 1}` only when `[intelligent_ui] enabled = true` in `agent.toml` (off by default).
+- **Wire.** No new RPC methods or `_meta` keys on `session/update`. When `[intelligent_ui] enabled` is on, the client negotiated version 1 with all `base` components, and the session is interactive (not a sub-agent, headless run, or chat gateway — independent of Plan mode), the agent renders `iui-prompt-v1.txt` filtered to the client's supported components and appends it to the system prompt. Replies flow over standard `agent_message_chunk` Markdown and replay automatically via `session/load`.
+- **Type.** `crates/zycode-protocol/src/intelligent_ui.rs` (`ACP_INTELLIGENT_UI_CAPABILITY`, `IntelligentUiClientCap`, `parse_intelligent_ui_client_cap`, `render_intelligent_ui_prompt`) and `crates/zycode-protocol/data/iui-{catalog,prompt}-v1.*`; Python mirror in `packages/pi-agent-cli/pi_agent_cli/intelligent_ui.py`; TypeScript parser, checker, evaluator, and snapshot in `vscode/src/core/intelligent-ui.ts`.
+- **Sent by / Read by.** Client: `vscode/src/core/acp-connection.ts` (`initialize`). Engines: `crates/zycode-acp/src/{agent,config,system_prompt}.rs` (`pi-rust`) and `packages/pi-agent-cli/pi_agent_cli/{agent,config,factory,intelligent_ui}.py` (`pi-python`).
+- **Tests.** `crates/zycode-protocol/src/intelligent_ui.rs`, `crates/zycode-acp/src/system_prompt.rs`, `packages/pi-agent-cli/tests/test_intelligent_ui.py`, `tests/conformance/iui/iui-v1.json` via `vscode/test/intelligent-ui.test.ts`, and `vscode/test/webview.test.ts`.
+- **Status.** In use, off by default (2026-12-24, revision 2 2026-12-25; `docs/specs/2026-12-24-intelligent-ui-design.md`). Meets all five admission rules.
 
 ## 4. The admission check
 

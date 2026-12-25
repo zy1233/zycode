@@ -1,0 +1,507 @@
+{
+ "about": "Shared test cases for iui version 1. Each parser must also pass the three prefix rules of the spec, section 6.",
+ "cases": [
+  {
+   "name": "bagels",
+   "source": "const [bagels, setBagels] = useState(7)\nconst flour = Math.round(bagels * 75);\n\n<Card title=\"Bagel Recipe Scaler\" subtitle=\"Adjust batch size locally\">\n  <Row>\n    <Metric label=\"Batch size\" value={`${bagels} bagels`} delta={`${(bagels / 3).toFixed(2)}x base`} />\n    <Metric label=\"Total dough\" value={`${(bagels * 122).toLocaleString()} g`} />\n  </Row>\n  <Slider label=\"Bagels\" value={bagels} min={1} max={24} onChange={setBagels} />\n  <Row>\n    <Button label=\"-1\" onClick={() => setBagels(n => Math.max(1, n - 1))} />\n    <Button label=\"+1\" onClick={() => setBagels(Math.min(24, bagels + 1))} />\n    <Button label=\"Reset\" variant=\"ghost\" onClick={() => { setBagels(7); }} />\n  </Row>\n  {bagels > 10 && <Text tone=\"warn\">Needs {bagels} pans, latency < 5ms</Text>}\n  <Table columns={[\"Ingredient\", \"Amount\"]}>\n    <Tr cells={[\"Bread flour\", `${flour} g`]} />\n    <Tr cells={[\"Disk, SSD; fast\", \"1,234 USD\"]} />\n  </Table>\n</Card>",
+   "warnings": [],
+   "snapshot": "Bagel Recipe Scaler: Adjust batch size locally\nBatch size: 7 bagels (2.33x base)\nTotal dough: 854 g\nBagels: 7 (1 to 24)\nIngredient | Amount\nBread flour | 525 g\nDisk, SSD; fast | 1,234 USD",
+   "steps": [
+    {
+     "action": "0.1:onChange",
+     "value": 12,
+     "snapshot": "Bagel Recipe Scaler: Adjust batch size locally\nBatch size: 12 bagels (4.00x base)\nTotal dough: 1,464 g\nBagels: 12 (1 to 24)\nNeeds 12 pans, latency < 5ms\nIngredient | Amount\nBread flour | 900 g\nDisk, SSD; fast | 1,234 USD"
+    },
+    {
+     "action": "0.2.1:onClick",
+     "snapshot": "Bagel Recipe Scaler: Adjust batch size locally\nBatch size: 13 bagels (4.33x base)\nTotal dough: 1,586 g\nBagels: 13 (1 to 24)\nNeeds 13 pans, latency < 5ms\nIngredient | Amount\nBread flour | 975 g\nDisk, SSD; fast | 1,234 USD"
+    },
+    {
+     "action": "0.2.2:onClick",
+     "snapshot": "Bagel Recipe Scaler: Adjust batch size locally\nBatch size: 7 bagels (2.33x base)\nTotal dough: 854 g\nBagels: 7 (1 to 24)\nIngredient | Amount\nBread flour | 525 g\nDisk, SSD; fast | 1,234 USD"
+    }
+   ]
+  },
+  {
+   "name": "tabs, code and chart",
+   "source": "const [tab, setTab] = useState(\"Before\") // the open tab\nconst [n, setN] = useState(-1.5)\n<Col>\n  <Tabs value={tab} options={[\"Before\", \"After\"]} onChange={setTab} />\n  {tab === \"Before\" ? (\n    <Code lang=\"ts\" code={`if (ok) {\n  return \\${x} < 3;\n}`} />\n  ) : (\n    <Card title='He said \"done\"'>\n      <BarChart items={[[\"read\", 12.5], [\"write; sync\", 30 + n]]} unit=\"ms\" />\n      <Progress label=\"Done\" value={0.1 + 0.2} max={1} />\n    </Card>\n  )}\n  <Divider />\n  <Badge label={n < 0 ? \"neg\" : \"pos\"} tone=\"ok\" />\n  <Text>Total: {n * 2}{n > 3 || n < 0 && tab !== \"x\" ? \" (check)\" : \"\"}</Text>\n  {n < 0 && tab === \"Before\" && (<Text variant=\"muted\">two conditions</Text>)}\n</Col>",
+   "warnings": [],
+   "snapshot": "[Before]\nif (ok) {\n  return ${x} < 3;\n}\n(neg)\nTotal: -3 (check)\ntwo conditions\n[After]\nHe said \"done\"\nread: 12.5 ms\nwrite; sync: 28.5 ms\nDone: 0.3/1",
+   "steps": [
+    {
+     "action": "0.0:onChange",
+     "value": "After",
+     "snapshot": "[After]\nHe said \"done\"\nread: 12.5 ms\nwrite; sync: 28.5 ms\nDone: 0.3/1\n(neg)\nTotal: -3 (check)\n[Before]\nif (ok) {\n  return ${x} < 3;\n}\ntwo conditions"
+    }
+   ]
+  },
+  {
+   "name": "quoted prop is plain text",
+   "source": "<Metric label=\"Path\" value=\"{home}/$x, 1,234\" />",
+   "warnings": [],
+   "snapshot": "Path: {home}/$x, 1,234",
+   "steps": []
+  },
+  {
+   "name": "entities",
+   "source": "<Text>a &lt; b &amp;&amp; c</Text>",
+   "warnings": [],
+   "snapshot": "a < b && c",
+   "steps": []
+  },
+  {
+   "name": "less-than sign in text",
+   "source": "<Text>latency < 5ms and p95 <10</Text>",
+   "warnings": [],
+   "snapshot": "latency < 5ms and p95 <10",
+   "steps": []
+  },
+  {
+   "name": "text lines join with one space",
+   "source": "<Text>\n  one\n  two\n</Text>",
+   "warnings": [],
+   "snapshot": "one two",
+   "steps": []
+  },
+  {
+   "name": "division by zero is n/a",
+   "source": "const [n, setN] = useState(2)\n<Col>\n<Slider label=\"n\" value={n} min={0} max={4} onChange={setN} />\n<Text>{10 / n} USD</Text>\n</Col>",
+   "warnings": [],
+   "snapshot": "n: 2 (0 to 4)\n5 USD",
+   "steps": [
+    {
+     "action": "0.0:onChange",
+     "value": 0,
+     "snapshot": "n: 0 (0 to 4)\nn/a USD"
+    }
+   ]
+  },
+  {
+   "name": "n/a in a condition is false",
+   "source": "const [n, setN] = useState(2)\n<Col><Text>x</Text>{0 / 0 > 1 && <Text>never</Text>}{n > 1 ? <Text>yes</Text> : <Text>no</Text>}</Col>",
+   "warnings": [],
+   "snapshot": "x\nyes",
+   "steps": []
+  },
+  {
+   "name": "different types are not equal",
+   "source": "const [n, setN] = useState(2)\n<Text>{n === \"2\" ? \"same\" : \"other\"}{n + \"2\"}</Text>",
+   "warnings": [],
+   "snapshot": "other22",
+   "steps": []
+  },
+  {
+   "name": "a declaration ends at the line end",
+   "source": "const [n, setN] = useState(2)\nconst t = n * 5\n<Text>{t}</Text>",
+   "warnings": [],
+   "snapshot": "10",
+   "steps": []
+  },
+  {
+   "name": "set two states from old values",
+   "source": "const [a, setA] = useState(1)\nconst [b, setB] = useState(2)\n<Col><Button label=\"swap\" onClick={() => { setA(b); setB(a); }} /><Text>{a}/{b}</Text></Col>",
+   "warnings": [],
+   "snapshot": "1/2",
+   "steps": [
+    {
+     "action": "0.0:onClick",
+     "snapshot": "2/1"
+    }
+   ]
+  },
+  {
+   "name": "setter with the old value",
+   "source": "const [n, setN] = useState(2)\n<Col><Button label=\"+\" onClick={() => setN(p => p + 1)} /><Text>{n}</Text></Col>",
+   "warnings": [],
+   "snapshot": "2",
+   "steps": [
+    {
+     "action": "0.0:onClick",
+     "snapshot": "3"
+    },
+    {
+     "action": "0.0:onClick",
+     "snapshot": "4"
+    }
+   ]
+  },
+  {
+   "name": "slider callback with a parameter",
+   "source": "const [n, setN] = useState(2)\n<Slider label=\"n\" value={n} min={0} max={9} onChange={(v) => setN(v * 2)} />",
+   "warnings": [],
+   "snapshot": "n: 2 (0 to 9)",
+   "steps": [
+    {
+     "action": "0:onChange",
+     "value": 3,
+     "snapshot": "n: 6 (0 to 9)"
+    }
+   ]
+  },
+  {
+   "name": "n/a does not replace a state",
+   "source": "const [n, setN] = useState(2)\n<Col><Button label=\"x\" onClick={() => setN(1 / 0)} /><Text>{n}</Text></Col>",
+   "warnings": [],
+   "snapshot": "2",
+   "steps": [
+    {
+     "action": "0.0:onClick",
+     "snapshot": "2"
+    }
+   ]
+  },
+  {
+   "name": "list and index",
+   "source": "const names = [\"a\", \"b\"]\nconst [i, setI] = useState(1)\n<Text>{names[i]} of {names.length}, {names[5]}</Text>",
+   "warnings": [],
+   "snapshot": "b of 2, n/a",
+   "steps": []
+  },
+  {
+   "name": "short row",
+   "source": "<Table columns={[\"A\", \"B\"]}><Tr cells={[\"x\"]} /></Table>",
+   "warnings": [],
+   "snapshot": "A | B\nx",
+   "steps": []
+  },
+  {
+   "name": "101 rows",
+   "source": "<Table columns={[\"A\"]}><Tr cells={[\"r\"]} /><Tr cells={[\"r\"]} /><Tr cells={[\"r\"]} /><Tr cells={[\"r\"]} /><Tr cells={[\"r\"]} /><Tr cells={[\"r\"]} /><Tr cells={[\"r\"]} /><Tr cells={[\"r\"]} /><Tr cells={[\"r\"]} /><Tr cells={[\"r\"]} /><Tr cells={[\"r\"]} /><Tr cells={[\"r\"]} /><Tr cells={[\"r\"]} /><Tr cells={[\"r\"]} /><Tr cells={[\"r\"]} /><Tr cells={[\"r\"]} /><Tr cells={[\"r\"]} /><Tr cells={[\"r\"]} /><Tr cells={[\"r\"]} /><Tr cells={[\"r\"]} /><Tr cells={[\"r\"]} /><Tr cells={[\"r\"]} /><Tr cells={[\"r\"]} /><Tr cells={[\"r\"]} /><Tr cells={[\"r\"]} /><Tr cells={[\"r\"]} /><Tr cells={[\"r\"]} /><Tr cells={[\"r\"]} /><Tr cells={[\"r\"]} /><Tr cells={[\"r\"]} /><Tr cells={[\"r\"]} /><Tr cells={[\"r\"]} /><Tr cells={[\"r\"]} /><Tr cells={[\"r\"]} /><Tr cells={[\"r\"]} /><Tr cells={[\"r\"]} /><Tr cells={[\"r\"]} /><Tr cells={[\"r\"]} /><Tr cells={[\"r\"]} /><Tr cells={[\"r\"]} /><Tr cells={[\"r\"]} /><Tr cells={[\"r\"]} /><Tr cells={[\"r\"]} /><Tr cells={[\"r\"]} /><Tr cells={[\"r\"]} /><Tr cells={[\"r\"]} /><Tr cells={[\"r\"]} /><Tr cells={[\"r\"]} /><Tr cells={[\"r\"]} /><Tr cells={[\"r\"]} /><Tr cells={[\"r\"]} /><Tr cells={[\"r\"]} /><Tr cells={[\"r\"]} /><Tr cells={[\"r\"]} /><Tr cells={[\"r\"]} /><Tr cells={[\"r\"]} /><Tr cells={[\"r\"]} /><Tr cells={[\"r\"]} /><Tr cells={[\"r\"]} /><Tr cells={[\"r\"]} /><Tr cells={[\"r\"]} /><Tr cells={[\"r\"]} /><Tr cells={[\"r\"]} /><Tr cells={[\"r\"]} /><Tr cells={[\"r\"]} /><Tr cells={[\"r\"]} /><Tr cells={[\"r\"]} /><Tr cells={[\"r\"]} /><Tr cells={[\"r\"]} /><Tr cells={[\"r\"]} /><Tr cells={[\"r\"]} /><Tr cells={[\"r\"]} /><Tr cells={[\"r\"]} /><Tr cells={[\"r\"]} /><Tr cells={[\"r\"]} /><Tr cells={[\"r\"]} /><Tr cells={[\"r\"]} /><Tr cells={[\"r\"]} /><Tr cells={[\"r\"]} /><Tr cells={[\"r\"]} /><Tr cells={[\"r\"]} /><Tr cells={[\"r\"]} /><Tr cells={[\"r\"]} /><Tr cells={[\"r\"]} /><Tr cells={[\"r\"]} /><Tr cells={[\"r\"]} /><Tr cells={[\"r\"]} /><Tr cells={[\"r\"]} /><Tr cells={[\"r\"]} /><Tr cells={[\"r\"]} /><Tr cells={[\"r\"]} /><Tr cells={[\"r\"]} /><Tr cells={[\"r\"]} /><Tr cells={[\"r\"]} /><Tr cells={[\"r\"]} /><Tr cells={[\"r\"]} /><Tr cells={[\"r\"]} /><Tr cells={[\"r\"]} /><Tr cells={[\"r\"]} /><Tr cells={[\"r\"]} /><Tr cells={[\"r\"]} /></Table>",
+   "warnings": [],
+   "snapshot": "A\nr\nr\nr\nr\nr\nr\nr\nr\nr\nr\nr\nr\nr\nr\nr\nr\nr\nr\nr\nr\nr\nr\nr\nr\nr\nr\nr\nr\nr\nr\nr\nr\nr\nr\nr\nr\nr\nr\nr\nr\nr\nr\nr\nr\nr\nr\nr\nr\nr\nr\nr\nr\nr\nr\nr\nr\nr\nr\nr\nr\nr\nr\nr\nr\nr\nr\nr\nr\nr\nr\nr\nr\nr\nr\nr\nr\nr\nr\nr\nr\nr\nr\nr\nr\nr\nr\nr\nr\nr\nr\nr\nr\nr\nr\nr\nr\nr\nr\nr\nr\n+1 more rows",
+   "steps": []
+  },
+  {
+   "name": "unknown prop is a warning",
+   "source": "<Card title=\"x\" style=\"red\"><Badge label=\"b\" tone=\"purple\" /></Card>",
+   "warnings": [
+    "unknown-prop Card.style",
+    "bad-value Badge.tone"
+   ],
+   "snapshot": "x\n(b)",
+   "steps": []
+  },
+  {
+   "name": "comments",
+   "source": "// start\nconst [n, setN] = useState(2) // the number\n/* the view */\n<Text>{n}</Text>",
+   "warnings": [],
+   "snapshot": "2",
+   "steps": []
+  },
+  {
+   "name": "text growth stops",
+   "source": "const a = \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"\nconst b = a + a\n<Text>{b}</Text>",
+   "warnings": [],
+   "snapshot": "n/a",
+   "steps": []
+  }
+ ],
+ "errors": [
+  {
+   "name": "undeclared name",
+   "source": "<Metric label=\"Cost\" value={`${Math.round(count * 12)} USD`} />",
+   "code": "unknown-name",
+   "line": 1
+  },
+  {
+   "name": "bare round()",
+   "source": "const [n, setN] = useState(2)\n<Text>{round(n)}</Text>",
+   "code": "unsupported",
+   "line": 2
+  },
+  {
+   "name": "map",
+   "source": "const [a, setA] = useState([\"x\"])\n<Table columns={[\"A\"]}>{a.map(i => <Tr cells={[i]} />)}</Table>",
+   "code": "unsupported",
+   "line": 2
+  },
+  {
+   "name": "string cells",
+   "source": "<Table columns={[\"A\",\"B\"]}><Tr cells=\"Disk,1,234 USD\" /></Table>",
+   "code": "bad-prop",
+   "line": 1
+  },
+  {
+   "name": "string number",
+   "source": "const [n, setN] = useState(2)\n<Slider label=\"n\" value={n} min=\"1\" max={3} onChange={setN} />",
+   "code": "bad-prop",
+   "line": 2
+  },
+  {
+   "name": "unknown tag",
+   "source": "<Card><div>hi</div></Card>",
+   "code": "unknown-component",
+   "line": 1
+  },
+  {
+   "name": "no tag",
+   "source": "Just words",
+   "code": "unsupported",
+   "line": 1
+  },
+  {
+   "name": "wrong close",
+   "source": "<Card><Row></Card></Row>",
+   "code": "syntax",
+   "line": 1
+  },
+  {
+   "name": "fetch",
+   "source": "<Text>{fetch(\"https://x\")}</Text>",
+   "code": "unsupported",
+   "line": 1
+  },
+  {
+   "name": "constructor",
+   "source": "const [n, setN] = useState(2)\n<Text>{n.constructor(\"return 1\")()}</Text>",
+   "code": "unsupported",
+   "line": 2
+  },
+  {
+   "name": "__proto__ tag",
+   "source": "<__proto__ />",
+   "code": "unknown-component",
+   "line": 1
+  },
+  {
+   "name": "cut",
+   "source": "<Card title=\"x\"><Text>half",
+   "code": "unexpected-end",
+   "line": 1
+  },
+  {
+   "name": "missing prop",
+   "source": "<Metric label=\"x\" />",
+   "code": "missing-prop",
+   "line": 1
+  },
+  {
+   "name": "unknown setter",
+   "source": "<Button label=\"x\" onClick={() => setX(1)} />",
+   "code": "unknown-name",
+   "line": 1
+  },
+  {
+   "name": "late state",
+   "source": "<Card />\nconst [n, setN] = useState(1)",
+   "code": "unsupported",
+   "line": 2
+  },
+  {
+   "name": "state from state",
+   "source": "const [a, setA] = useState(1)\nconst [b, setB] = useState(a)\n<Card />",
+   "code": "not-constant",
+   "line": 2
+  },
+  {
+   "name": "event object",
+   "source": "const [n, setN] = useState(1)\n<Slider label=\"n\" value={n} min={0} max={3} onChange={(e) => setN(Number(e.target.value))} />",
+   "code": "unsupported",
+   "line": 2
+  },
+  {
+   "name": "extra cell",
+   "source": "<Table columns={[\"A\",\"B\"]}><Tr cells={[\"Disk\",\"1\",\"234\"]} /></Table>",
+   "code": "bad-prop",
+   "line": 1
+  },
+  {
+   "name": "button setter",
+   "source": "const [n, setN] = useState(1)\n<Button label=\"x\" onClick={setN} />",
+   "code": "bad-prop",
+   "line": 2
+  },
+  {
+   "name": "flat items",
+   "source": "<BarChart items={[\"a\", 1]} />",
+   "code": "bad-prop",
+   "line": 1
+  },
+  {
+   "name": "duplicate",
+   "source": "const [n, setN] = useState(1)\nconst n = 2\n<Card />",
+   "code": "duplicate-name",
+   "line": 2
+  },
+  {
+   "name": "nine tabs",
+   "source": "const [t, setT] = useState(\"1\")\n<Tabs value={t} options={[\"1\",\"2\",\"3\",\"4\",\"5\",\"6\",\"7\",\"8\",\"9\"]} onChange={setT} />",
+   "code": "too-large",
+   "line": 2
+  },
+  {
+   "name": "wrapper",
+   "source": "export default function App() {\n  return <Card />;\n}",
+   "code": "unsupported",
+   "line": 1
+  },
+  {
+   "name": "fragment",
+   "source": "<><Card /></>",
+   "code": "unsupported",
+   "line": 1
+  },
+  {
+   "name": "row outside a table",
+   "source": "<Card><Tr cells={[\"x\"]} /></Card>",
+   "code": "bad-child",
+   "line": 1
+  },
+  {
+   "name": "text in a badge",
+   "source": "<Badge label=\"x\">text</Badge>",
+   "code": "bad-child",
+   "line": 1
+  },
+  {
+   "name": "only a state",
+   "source": "const [n, setN] = useState(1)",
+   "code": "empty",
+   "line": 1
+  },
+  {
+   "name": "deep expr",
+   "source": "<Text>{((((((((((((((((((((((((((((((((((((((((1))))))))))))))))))))))))))))))))))))))))}</Text>",
+   "code": "too-large",
+   "line": 1
+  }
+ ],
+ "numbers": [
+  {
+   "x": 0,
+   "text": "0",
+   "round": "0",
+   "toFixed0": "0",
+   "toFixed2": "0.00",
+   "toLocaleString": "0"
+  },
+  {
+   "x": 0.5,
+   "text": "0.5",
+   "round": "1",
+   "toFixed0": "1",
+   "toFixed2": "0.50",
+   "toLocaleString": "0.5"
+  },
+  {
+   "x": 1.5,
+   "text": "1.5",
+   "round": "2",
+   "toFixed0": "2",
+   "toFixed2": "1.50",
+   "toLocaleString": "1.5"
+  },
+  {
+   "x": 2.5,
+   "text": "2.5",
+   "round": "3",
+   "toFixed0": "3",
+   "toFixed2": "2.50",
+   "toLocaleString": "2.5"
+  },
+  {
+   "x": -2.5,
+   "text": "-2.5",
+   "round": "-2",
+   "toFixed0": "-3",
+   "toFixed2": "-2.50",
+   "toLocaleString": "-2.5"
+  },
+  {
+   "x": -0.4,
+   "text": "-0.4",
+   "round": "0",
+   "toFixed0": "0",
+   "toFixed2": "-0.40",
+   "toLocaleString": "-0.4"
+  },
+  {
+   "x": 0.49999999999999994,
+   "text": "0.5",
+   "round": "0",
+   "toFixed0": "0",
+   "toFixed2": "0.50",
+   "toLocaleString": "0.5"
+  },
+  {
+   "x": 1.005,
+   "text": "1.005",
+   "round": "1",
+   "toFixed0": "1",
+   "toFixed2": "1.00",
+   "toLocaleString": "1.005"
+  },
+  {
+   "x": 0.30000000000000004,
+   "text": "0.3",
+   "round": "0",
+   "toFixed0": "0",
+   "toFixed2": "0.30",
+   "toLocaleString": "0.3"
+  },
+  {
+   "x": 0.3333333333333333,
+   "text": "0.333333333333",
+   "round": "0",
+   "toFixed0": "0",
+   "toFixed2": "0.33",
+   "toLocaleString": "0.333"
+  },
+  {
+   "x": 1234567.891,
+   "text": "1234567.891",
+   "round": "1234568",
+   "toFixed0": "1234568",
+   "toFixed2": "1234567.89",
+   "toLocaleString": "1,234,567.891"
+  },
+  {
+   "x": 123456789012345,
+   "text": "123456789012345",
+   "round": "123456789012345",
+   "toFixed0": "123456789012345",
+   "toFixed2": "123456789012345.00",
+   "toLocaleString": "123,456,789,012,345"
+  },
+  {
+   "x": 9007199254740991,
+   "text": "9007199254740991",
+   "round": "9007199254740991",
+   "toFixed0": "9007199254740991",
+   "toFixed2": "9007199254740991.00",
+   "toLocaleString": "9,007,199,254,740,991"
+  },
+  {
+   "x": 18446744073709552000,
+   "text": "1.84467e19",
+   "round": "1.84467e19",
+   "toFixed0": "1.84467e19",
+   "toFixed2": "1.84467e19",
+   "toLocaleString": "1.84467e19"
+  },
+  {
+   "x": 1e+21,
+   "text": "1e21",
+   "round": "1e21",
+   "toFixed0": "1e21",
+   "toFixed2": "1e21",
+   "toLocaleString": "1e21"
+  },
+  {
+   "x": 2.5e-7,
+   "text": "2.5e-7",
+   "round": "0",
+   "toFixed0": "0",
+   "toFixed2": "0.00",
+   "toLocaleString": "0"
+  },
+  {
+   "x": -1234.5,
+   "text": "-1234.5",
+   "round": "-1234",
+   "toFixed0": "-1235",
+   "toFixed2": "-1234.50",
+   "toLocaleString": "-1,234.5"
+  }
+ ]
+}

@@ -2857,58 +2857,203 @@ describe.skipIf(!chrome || !built)("webview: P1 images, insertMention, saveAll, 
     expect((out.afterPaste as { size: number }).size).toBeLessThan(2_100_000);
   });
 
-  it("renders streaming iui blocks interactively, preserves state across chunks, and toggles source (X18)", () => {
+  it("keeps slider DOM identity and focus across input events and streaming draws, hides stage on Source, and copies snapshot (X18)", () => {
     const part1 = [
       "Intro text.",
       "",
       "```iui",
-      "const [count, setCount] = useState(3)",
-      '<Card title="Counter">',
-      '  <Metric label="Count" value="{count}" />',
-      '  <Button label="+1" onClick={() => setCount(count + 1)} />',
+      "const [n, setN] = useState(3)",
+      '<Card title="Sizing">',
+      '  <Slider label="Workers" value={n} min={1} max={16} onChange={setN} />',
+      '  <Metric label="Capacity" value={`${n * 10} req/s`} />',
     ].join("\n");
     const part2 = [
       "",
-      '  <Table columns="Item,Total">',
-      '    <Tr cells="Doubled,{count * 2}" />',
+      '  <Table columns={["Item", "Total"]}>',
+      '    <Tr cells={["Doubled", `${n * 2}`]} />',
       "  </Table>",
       "</Card>",
       "```",
+      "",
+      "After text.",
     ].join("\n");
+    const part3 = "\n\nMore trailing text.";
     const out = run(
       `${state}
       state({});
       host({ type: "agentText", messageId: "m1", text: ${lit(part1)} });
-      host({ type: "turnEnd" });
-      const beforeClick = document.querySelector(".iui-metric-val")?.textContent;
-      document.querySelector(".iui-btn")?.click();
-      const afterClick = document.querySelector(".iui-metric-val")?.textContent;
+      const block = document.querySelector(".iui-block");
+      const toolbarLabel = document.querySelector(".iui-toolbar-label")?.textContent;
+      const slider = document.querySelector(".iui-slider input[type=range]");
+      const beforeInput = document.querySelector(".iui-metric-val")?.textContent;
+      slider.focus();
+      slider.value = "8";
+      slider.dispatchEvent(new Event("input", { bubbles: true }));
+      const afterFirstInput = {
+        metric: document.querySelector(".iui-metric-val")?.textContent,
+        sameSlider: document.querySelector(".iui-slider input[type=range]") === slider,
+        keptFocus: document.activeElement === slider,
+      };
+      slider.value = "12";
+      slider.dispatchEvent(new Event("input", { bubbles: true }));
+      const afterSecondInput = {
+        metric: document.querySelector(".iui-metric-val")?.textContent,
+        sameSlider: document.querySelector(".iui-slider input[type=range]") === slider,
+        keptFocus: document.activeElement === slider,
+      };
       host({ type: "agentText", messageId: "m1", text: ${lit(part2)} });
+      setTimeout(() => {
+        const afterPart2 = {
+          sameBlock: document.querySelector(".iui-block") === block,
+          sameSlider: document.querySelector(".iui-slider input[type=range]") === slider,
+          keptFocus: document.activeElement === slider,
+          sliderValue: slider.value,
+          metric: document.querySelector(".iui-metric-val")?.textContent,
+          cells: [...document.querySelectorAll(".iui-table td")].map((td) => td.textContent),
+        };
+        host({ type: "agentText", messageId: "m1", text: ${lit(part3)} });
+        setTimeout(() => {
+          host({ type: "turnEnd" });
+          const afterTurnEnd = {
+            sameBlock: document.querySelector(".iui-block") === block,
+            sameSlider: document.querySelector(".iui-slider input[type=range]") === slider,
+            keptFocus: document.activeElement === slider,
+            sliderValue: slider.value,
+            copyText: document.querySelector(".msg.agent .msg-copy")?.dataset.copy ?? "",
+          };
+          const toggle = document.querySelector(".iui-source-toggle");
+          toggle?.click();
+          const stageDisplay = getComputedStyle(document.querySelector(".iui-stage")).display;
+          const sourceDisplay = getComputedStyle(document.querySelector(".iui-source")).display;
+          const toggleTextAfter = toggle?.textContent;
+          document.getElementById("result").textContent = JSON.stringify({
+            ok: true,
+            toolbarLabel,
+            beforeInput,
+            afterFirstInput,
+            afterSecondInput,
+            afterPart2,
+            afterTurnEnd,
+            stageDisplay,
+            sourceDisplay,
+            toggleTextAfter,
+          });
+        }, 200);
+      }, 200);`,
+    );
+    expect(out).toMatchObject({
+      ok: true,
+      toolbarLabel: "Interactive view · changes only this view",
+      beforeInput: "30 req/s",
+      afterFirstInput: { metric: "80 req/s", sameSlider: true, keptFocus: true },
+      afterSecondInput: { metric: "120 req/s", sameSlider: true, keptFocus: true },
+      afterPart2: {
+        sameBlock: true,
+        sameSlider: true,
+        keptFocus: true,
+        sliderValue: "12",
+        metric: "120 req/s",
+        cells: ["Doubled", "24"],
+      },
+      afterTurnEnd: {
+        sameBlock: true,
+        sameSlider: true,
+        keptFocus: true,
+        sliderValue: "12",
+      },
+      stageDisplay: "none",
+      toggleTextAfter: "Preview",
+    });
+    expect(out.sourceDisplay).not.toBe("none");
+    const copyText = (out.afterTurnEnd as { copyText: string }).copyText;
+    expect(copyText).toContain("Capacity: 120 req/s");
+    expect(copyText).toContain("Workers: 12 (1 to 16)");
+    expect(copyText).toContain("After text.");
+    expect(copyText).not.toContain("```iui");
+  });
+
+  it("renders iui inside a list with accessible Tabs, shows error on a stopped unclosed fence, and ignores user iui fences (X18)", () => {
+    const listMd = [
+      "- Summary:",
+      "",
+      "  ```iui",
+      '  const [tab, setTab] = useState("A")',
+      "  <Card>",
+      '    <Tabs options={["A", "B"]} value={tab} onChange={setTab} />',
+      '    {tab === "A" && <Text>Alpha view</Text>}',
+      '    {tab === "B" && <Text>Beta view</Text>}',
+      "  </Card>",
+      "  ```",
+    ].join("\n");
+    const unclosedMd = [
+      "Stopped midway:",
+      "",
+      "```iui",
+      "const [n, setN] = useState(5)",
+      '<Card title="Partial">',
+      '  <Metric label="N" value={`${n}`} />',
+    ].join("\n");
+    const userIui = "```iui\n<Card><Text>Not interactive</Text></Card>\n```";
+    const out = run(
+      `${state}
+      state({});
+      host({ type: "userMessage", id: "u1", text: ${lit(userIui)} });
+      host({ type: "agentText", messageId: "m1", text: ${lit(listMd)} });
       host({ type: "turnEnd" });
-      const afterStreamMetric = document.querySelector(".iui-metric-val")?.textContent;
-      const afterStreamCell = [...document.querySelectorAll(".iui-table td")].map((td) => td.textContent);
-      const toggle = document.querySelector(".iui-source-toggle");
-      toggle?.click();
-      const sourceHiddenAfterToggle = document.querySelector(".iui-source")?.hidden;
-      const stageHiddenAfterToggle = document.querySelector(".iui-stage")?.hidden;
+      const userIuiBlocks = document.querySelectorAll(".msg.user .iui-block").length;
+      const inList = Boolean(document.querySelector(".msg.agent li .iui-block"));
+      const tabButtons = [...document.querySelectorAll(".msg.agent li .iui-tab")];
+      const roles = tabButtons.map((b) => b.getAttribute("role"));
+      const pressedBefore = tabButtons.map((b) => b.getAttribute("aria-pressed"));
+      const textBefore = document.querySelector(".msg.agent li .iui-text")?.textContent;
+      tabButtons[1]?.click();
+      const pressedAfter = [...document.querySelectorAll(".msg.agent li .iui-tab")].map((b) => b.getAttribute("aria-pressed"));
+      const textAfter = document.querySelector(".msg.agent li .iui-text")?.textContent;
+
+      host({ type: "agentText", messageId: "m2", text: ${lit(unclosedMd)} });
+      const m2 = document.querySelectorAll(".msg.agent")[1];
+      const streamingErrorHidden = m2.querySelector(".iui-error")?.hidden;
+      const streamingMetric = m2.querySelector(".iui-metric-val")?.textContent;
+      host({ type: "turnEnd" });
+      const stoppedErrorText = m2.querySelector(".iui-error")?.textContent;
+      const stoppedErrorHidden = m2.querySelector(".iui-error")?.hidden;
+      const stoppedStageDisplay = getComputedStyle(m2.querySelector(".iui-stage")).display;
+      const stoppedSourceDisplay = getComputedStyle(m2.querySelector(".iui-source")).display;
+      const stoppedSourceText = m2.querySelector(".iui-source code")?.textContent;
       window.__result = {
-        beforeClick,
-        afterClick,
-        afterStreamMetric,
-        afterStreamCell,
-        sourceHiddenAfterToggle,
-        stageHiddenAfterToggle,
+        userIuiBlocks,
+        inList,
+        roles,
+        pressedBefore,
+        textBefore,
+        pressedAfter,
+        textAfter,
+        streamingErrorHidden,
+        streamingMetric,
+        stoppedErrorText,
+        stoppedErrorHidden,
+        stoppedStageDisplay,
+        stoppedSourceDisplay,
+        stoppedSourceText,
       };`,
     );
     expect(out).toMatchObject({
       ok: true,
-      beforeClick: "3",
-      afterClick: "4",
-      afterStreamMetric: "4",
-      afterStreamCell: ["Doubled", "8"],
-      sourceHiddenAfterToggle: false,
-      stageHiddenAfterToggle: true,
+      userIuiBlocks: 0,
+      inList: true,
+      roles: [null, null],
+      pressedBefore: ["true", "false"],
+      textBefore: "Alpha view",
+      pressedAfter: ["false", "true"],
+      textAfter: "Beta view",
+      streamingErrorHidden: true,
+      streamingMetric: "5",
+      stoppedErrorHidden: false,
+      stoppedStageDisplay: "none",
     });
+    expect(out.stoppedErrorText).toContain("This view cannot be drawn:");
+    expect(out.stoppedSourceDisplay).not.toBe("none");
+    expect(out.stoppedSourceText).toContain('const [n, setN] = useState(5)');
   });
 
   it("shows the page of an MCP tool in a frame, and hears only the agent's page", () => {

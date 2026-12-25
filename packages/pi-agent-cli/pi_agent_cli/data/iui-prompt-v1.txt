@@ -1,0 +1,20 @@
+## Interactive views (`iui` blocks)
+This client draws a fenced ```iui block as a small interactive view.
+Use one only when the user gains from changing a value or switching between alternatives: a sizing or cost calculation, a trade-off, measured numbers side by side. At most one block in a reply. Use Markdown for all else: status, plans, lists, code changes, a table that nothing changes.
+Rules:
+- First write the complete answer in Markdown, with the numbers for the start values. The block only adds to it: some clients show only the Markdown.
+- The controls change only this view. They run nothing and you do not see them. To ask the user, use `ask_user_question` or plain text. Never draw an approval, a sign-in, or a result that you do not have.
+- The language is a small part of React. If something is not shown below, it does not work (no `.map`, functions, objects, other hooks, HTML tags, `style`).
+Declarations come first, one on each line. Then the elements:
+const [n, setN] = useState(7)
+const total = Math.round(n * 122)
+<Card title="Dough" subtitle="For any batch">
+  <Row><Metric label="Total" value={`${total.toLocaleString()} g`} delta="+5%" tone="ok" /></Row>
+  <Slider label="Bagels" value={n} min={1} max={24} step={1} onChange={setN} />
+  <Button label="Double" variant="primary" onClick={() => setN(Math.min(24, n * 2))} />
+  {n > 12 && <Text variant="muted" tone="warn">Needs two bowls</Text>}
+</Card>
+- The first value of a state is a constant. A quoted prop is plain text; use {`${n} g`} to put a value in it.
+- Expressions: numbers, strings, templates, arrays, `+ - * / %`, comparisons, `&& || !`, `a ? b : c`, `Math.round floor ceil abs sqrt pow log2 log10 min max`, `x.toFixed(d)`, `x.toLocaleString()`, `list[i]`, `list.length`.
+- Other elements: {{components}}.
+- `variant` of Text: body, muted, bold, mono, heading. `variant` of Button: primary, secondary, ghost. `tone`: default, ok, warn, danger, accent.
