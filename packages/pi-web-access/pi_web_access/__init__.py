@@ -1,7 +1,7 @@
 """pi-web-access — Web search and URL fetching extension for pi-python.
 
 Provides two tools:
-  - ``web_search`` — Search the web via Brave, Tavily, or SearXNG
+  - ``web_search`` — Search the web via Brave, Tavily, SearXNG, or Ateve
   - ``fetch_url`` — Fetch and extract text from a URL
 
 Install: ``pip install pi-web-access-py``
@@ -10,6 +10,7 @@ Configuration (environment variables):
   - ``BRAVE_API_KEY``  — Brave Search API key
   - ``TAVILY_API_KEY`` — Tavily Search API key
   - ``SEARXNG_URL``    — SearXNG instance URL
+  - ``ATEVE_API_KEY``  — Ateve Search API key
 """
 
 from __future__ import annotations

@@ -1252,3 +1252,271 @@ mark.match {
 .tool-check-failed .tool-check-mark {
   color: var(--vscode-errorForeground);
 }
+
+/* Intelligent UI (`iui` blocks, docs/specs/2026-12-24-intelligent-ui-design.md) */
+.iui-block {
+  margin: 8px 0;
+  border: 1px solid var(--vscode-contrastBorder, var(--vscode-panel-border, var(--vscode-widget-border, rgba(128, 128, 128, 0.25))));
+  border-radius: 8px;
+  background: var(--vscode-editor-background);
+  overflow: hidden;
+}
+.iui-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--vscode-contrastBorder, var(--vscode-panel-border, var(--vscode-widget-border, rgba(128, 128, 128, 0.2))));
+  background: var(--vscode-editorWidget-background, transparent);
+}
+.iui-toolbar-label {
+  font-size: 0.8em;
+  color: var(--vscode-descriptionForeground);
+  letter-spacing: 0.02em;
+}
+.iui-toolbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.iui-source-toggle {
+  font-size: 0.8em;
+  padding: 2px 7px;
+  background: transparent;
+  color: var(--vscode-descriptionForeground);
+  border: 1px solid var(--vscode-contrastBorder, var(--vscode-panel-border, var(--vscode-widget-border, transparent)));
+}
+.iui-source-toggle[hidden] {
+  display: none;
+}
+.iui-source-toggle:hover {
+  color: var(--vscode-foreground);
+  background: var(--vscode-toolbar-hoverBackground, rgba(128, 128, 128, 0.12));
+}
+.iui-error {
+  padding: 6px 12px;
+  font-size: 0.85em;
+  color: var(--vscode-errorForeground);
+  background: var(--vscode-inputValidation-errorBackground, transparent);
+  border-bottom: 1px solid var(--vscode-contrastBorder, var(--vscode-inputValidation-errorBorder, var(--vscode-panel-border, rgba(128, 128, 128, 0.2))));
+}
+.iui-error[hidden] {
+  display: none;
+}
+.iui-stage {
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.iui-stage[hidden] {
+  display: none;
+}
+.iui-streaming {
+  font-size: 0.85em;
+  color: var(--vscode-descriptionForeground);
+}
+.iui-source {
+  margin: 0;
+  border-radius: 0;
+  border: none;
+}
+.iui-source[hidden] {
+  display: none;
+}
+.iui-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.iui-card-title {
+  font-weight: 600;
+  color: var(--vscode-foreground);
+}
+.iui-card-sub {
+  font-size: 0.85em;
+  color: var(--vscode-descriptionForeground);
+  margin-top: -4px;
+}
+.iui-card-body,
+.iui-col {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.iui-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.iui-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 8px;
+}
+.iui-variant-heading {
+  font-weight: 600;
+  font-size: 1.05em;
+}
+.iui-variant-muted {
+  font-size: 0.85em;
+  color: var(--vscode-descriptionForeground);
+}
+.iui-metric {
+  border: 1px solid var(--vscode-contrastBorder, var(--vscode-panel-border, var(--vscode-widget-border, rgba(128, 128, 128, 0.2))));
+  border-radius: 6px;
+  padding: 6px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.iui-metric-label,
+.iui-metric-delta {
+  font-size: 0.82em;
+  color: var(--vscode-descriptionForeground);
+}
+.iui-metric-val {
+  font-size: 1.15em;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.iui-tone-ok { color: var(--vscode-charts-green, var(--vscode-testing-iconPassed, inherit)); }
+.iui-tone-warn { color: var(--vscode-charts-orange, var(--vscode-editorWarning-foreground, inherit)); }
+.iui-tone-danger { color: var(--vscode-charts-red, var(--vscode-errorForeground, inherit)); }
+.iui-tone-accent { color: var(--vscode-textLink-foreground, inherit); }
+.iui-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.82em;
+  border: 1px solid var(--vscode-contrastBorder, var(--vscode-panel-border, var(--vscode-widget-border, rgba(128, 128, 128, 0.25))));
+  background: var(--vscode-badge-background, transparent);
+}
+.iui-btn {
+  padding: 3px 9px;
+  font-size: 0.85em;
+  background: var(--vscode-button-secondaryBackground);
+  color: var(--vscode-button-secondaryForeground);
+  border: 1px solid var(--vscode-contrastBorder, transparent);
+}
+.iui-btn:hover {
+  background: var(--vscode-button-secondaryHoverBackground);
+}
+.iui-btn-primary {
+  background: var(--vscode-button-background);
+  color: var(--vscode-button-foreground);
+}
+.iui-btn-primary:hover {
+  background: var(--vscode-button-hoverBackground);
+}
+.iui-btn-ghost {
+  background: transparent;
+  color: var(--vscode-descriptionForeground);
+  border-color: var(--vscode-contrastBorder, var(--vscode-panel-border, var(--vscode-widget-border, transparent)));
+}
+.iui-slider {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.iui-slider-head {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.85em;
+}
+.iui-slider-label {
+  color: var(--vscode-descriptionForeground);
+}
+.iui-slider-val,
+.iui-mono {
+  font-family: var(--zy-mono);
+  font-variant-numeric: tabular-nums;
+}
+.iui-slider input[type="range"] {
+  width: 100%;
+  accent-color: var(--vscode-button-background);
+}
+.iui-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--vscode-contrastBorder, var(--vscode-panel-border, var(--vscode-widget-border, rgba(128, 128, 128, 0.2))));
+}
+.iui-tab {
+  font-size: 0.85em;
+  padding: 3px 9px;
+  background: transparent;
+  color: var(--vscode-descriptionForeground);
+  border: 1px solid var(--vscode-contrastBorder, var(--vscode-panel-border, var(--vscode-widget-border, transparent)));
+}
+.iui-tab.is-active {
+  background: var(--vscode-button-background);
+  color: var(--vscode-button-foreground);
+  border-color: var(--vscode-contrastBorder, var(--vscode-button-background));
+}
+.iui-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.iui-progress-head {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.85em;
+  color: var(--vscode-descriptionForeground);
+}
+.iui-progress-track,
+.iui-bar-track {
+  height: 7px;
+  border-radius: 999px;
+  background: var(--vscode-scrollbarSlider-background, rgba(128, 128, 128, 0.2));
+  overflow: hidden;
+}
+.iui-progress-fill,
+.iui-bar-fill {
+  height: 100%;
+  background: var(--vscode-button-background);
+}
+.iui-bars {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.iui-bar-row {
+  display: grid;
+  grid-template-columns: minmax(70px, 120px) 1fr auto;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.85em;
+}
+.iui-bar-label {
+  color: var(--vscode-descriptionForeground);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.iui-bar-val {
+  font-family: var(--zy-mono);
+  font-variant-numeric: tabular-nums;
+}
+.iui-code {
+  margin: 0;
+  border: 1px solid var(--vscode-contrastBorder, var(--vscode-panel-border, var(--vscode-widget-border, rgba(128, 128, 128, 0.2))));
+  border-radius: 6px;
+}
+.iui-table-more {
+  margin-top: 4px;
+  font-size: 0.82em;
+  color: var(--vscode-descriptionForeground);
+}
+.iui-divider {
+  border: none;
+  border-top: 1px solid var(--vscode-contrastBorder, var(--vscode-panel-border, var(--vscode-widget-border, rgba(128, 128, 128, 0.25))));
+  margin: 4px 0;
+}
+
+

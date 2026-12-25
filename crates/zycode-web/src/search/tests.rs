@@ -124,6 +124,7 @@ fn endpoints(base: &str) -> Endpoints {
     Endpoints {
         brave: format!("{base}/res/v1/web/search"),
         tavily: format!("{base}/search"),
+        ateve: format!("{base}/v1/search"),
     }
 }
 
@@ -149,10 +150,18 @@ fn the_provider_is_detected_in_order() {
         detect_provider(&two),
         Some((Provider::Tavily, "tvly-key".to_string()))
     );
-    let one = pairs(&[("SEARXNG_URL", "http://localhost:8080")]);
+    let one = pairs(&[
+        ("SEARXNG_URL", "http://localhost:8080"),
+        ("ATEVE_API_KEY", "ateve-key"),
+    ]);
     assert_eq!(
         detect_provider(&one),
         Some((Provider::Searxng, "http://localhost:8080".to_string()))
+    );
+    let ateve_only = pairs(&[("ATEVE_API_KEY", " ateve-key ")]);
+    assert_eq!(
+        detect_provider(&ateve_only),
+        Some((Provider::Ateve, "ateve-key".to_string()))
     );
     assert_eq!(detect_provider(&[]), None);
 }
@@ -163,11 +172,22 @@ async fn without_a_provider_it_says_how_to_set_one() {
     let result = search(&tool, json!({"query": "test"})).await.unwrap();
     assert!(text_of(&result).starts_with("No search provider configured."));
     assert!(text_of(&result).contains("SEARXNG_URL     — SearXNG instance URL"));
+    assert!(text_of(&result).contains("ATEVE_API_KEY   — Ateve Search API key"));
     // A provider named without its variable is not configured either.
     let result = search(&tool, json!({"query": "test", "provider": "tavily"}))
         .await
         .unwrap();
     assert!(text_of(&result).starts_with("No search provider configured."));
+    // Explicit Ateve without ATEVE_API_KEY returns a targeted hint and never falls back.
+    let tool_with_brave =
+        WebSearchTool::with(vars(&[("BRAVE_API_KEY", "k")]), Endpoints::default());
+    let result = search(
+        &tool_with_brave,
+        json!({"query": "test", "provider": "ateve"}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(text_of(&result), "Set ATEVE_API_KEY to use Ateve search.");
 }
 
 #[tokio::test]
@@ -287,6 +307,76 @@ async fn searxng_is_asked_for_json_on_the_instance_given() {
         head.starts_with("GET /sx/search?q=q&format=json&pageno=1 HTTP/1.1\r\n"),
         "{head}"
     );
+}
+
+#[tokio::test]
+async fn ateve_is_sent_bearer_token_and_filters_unsafe_urls() {
+    let answer = json!({"results": [
+        {"title": "Bad", "url": "file:///etc/passwd", "snippet": "nope"},
+        {"title": "Creds", "url": "https://user:pass@example.org", "snippet": "nope"},
+        {"title": "Guide", "url": "https://example.org/", "snippet": "Example"},
+        {"title": "Extra", "url": "https://example.com/", "snippet": "Skipped"},
+    ]});
+    let (base, seen) = serve(json_response(&answer)).await;
+    let tool = WebSearchTool::with(
+        vars(&[("ATEVE_API_KEY", "fixture"), ("BRAVE_API_KEY", "other")]),
+        endpoints(&base),
+    );
+    let result = search(
+        &tool,
+        json!({"query": "docs", "provider": "ateve", "max_results": 1}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        text_of(&result),
+        "Search results for: docs\n\n1. Guide\n   https://example.org/\n   Example\n"
+    );
+    assert_eq!(result.details["provider"], "ateve");
+    assert_eq!(result.details["resultCount"], 1);
+    let request = seen.lock_ignore_poison()[0].clone();
+    let head_lower = request.head.to_lowercase();
+    assert!(
+        head_lower.starts_with("post /v1/search http/1.1\r\n"),
+        "{head_lower}"
+    );
+    assert!(
+        head_lower.contains("authorization: bearer fixture\r\n"),
+        "{head_lower}"
+    );
+    assert!(
+        head_lower.contains("user-agent: ateve-zycode/0.1.0\r\n"),
+        "{head_lower}"
+    );
+    let body: Value = serde_json::from_slice(&request.body).unwrap();
+    assert_eq!(body, json!({"query": "docs", "max_results": 1}));
+}
+
+#[tokio::test]
+async fn ateve_errors_hide_credentials() {
+    let (base, _) = serve(
+        b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 14\r\nConnection: close\r\n\r\nBearer fixture"
+            .to_vec(),
+    )
+    .await;
+    let tool = WebSearchTool::with(vars(&[("ATEVE_API_KEY", "fixture")]), endpoints(&base));
+    let result = search(&tool, json!({"query": "docs", "provider": "ateve"}))
+        .await
+        .unwrap();
+    assert_eq!(text_of(&result), "Ateve search failed (HTTP 401)");
+    assert!(!text_of(&result).contains("fixture"));
+
+    let (bad_base, _) = serve(
+        b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 14\r\nConnection: close\r\n\r\nBearer fixture"
+            .to_vec(),
+    )
+    .await;
+    let bad_tool = WebSearchTool::with(vars(&[("ATEVE_API_KEY", "fixture")]), endpoints(&bad_base));
+    let bad_result = search(&bad_tool, json!({"query": "docs", "provider": "ateve"}))
+        .await
+        .unwrap();
+    assert_eq!(text_of(&bad_result), "Invalid Ateve search response");
+    assert!(!text_of(&bad_result).contains("fixture"));
 }
 
 #[tokio::test]

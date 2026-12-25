@@ -238,15 +238,23 @@ SEARCH_ANSWERS: dict[str, Any] = {
         ]
     },
     "searxng": {"results": []},
+    "ateve": {
+        "results": [
+            {"title": "Ateve Result", "url": "https://ateve.example/docs", "snippet": "Snippet A"},
+            {"title": "", "url": "https://ateve.example/bare", "snippet": ""},
+            {"title": "Bad URL", "url": "javascript:alert(1)", "snippet": "ignored"},
+        ]
+    },
 }
 
 SEARCHES = [
     ("brave", "BRAVE_API_KEY", "k", {"query": "a b&c", "max_results": 3}),
     ("tavily", "TAVILY_API_KEY", "k", {"query": "q"}),
     ("searxng", "SEARXNG_URL", "http://searx.example", {"query": "nothing"}),
+    ("ateve", "ATEVE_API_KEY", "sk_test_key", {"query": "ateve docs", "max_results": 5}),
 ]
 
-PROVIDER_VARS = ("BRAVE_API_KEY", "TAVILY_API_KEY", "SEARXNG_URL")
+PROVIDER_VARS = ("BRAVE_API_KEY", "TAVILY_API_KEY", "SEARXNG_URL", "ATEVE_API_KEY")
 
 
 def _text(result: Any) -> str:

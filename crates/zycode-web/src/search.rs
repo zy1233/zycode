@@ -1,8 +1,8 @@
 //! `web_search` (`pi_web_access/web_search.py` and `providers/`): search the web with Brave,
-//! Tavily or SearXNG.
+//! Tavily, SearXNG or Ateve.
 //!
 //! The provider and its key come from the environment (`BRAVE_API_KEY`, `TAVILY_API_KEY`,
-//! `SEARXNG_URL`, in that order when the model names none). As in `pi-python`, the request
+//! `SEARXNG_URL`, `ATEVE_API_KEY`, in that order when the model names none). As in `pi-python`, the request
 //! follows the proxy of the environment, follows no redirect, and waits up to 30 seconds for
 //! each step.
 
@@ -29,14 +29,19 @@ pub const PROMPT_GUIDELINES: [&str; 2] = [
 
 pub const BRAVE_URL: &str = "https://api.search.brave.com/res/v1/web/search";
 pub const TAVILY_URL: &str = "https://api.tavily.com/search";
+pub const ATEVE_URL: &str = "https://api.ateve.ai/v1/search";
+const ATEVE_USER_AGENT: &str = "ateve-zycode/0.1.0";
+const ATEVE_MAX_QUERY_CHARS: usize = 2000;
+const ATEVE_MAX_RESULTS_CAP: usize = 100;
 
-const NO_PROVIDER: &str = "No search provider configured. Set one of these environment variables:\n  BRAVE_API_KEY   — Brave Search API key\n  TAVILY_API_KEY  — Tavily Search API key\n  SEARXNG_URL     — SearXNG instance URL (e.g. http://localhost:8080)";
+const NO_PROVIDER: &str = "No search provider configured. Set one of these environment variables:\n  BRAVE_API_KEY   — Brave Search API key\n  TAVILY_API_KEY  — Tavily Search API key\n  SEARXNG_URL     — SearXNG instance URL (e.g. http://localhost:8080)\n  ATEVE_API_KEY   — Ateve Search API key";
 
 /// Where the providers are. Tests point them at a local server.
 #[derive(Debug, Clone)]
 pub struct Endpoints {
     pub brave: String,
     pub tavily: String,
+    pub ateve: String,
 }
 
 impl Default for Endpoints {
@@ -44,6 +49,7 @@ impl Default for Endpoints {
         Self {
             brave: BRAVE_URL.into(),
             tavily: TAVILY_URL.into(),
+            ateve: ATEVE_URL.into(),
         }
     }
 }
@@ -53,6 +59,7 @@ pub enum Provider {
     Brave,
     Tavily,
     Searxng,
+    Ateve,
 }
 
 impl Provider {
@@ -61,6 +68,7 @@ impl Provider {
             Provider::Brave => "brave",
             Provider::Tavily => "tavily",
             Provider::Searxng => "searxng",
+            Provider::Ateve => "ateve",
         }
     }
 
@@ -69,13 +77,19 @@ impl Provider {
             Provider::Brave => "BRAVE_API_KEY",
             Provider::Tavily => "TAVILY_API_KEY",
             Provider::Searxng => "SEARXNG_URL",
+            Provider::Ateve => "ATEVE_API_KEY",
         }
     }
 
     fn named(name: &str) -> Option<Self> {
-        [Provider::Brave, Provider::Tavily, Provider::Searxng]
-            .into_iter()
-            .find(|p| p.name() == name)
+        [
+            Provider::Brave,
+            Provider::Tavily,
+            Provider::Searxng,
+            Provider::Ateve,
+        ]
+        .into_iter()
+        .find(|p| p.name() == name)
     }
 }
 
@@ -95,13 +109,25 @@ fn var(vars: &[(String, String)], name: &str) -> Option<String> {
 
 /// `_detect_provider`: the first provider whose variable is set and not empty.
 pub fn detect_provider(vars: &[(String, String)]) -> Option<(Provider, String)> {
-    [Provider::Brave, Provider::Tavily, Provider::Searxng]
-        .into_iter()
-        .find_map(|p| {
-            var(vars, p.variable())
-                .filter(|v| !v.is_empty())
-                .map(|v| (p, v))
-        })
+    [
+        Provider::Brave,
+        Provider::Tavily,
+        Provider::Searxng,
+        Provider::Ateve,
+    ]
+    .into_iter()
+    .find_map(|p| {
+        var(vars, p.variable())
+            .map(|v| {
+                if p == Provider::Ateve {
+                    v.trim().to_string()
+                } else {
+                    v
+                }
+            })
+            .filter(|v| !v.is_empty())
+            .map(|v| (p, v))
+    })
 }
 
 /// One result, its fields as the provider gave them.
@@ -197,6 +223,77 @@ pub fn brave_results(data: &Value, max_results: usize) -> Result<Vec<SearchResul
 /// Tavily and SearXNG: `data["results"]`, the snippet in `content`.
 pub fn content_results(data: &Value, max_results: usize) -> Result<Vec<SearchResult>, String> {
     results(get(data, "results")?, max_results, "content")
+}
+
+fn ateve_safe_url(value: &str) -> bool {
+    if value
+        .chars()
+        .any(|c| c.is_whitespace() || (c as u32) < 32 || c == '\\')
+    {
+        return false;
+    }
+    let Ok(parsed) = Url::parse(value) else {
+        return false;
+    };
+    matches!(parsed.scheme(), "http" | "https")
+        && parsed.host_str().is_some()
+        && parsed.username().is_empty()
+        && parsed.password().is_none()
+        && parsed.port() != Some(0)
+}
+
+/// Ateve: `data["results"]`, filtering unsafe URLs and redacting `api_key`.
+pub fn ateve_results(
+    data: &Value,
+    max_results: usize,
+    api_key: &str,
+) -> Result<Vec<SearchResult>, String> {
+    let Value::Object(map) = data else {
+        return Err("Invalid Ateve search response".into());
+    };
+    if map.get("error").is_some_and(py_truthy) {
+        return Err("Invalid Ateve search response".into());
+    }
+    let Some(Value::Array(hits)) = map.get("results") else {
+        return Err("Invalid Ateve search response".into());
+    };
+    let limit = max_results.clamp(1, ATEVE_MAX_RESULTS_CAP);
+    let mut out = Vec::new();
+    for hit in hits {
+        let Value::Object(obj) = hit else {
+            continue;
+        };
+        let Some(Value::String(url)) = obj.get("url") else {
+            continue;
+        };
+        if !ateve_safe_url(url) || (!api_key.is_empty() && url.contains(api_key)) {
+            continue;
+        }
+        let raw_title = match obj.get("title") {
+            Some(v) if py_truthy(v) => py_str(v),
+            _ => url.clone(),
+        };
+        let raw_snippet = match obj.get("snippet") {
+            Some(v) if py_truthy(v) => py_str(v),
+            _ => String::new(),
+        };
+        let redact = |s: String| {
+            if api_key.is_empty() {
+                s
+            } else {
+                s.replace(api_key, "[redacted]")
+            }
+        };
+        out.push(SearchResult {
+            title: Value::String(redact(raw_title)),
+            url: Value::String(url.clone()),
+            snippet: Value::String(redact(raw_snippet)),
+        });
+        if out.len() >= limit {
+            break;
+        }
+    }
+    Ok(out)
 }
 
 /// The text the model sees.
@@ -388,6 +485,44 @@ impl WebSearchTool {
                     .header("User-Agent", USER_AGENT);
                 content_results(&Self::json(request).await?, max_results)
             }
+            Provider::Ateve => {
+                let normalized: String = query.trim().chars().take(ATEVE_MAX_QUERY_CHARS).collect();
+                if normalized.is_empty() {
+                    return Ok(Vec::new());
+                }
+                let limit = max_results.clamp(1, ATEVE_MAX_RESULTS_CAP);
+                let key = credential.trim();
+                let request = client
+                    .post(&self.endpoints.ateve)
+                    .header("Authorization", format!("Bearer {key}"))
+                    .header("User-Agent", ATEVE_USER_AGENT)
+                    .json(&json!({
+                        "query": normalized,
+                        "max_results": limit,
+                    }));
+                let response = request
+                    .send()
+                    .await
+                    .map_err(|_| "Ateve search failed".to_string())?;
+                let status = response.status().as_u16();
+                if !(200..300).contains(&status) {
+                    return Err(format!("Ateve search failed (HTTP {status})"));
+                }
+                let encoding = response
+                    .headers()
+                    .get("content-encoding")
+                    .map(|v| String::from_utf8_lossy(v.as_bytes()).into_owned());
+                let stream = futures::StreamExt::boxed(futures::StreamExt::map(
+                    response.bytes_stream(),
+                    |chunk| chunk.map_err(|e| NetError::Failed(error_chain(&e))),
+                ));
+                let (body, _) = read_capped(stream, encoding.as_deref(), usize::MAX)
+                    .await
+                    .map_err(|_| "Ateve search failed".to_string())?;
+                let data: Value = serde_json::from_slice(&body)
+                    .map_err(|_| "Invalid Ateve search response".to_string())?;
+                ateve_results(&data, limit, key)
+            }
         }
     }
 }
@@ -423,7 +558,7 @@ impl AgentTool for WebSearchTool {
     }
 
     fn description(&self) -> &str {
-        "Search the web for real-time information using Brave, Tavily, or SearXNG"
+        "Search the web for real-time information using Brave, Tavily, SearXNG, or Ateve"
     }
 
     fn parameters(&self) -> Value {
@@ -433,7 +568,7 @@ impl AgentTool for WebSearchTool {
                 "query": {"type": "string", "description": "The search query"},
                 "provider": {
                     "type": ["string", "null"],
-                    "description": "Search provider: 'brave', 'tavily', or 'searxng'. Auto-detected if omitted.",
+                    "description": "Search provider: 'brave', 'tavily', 'searxng', or 'ateve'. Auto-detected if omitted.",
                 },
                 "max_results": {
                     "type": "integer",
@@ -486,10 +621,16 @@ impl AgentTool for WebSearchTool {
                 let Some(provider) = Provider::named(name) else {
                     return Ok(text(format!("Unknown provider: {name}")));
                 };
-                (
-                    Some(provider),
-                    var(&vars, provider.variable()).unwrap_or_default(),
-                )
+                let raw = var(&vars, provider.variable()).unwrap_or_default();
+                let cred = if provider == Provider::Ateve {
+                    raw.trim().to_string()
+                } else {
+                    raw
+                };
+                if provider == Provider::Ateve && cred.is_empty() {
+                    return Ok(text("Set ATEVE_API_KEY to use Ateve search."));
+                }
+                (Some(provider), cred)
             }
             None => match detect_provider(&vars) {
                 Some((provider, credential)) => (Some(provider), credential),
@@ -510,6 +651,7 @@ impl AgentTool for WebSearchTool {
                     "resultCount": results.len(),
                     "blocks": [results_table(&results)],
                 })),
+                Err(e) if provider == Provider::Ateve => text(e),
                 Err(e) => text(format!("Search failed ({}): {e}", provider.name())),
             },
         )

@@ -28,7 +28,7 @@ export type Block =
   /** `tight` is set for a paragraph in a tight list item: the webview adds no `<p>` for it. */
   | { t: "p"; inline: Inline[]; tight?: boolean }
   | { t: "heading"; level: HeadingLevel; inline: Inline[] }
-  | { t: "code"; lang: string; text: string }
+  | { t: "code"; lang: string; text: string; closed: boolean }
   | { t: "list"; ordered: boolean; start: number; items: Block[][] }
   | { t: "quote"; blocks: Block[] }
   | { t: "table"; align: (Align | undefined)[]; head: Inline[][]; rows: Inline[][][] }
@@ -123,11 +123,16 @@ function readBlocks(
         i = after(tokens, i, "heading_close");
         break;
       case "fence":
-        blocks.push({ t: "code", lang: token.info.trim().split(/\s+/, 1)[0] ?? "", text: withoutFinalNewline(token.content) });
+        blocks.push({
+          t: "code",
+          lang: token.info.trim().split(/\s+/, 1)[0] ?? "",
+          text: withoutFinalNewline(token.content),
+          closed: fenceIsClosed(token),
+        });
         i++;
         break;
       case "code_block":
-        blocks.push({ t: "code", lang: "", text: withoutFinalNewline(token.content) });
+        blocks.push({ t: "code", lang: "", text: withoutFinalNewline(token.content), closed: true });
         i++;
         break;
       case "hr":
@@ -261,6 +266,19 @@ function alignOf(token: Token): Align | undefined {
 
 function withoutFinalNewline(text: string): string {
   return text.endsWith("\n") ? text.slice(0, -1) : text;
+}
+
+/**
+ * In markdown-it, a fenced code token covers the opening line plus its content lines, and one more
+ * line when a closing fence line was present (spec section 8.2.1).
+ */
+function fenceIsClosed(token: Token): boolean {
+  if (!token.map) return false;
+  const contentLines =
+    token.content === ""
+      ? 0
+      : token.content.split("\n").length - (token.content.endsWith("\n") ? 1 : 0);
+  return token.map[1] - token.map[0] > contentLines + 1;
 }
 
 /** Marks nest only this deep. A deeper mark is dropped and its text stays, so a hostile text cannot make a deep DOM tree. */
