@@ -107,6 +107,9 @@ REFUSED_SUBAGENT_EDIT = (
 REFUSED_SWARM = (
     "Plan mode is on, and `swarm` writes code. Finish the plan and call `submit_plan` first."
 )
+REFUSED_REMEMBER = (
+    "Plan mode is on, so no note was saved. Call `remember` after the user approves the plan."
+)
 NOT_ON = (
     "Plan mode is not on, so there is no plan to approve. Go on with the work, or call "
     "`enter_plan` first."
@@ -201,6 +204,8 @@ def decide(call: PlanCall, context: PlanContext) -> PlanVerdict:
         return _decide_edit(call, context)
     if call.name == "swarm":
         return _refuse(REFUSED_SWARM)
+    if call.name == "remember":
+        return _refuse(REFUSED_REMEMBER)
     if call.harmless:
         return _RUN
     if call.name == "bash":

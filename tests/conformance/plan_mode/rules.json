@@ -1319,6 +1319,150 @@
    "expect": "refuse:swarm"
   },
   {
+   "name": "remember",
+   "args": {
+    "text": "t"
+   },
+   "base": "ask",
+   "pdd": false,
+   "harmless": true,
+   "subagent": false,
+   "allowed": [],
+   "expect": "refuse:remember"
+  },
+  {
+   "name": "remember",
+   "args": {
+    "text": "t"
+   },
+   "base": "auto",
+   "pdd": false,
+   "harmless": true,
+   "subagent": false,
+   "allowed": [],
+   "expect": "refuse:remember"
+  },
+  {
+   "name": "remember",
+   "args": {
+    "text": "t"
+   },
+   "base": "always-approve",
+   "pdd": false,
+   "harmless": true,
+   "subagent": false,
+   "allowed": [],
+   "expect": "refuse:remember"
+  },
+  {
+   "name": "remember",
+   "args": {
+    "text": "t"
+   },
+   "base": "ask",
+   "pdd": true,
+   "harmless": true,
+   "subagent": false,
+   "allowed": [],
+   "expect": "refuse:remember"
+  },
+  {
+   "name": "remember",
+   "args": {
+    "text": "t"
+   },
+   "base": "auto",
+   "pdd": true,
+   "harmless": true,
+   "subagent": false,
+   "allowed": [],
+   "expect": "refuse:remember"
+  },
+  {
+   "name": "remember",
+   "args": {
+    "text": "t"
+   },
+   "base": "always-approve",
+   "pdd": true,
+   "harmless": true,
+   "subagent": false,
+   "allowed": [],
+   "expect": "refuse:remember"
+  },
+  {
+   "name": "search_sessions",
+   "args": {
+    "query": "q"
+   },
+   "base": "ask",
+   "pdd": false,
+   "harmless": true,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
+   "name": "search_sessions",
+   "args": {
+    "query": "q"
+   },
+   "base": "auto",
+   "pdd": false,
+   "harmless": true,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
+   "name": "search_sessions",
+   "args": {
+    "query": "q"
+   },
+   "base": "always-approve",
+   "pdd": false,
+   "harmless": true,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
+   "name": "read_session",
+   "args": {
+    "query": "q"
+   },
+   "base": "ask",
+   "pdd": false,
+   "harmless": true,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
+   "name": "read_session",
+   "args": {
+    "query": "q"
+   },
+   "base": "auto",
+   "pdd": false,
+   "harmless": true,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
+   "name": "read_session",
+   "args": {
+    "query": "q"
+   },
+   "base": "always-approve",
+   "pdd": false,
+   "harmless": true,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
    "name": "task",
    "args": {},
    "base": "ask",

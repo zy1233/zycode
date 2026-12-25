@@ -71,6 +71,11 @@ pub const DEFAULT_PROTECTED_GLOBS: [&str; 7] = [
     ".github/workflows/*",
 ];
 
+/// The instruction files that every later session reads (folded names). A write to one asks, at
+/// any depth: a text from a web page or a file that lands there steers every session after this
+/// one. They are not in [`DEFAULT_PROTECTED_GLOBS`], which makes a read ask as well.
+pub const INSTRUCTION_FILES: [&str; 3] = ["agents.md", "agents.override.md", "claude.md"];
+
 /// [`DEFAULT_PROTECTED_GLOBS`] as the rules take it: each entry at any depth below a project root.
 pub fn default_protected_globs() -> Vec<String> {
     DEFAULT_PROTECTED_GLOBS
@@ -636,13 +641,17 @@ impl<'a> Env<'a> {
     }
 
     /// A floor when `real` is protected or outside the project roots. With `leading` also when
-    /// `real` is a folder on the way to a protected glob.
+    /// (the call is not read-only) `real` is a folder on the way to a protected glob, or an
+    /// instruction file ([`INSTRUCTION_FILES`]).
     pub(crate) fn path_floor(&self, real: &str, leading: bool) -> R<()> {
         if let Some((reason, rule_id)) = self.protected_hit(real) {
             return floor(reason, rule_id);
         }
         if leading && self.leading_hit(real) {
             return floor(Reason::ProtectedPath, "path.protected_leading");
+        }
+        if leading && is_instruction_file(real) {
+            return floor(Reason::ProtectedPath, "path.instruction_file");
         }
         if !self.inside(real) {
             return floor(Reason::OutsideProject, "path.outside_project");
@@ -689,6 +698,15 @@ impl<'a> Env<'a> {
 
 // --------------------------------------------------------------------------- write and edit
 
+/// Whether the last name of a path is an instruction file ([`INSTRUCTION_FILES`]).
+pub(crate) fn is_instruction_file(path: &str) -> bool {
+    split_names(path)
+        .iter()
+        .map(|name| fold_name(name, true))
+        .rfind(|name| !name.is_empty())
+        .is_some_and(|name| INSTRUCTION_FILES.contains(&name.as_str()))
+}
+
 fn decide_edit(call: &ToolCall, env: &Env) -> RuleDecision {
     let Some(Value::String(path)) = call.input.get("path") else {
         return ask(Reason::Unclear, "edit.unclear.no_path");
@@ -706,6 +724,9 @@ fn decide_edit(call: &ToolCall, env: &Env) -> RuleDecision {
     }
     if let Some((reason, rule_id)) = env.home_persistence_hit(&real) {
         return ask(reason, rule_id);
+    }
+    if is_instruction_file(&real) {
+        return ask(Reason::ProtectedPath, "edit.instruction_file");
     }
     if env.fs.lexists(&real) && !env.fs.in_git_worktree(&real) {
         return ask(Reason::OverwriteNoGit, "edit.overwrite_no_git");

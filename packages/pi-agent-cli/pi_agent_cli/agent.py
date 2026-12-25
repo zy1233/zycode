@@ -63,7 +63,7 @@ from acp.schema import (
 )
 from pydantic import ValidationError
 
-from pi_agent_cli import intelligent_ui, mcp_apps, plan_mode
+from pi_agent_cli import intelligent_ui, mcp_apps, memory, plan_mode
 from pi_agent_cli._version import AGENT_NAME, AGENT_TITLE, DISTRIBUTION, installed_version
 from pi_agent_cli.auth_methods import (
     SETUP_METHOD_ID,
@@ -152,6 +152,7 @@ from pi_agent_cli.permissions import (
     selected_option,
 )
 from pi_agent_cli.plan_mode import PlanHost, PlanState, SubmitPlanParams
+from pi_agent_cli.session_search import SessionSearch
 from pi_agent_cli.token_count import (
     COUNT_LOCAL,
     COUNT_PROVIDER,
@@ -182,6 +183,7 @@ _LITERAL_BTW_RE = re.compile(r"^\s*/btw(?:\s|$)", re.IGNORECASE)
 _LITERAL_COMPACT_RE = re.compile(
     r"^\s*/compact(?:\s+(?P<instructions>.*))?$", re.DOTALL | re.IGNORECASE
 )
+_REMEMBER_COMMAND_RE = re.compile(r"^\s*/remember(?:\s+(?P<text>.*))?$", re.DOTALL | re.IGNORECASE)
 _PLAN_COMMAND_RE = re.compile(rf"^\s*/\s*{plan_mode.COMMAND}(?:\s+(?P<args>.*))?$", re.DOTALL)
 # ``clientInfo.name`` of the chat gateway (``packages/pi-chat-gateway``). It has no Plan mode:
 # other people than the owner can write in the chat that would approve a plan.
@@ -340,6 +342,8 @@ class PiAcpAgent(Agent):
         # The sessions that a client opened with ``_meta.planMode: false``: no Plan mode (the
         # daemon, for a remote client).
         self._no_plan: set[str] = set()
+        # ``/remember`` and the tool ``remember``, for the sessions that have them.
+        self._memories: dict[str, memory.Memory] = {}
         # In-flight ephemeral ``/btw`` side-chat tasks keyed by ``(session_id, btw_id)``.
         # X17: the tool calls of each session that have a page, and the pages that are open.
         self._app_stores: dict[str, mcp_apps.AppStore] = {}
@@ -586,6 +590,7 @@ class PiAcpAgent(Agent):
         harness = self._harnesses.pop(session_id, None)
         self._permission_locks.pop(session_id, None)
         self._cua_elements.pop(session_id, None)
+        self._memories.pop(session_id, None)
         self._drop_trust(session_id)
         self._forget_notices(session_id)
         auto = self._autos.get(session_id)
@@ -676,6 +681,16 @@ class PiAcpAgent(Agent):
                         session_id=session_id,
                         update=update_agent_message_text(msg),
                     )
+                return PromptResponse(stop_reason="end_turn")
+            remember_match = _REMEMBER_COMMAND_RE.match(text)
+            if (
+                remember_match is not None
+                and memory.COMMAND not in harness.extension_registry.get_commands()
+            ):
+                answer = await self._run_remember(session_id, remember_match.group("text") or "")
+                if answer is None:
+                    return PromptResponse(stop_reason="cancelled")
+                await self._send_text(session_id, answer)
                 return PromptResponse(stop_reason="end_turn")
             auto = self._autos.get(session_id)
             if auto is not None:
@@ -1404,6 +1419,47 @@ class PiAcpAgent(Agent):
             plan.left_by_user = True
         return await self._set_plan(session_id, False)
 
+    async def _run_remember(self, session_id: str, text: str) -> str | None:
+        """``/remember <text>``: the answer for the user, with no model call; ``None`` when
+        ``session/cancel`` came while the question was open."""
+        notes = self._memories.get(session_id)
+        if notes is None:
+            return memory.COMMAND_NOT_HERE
+        state = self._trust.get(session_id)
+        cancel = state.cancelled if state is not None else asyncio.Event()
+        answer = asyncio.ensure_future(notes.command(text))
+        cancelled = asyncio.ensure_future(cancel.wait())
+        try:
+            await asyncio.wait({answer, cancelled}, return_when=asyncio.FIRST_COMPLETED)
+            return await answer if answer.done() else None
+        finally:
+            answer.cancel()
+            cancelled.cancel()
+
+    def _memory_of(self, session_id: str, cwd: str, *, remote: bool) -> memory.Memory | None:
+        """The notes of a session, for a client that can show the question. Not for a chat
+        (*remote*, or the gateway itself): other people than the owner can write there."""
+        if (
+            remote
+            or not self._client_has_plan()
+            or not self._config.memory.remember
+            or self._config.no_context_files
+            or not _client_supports_form_questions(self._client_capabilities)
+        ):
+            return None
+        return memory.Memory(
+            files=memory.MemoryFiles.of(self._home, cwd),
+            session_id=session_id,
+            elicit=self._elicit,
+        )
+
+    def _session_search_of(
+        self, session_id: str, cwd: str, *, remote: bool
+    ) -> SessionSearch | None:
+        if remote or not self._client_has_plan() or not self._config.memory.search_sessions:
+            return None
+        return SessionSearch(directory=self._home / "sessions", cwd=cwd, session_id=session_id)
+
     async def _run_plan_command(self, session_id: str, args: str) -> tuple[str | None, str]:
         """``/plan <args>``: the answer for the user (no model call), or the message for the
         model."""
@@ -1919,6 +1975,7 @@ class PiAcpAgent(Agent):
             submit=lambda call_id, params: self._submit_plan(session_id, call_id, params),
         )
         app_store = mcp_apps.AppStore() if self._shows_mcp_apps() else None
+        notes = self._memory_of(session_id, cwd, remote=no_plan)
         iui_cap = (
             intelligent_ui.parse_client_cap(self._client_capabilities)
             if self._config.intelligent_ui
@@ -1946,6 +2003,8 @@ class PiAcpAgent(Agent):
                 self._elicit if _client_supports_form_questions(self._client_capabilities) else None
             ),
             plan=plan_host if has_plan or plan.on else None,
+            memory=notes,
+            session_search=self._session_search_of(session_id, cwd, remote=no_plan),
             mcp_apps=app_store,
             intelligent_ui_components=iui_cap.components if iui_cap is not None else None,
         )
@@ -2048,6 +2107,10 @@ class PiAcpAgent(Agent):
         if app_store is not None:
             self._app_stores[session_id] = app_store
             self._app_servers[session_id] = mcp_apps.AppServers()
+        if notes is not None:
+            self._memories[session_id] = notes
+        else:
+            self._memories.pop(session_id, None)
         self._harnesses[session_id] = harness
         self._session_cwds[session_id] = cwd
         self._context_used.pop(session_id, None)  # the number of an earlier harness is gone
@@ -2471,6 +2534,17 @@ class PiAcpAgent(Agent):
                     description=plan_mode.COMMAND_DESCRIPTION,
                     input=AvailableCommandInput(
                         root=UnstructuredCommandInput(hint=plan_mode.COMMAND_HINT),
+                    ),
+                )
+            )
+        if memory.COMMAND not in seen_names and session_id in self._memories:
+            seen_names.add(memory.COMMAND)
+            available.append(
+                AvailableCommand(
+                    name=memory.COMMAND,
+                    description=memory.COMMAND_DESCRIPTION,
+                    input=AvailableCommandInput(
+                        root=UnstructuredCommandInput(hint=memory.COMMAND_HINT),
                     ),
                 )
             )

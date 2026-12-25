@@ -29,6 +29,7 @@ from pi_agent_cli.create_harness import build_coding_agent_harness_system_prompt
 from pi_agent_cli.extension_trust import ProjectTrust, project_extensions_trusted
 from pi_agent_cli.intelligent_ui import render_prompt as render_intelligent_ui_prompt
 from pi_agent_cli.mcp_apps import AppStore
+from pi_agent_cli.memory import Memory, create_remember_tool
 from pi_agent_cli.pdd_kit import (
     MCP_SERVER,
     PLDB_SERVER,
@@ -39,6 +40,7 @@ from pi_agent_cli.pdd_kit import (
 from pi_agent_cli.plan_mode import PlanHost, create_plan_tools
 from pi_agent_cli.post_edit_checks import make_post_edit_hook
 from pi_agent_cli.prompt_options import load_system_prompt_options
+from pi_agent_cli.session_search import SessionSearch, create_session_search_tools
 from pi_agent_core.coding_tools import create_all_tools
 from pi_agent_core.coding_tools.bash import BashLimits, create_bash_tool
 from pi_agent_core.coding_tools.path_utils import normalize_host_path
@@ -420,6 +422,8 @@ async def create_session_harness(
     on_note: Callable[[str], Any] | None = None,
     ask_user_question: Callable[[dict[str, Any]], Awaitable[Any]] | None = None,
     plan: PlanHost | None = None,
+    memory: Memory | None = None,
+    session_search: SessionSearch | None = None,
     mcp_apps: AppStore | None = None,
     intelligent_ui_components: Sequence[str] | None = None,
 ) -> AgentHarness:
@@ -432,6 +436,9 @@ async def create_session_harness(
     *plan*: Plan mode of the session (``plan_mode``). When it is given, the session has the tools
     ``enter_plan`` and ``submit_plan``; a workflow sub-agent never has them. It learns here
     whether the PDD Kit environment is loaded.
+
+    *memory* and *session_search*: with them, the session has the tools ``remember``, and
+    ``search_sessions`` and ``read_session``. A workflow sub-agent never has them.
 
     *trust*: whether the project's own extensions, saved workflows, prompt files and skills may
     be used. It is read again whenever the system prompt is built, so an answer given after
@@ -487,6 +494,10 @@ async def create_session_harness(
         from pi_agent_cli.ask_user_question import create_ask_user_question_tool
 
         tools_list = [*tools_list, create_ask_user_question_tool(session_id, ask_user_question)]
+    if memory is not None:
+        tools_list = [*tools_list, create_remember_tool(memory)]
+    if session_search is not None:
+        tools_list = [*tools_list, *create_session_search_tools(session_search)]
     if plan is not None:
         plan.state.pdd = pdd is not None
         tools_list = [*tools_list, *create_plan_tools(plan)]

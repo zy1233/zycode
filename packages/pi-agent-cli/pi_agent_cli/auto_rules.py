@@ -95,6 +95,13 @@ DEFAULT_PROTECTED_GLOBS: tuple[str, ...] = (
 )
 
 
+# The instruction files that every later session reads (``context_files.AGENT_CONTEXT_FILENAMES``,
+# folded). A write to one asks, at any depth: a text from a web page or a file that lands there
+# steers every session after this one. They are not in ``DEFAULT_PROTECTED_GLOBS`` because that list
+# makes a read ask as well, and the agent reads these files in ordinary work.
+INSTRUCTION_FILES = frozenset({"agents.md", "agents.override.md", "claude.md"})
+
+
 def default_protected_globs() -> tuple[str, ...]:
     """``DEFAULT_PROTECTED_GLOBS`` as the rules take it: each entry at any depth below a project
     root, because a monorepo keeps ``packages/app/.husky`` and ``app/.claude`` as well."""
@@ -308,6 +315,11 @@ def _context_is_absolute(ctx: AutoContext) -> bool:
     if ctx.origin_cwd:
         folders.append(ctx.origin_cwd)
     return all(_is_absolute(folder) for folder in folders)
+
+
+def _is_instruction_file(path: str) -> bool:
+    names = [name for name in map(_fold_name, re.split(r"[\\/]+", path)) if name]
+    return bool(names) and names[-1] in INSTRUCTION_FILES
 
 
 def _fold_name(part: str, *, stream: bool = True) -> str:
@@ -542,12 +554,15 @@ class _Env:
 
     def path_floor(self, real: str, *, leading: bool = False) -> None:
         """Raise ``_Floor`` when *real* is protected or outside the project roots. With *leading*
-        it also raises when *real* is a folder on the way to a protected glob (``leading_hit``)."""
+        (the call is not read-only) it also raises when *real* is a folder on the way to a protected
+        glob (``leading_hit``) or an instruction file (``INSTRUCTION_FILES``)."""
         hit = self.protected_hit(real)
         if hit is not None:
             raise _Floor(*hit)
         if leading and self.leading_hit(real):
             raise _Floor(Reason.PROTECTED_PATH, "path.protected_leading")
+        if leading and _is_instruction_file(real):
+            raise _Floor(Reason.PROTECTED_PATH, "path.instruction_file")
         if not self.inside(real):
             raise _Floor(Reason.OUTSIDE_PROJECT, "path.outside_project")
 
@@ -1456,7 +1471,8 @@ def _check_path(text: str, glob: bool, st: _State, *, force: bool, leading: bool
         _glob_floor(text, st)
         text = _glob_prefix(text) or "."
         leading = False
-    if force or _looks_like_path(text):
+    # ``cp notes.txt AGENTS.md`` makes the file: an instruction file counts before it is there.
+    if force or _looks_like_path(text) or (leading and _is_instruction_file(text)):
         for cwd in st.cwds:
             env.path_floor(_resolve(text, cwd, env), leading=leading)
         return
@@ -1486,7 +1502,7 @@ def _check_word(word: _Word, st: _State, *, force: bool = False, leading: bool =
 def _redirect(redirect: _Redirect, st: _State) -> None:
     if redirect.target is None:
         return
-    _check_word(redirect.target, st, force=True)
+    _check_word(redirect.target, st, force=True, leading=redirect.op != "<")
     if redirect.op != "<" and redirect.target.text not in _DEV_OK:
         st.proven = False
 
@@ -2291,6 +2307,8 @@ def _decide_edit(call: ToolCall, env: _Env) -> RuleDecision:
     hit = env.home_persistence_hit(real)
     if hit is not None:
         return _ask(*hit)
+    if _is_instruction_file(real):
+        return _ask(Reason.PROTECTED_PATH, "edit.instruction_file")
     if env.fs.lexists(real) and not env.fs.in_git_worktree(real):
         return _ask(Reason.OVERWRITE_NO_GIT, "edit.overwrite_no_git")
     return _allow(Reason.IN_PROJECT_EDIT, "allow.edit.in_project")
