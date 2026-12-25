@@ -63,7 +63,7 @@ from acp.schema import (
 )
 from pydantic import ValidationError
 
-from pi_agent_cli import mcp_apps, plan_mode
+from pi_agent_cli import intelligent_ui, mcp_apps, plan_mode
 from pi_agent_cli._version import AGENT_NAME, AGENT_TITLE, DISTRIBUTION, installed_version
 from pi_agent_cli.auth_methods import (
     SETUP_METHOD_ID,
@@ -371,6 +371,28 @@ class PiAcpAgent(Agent):
         if self._preload_stream:
             self._preload_stream = False
             start_stream_preload(self._config.provider)
+        pi_caps: dict[str, Any] = {
+            "steer": True,
+            "btw": True,
+            # One writer per chat (X11): ``session_in_use``, and ``pi/synced`` replays.
+            "singleWriter": True,
+            # X12: tool calls name their tool in ``_meta["pi/toolName"]``.
+            "toolName": True,
+            # X13: ``pi/session/context``, the tokens of each part of the context.
+            "contextBreakdown": True,
+            # X14: ``task`` and ``swarm`` updates carry their card in
+            # ``_meta["pi/progress"]``.
+            "progress": True,
+            # X15: result blocks in ``_meta["pi/blocks"]``, of the kinds listed.
+            "blocks": ["facts", "table", "files", "checklist"],
+            # X16: live sub-agent stream and permission origin attribution.
+            "subagentStream": True,
+            # X17: the pages of MCP tools (``_meta["pi/mcpApp"]``).
+            mcp_apps.APPS_CAPABILITY: self._shows_mcp_apps(),
+        }
+        if self._config.intelligent_ui:
+            # X18: model-authored ``iui`` interactive views (only when enabled).
+            pi_caps[intelligent_ui.ACP_INTELLIGENT_UI_CAPABILITY] = intelligent_ui.agent_cap_value()
         return InitializeResponse(
             protocol_version=min(protocol_version, PROTOCOL_VERSION),
             agent_capabilities=AgentCapabilities(
@@ -389,27 +411,7 @@ class PiAcpAgent(Agent):
             ),
             auth_methods=[setup_method] if setup_method is not None else [],
             agent_info=_AGENT_INFO,
-            field_meta={
-                "pi/capabilities": {
-                    "steer": True,
-                    "btw": True,
-                    # One writer per chat (X11): ``session_in_use``, and ``pi/synced`` replays.
-                    "singleWriter": True,
-                    # X12: tool calls name their tool in ``_meta["pi/toolName"]``.
-                    "toolName": True,
-                    # X13: ``pi/session/context``, the tokens of each part of the context.
-                    "contextBreakdown": True,
-                    # X14: ``task`` and ``swarm`` updates carry their card in
-                    # ``_meta["pi/progress"]``.
-                    "progress": True,
-                    # X15: result blocks in ``_meta["pi/blocks"]``, of the kinds listed.
-                    "blocks": ["facts", "table", "files", "checklist"],
-                    # X16: live sub-agent stream and permission origin attribution.
-                    "subagentStream": True,
-                    # X17: the pages of MCP tools (``_meta["pi/mcpApp"]``).
-                    mcp_apps.APPS_CAPABILITY: self._shows_mcp_apps(),
-                }
-            },
+            field_meta={"pi/capabilities": pi_caps},
         )
 
     def _refresh_config(self) -> None:
@@ -1917,6 +1919,12 @@ class PiAcpAgent(Agent):
             submit=lambda call_id, params: self._submit_plan(session_id, call_id, params),
         )
         app_store = mcp_apps.AppStore() if self._shows_mcp_apps() else None
+        iui_cap = (
+            intelligent_ui.parse_client_cap(self._client_capabilities)
+            if self._config.intelligent_ui
+            and getattr(self._client_info, "name", None) != _CHAT_GATEWAY_CLIENT
+            else None
+        )
         # Lines about the setup (the PDD Kit bridge): held like an extension's, see below.
         setup_notes: list[str] = []
         harness = await create_session_harness(
@@ -1939,6 +1947,7 @@ class PiAcpAgent(Agent):
             ),
             plan=plan_host if has_plan or plan.on else None,
             mcp_apps=app_store,
+            intelligent_ui_components=iui_cap.components if iui_cap is not None else None,
         )
         # The client's servers, then those of ``[pdd_kit]`` that it did not pass (as pi-rust).
         servers = client_mcp_servers(mcp_servers)

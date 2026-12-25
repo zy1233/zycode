@@ -188,6 +188,9 @@ pub struct PromptOptions {
     /// The PDD Kit bridge loaded this session's environment ([`crate::pdd_kit::prompt_block`]):
     /// its text, after `append_system_prompt`.
     pub pdd_kit: Option<String>,
+    /// Rendered Intelligent UI guidance (`zycode_protocol::render_intelligent_ui_prompt`, X18),
+    /// present only when `[intelligent_ui] enabled`, negotiated via X18, and interactive.
+    pub intelligent_ui: Option<String>,
 }
 
 /// `_load_prompt_file`: the project's file (only when `include_project`), else the one in
@@ -287,6 +290,7 @@ pub fn load_prompt_files(
         swarm_mode: false,
         plan_mode: None,
         pdd_kit: None,
+        intelligent_ui: None,
     })
 }
 
@@ -410,6 +414,7 @@ fn build_coding_prompt(cwd: &Path, tools: &[&str], options: &PromptOptions) -> S
     let append_section: String = [
         options.append_system_prompt.as_deref(),
         options.pdd_kit.as_deref(),
+        options.intelligent_ui.as_deref(),
     ]
     .into_iter()
     .flatten()
@@ -898,5 +903,34 @@ mod tests {
             assert_eq!(prompt.matches(VERIFIED_CLAIMS_GUIDELINE).count(), 1);
             assert!(prompt.contains(&line), "{prompt}");
         }
+    }
+
+    #[test]
+    fn intelligent_ui_prompt_is_included_only_when_negotiated() {
+        let cwd = Path::new("/work");
+        let block = zycode_protocol::render_intelligent_ui_prompt(
+            &[
+                "Card".into(),
+                "Row".into(),
+                "Metric".into(),
+                "Slider".into(),
+                "Button".into(),
+                "Text".into(),
+            ],
+            false,
+        )
+        .expect("base catalog should render");
+        let without = build_system_prompt(cwd, &["read"], &PromptOptions::default());
+        assert!(!without.contains(&block));
+
+        let with = build_system_prompt(
+            cwd,
+            &["read"],
+            &PromptOptions {
+                intelligent_ui: Some(block.clone()),
+                ..PromptOptions::default()
+            },
+        );
+        assert!(with.contains(&block));
     }
 }

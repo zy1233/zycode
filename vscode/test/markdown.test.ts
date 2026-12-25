@@ -27,18 +27,21 @@ describe("parseMarkdown: blocks", () => {
     const blocks = parseMarkdown("before\n```ts\nconst a = `x` <b>;\n```\nafter");
     expect(blocks).toEqual([
       p(text("before")),
-      { t: "code", lang: "ts", text: "const a = `x` <b>;" },
+      { t: "code", lang: "ts", text: "const a = `x` <b>;", closed: true },
       p(text("after")),
     ]);
   });
 
   it("takes the first word of the info string as the language, and an indented block has none", () => {
-    expect(parseMarkdown("```python title=x\npass\n```")).toEqual([{ t: "code", lang: "python", text: "pass" }]);
-    expect(parseMarkdown("text\n\n    indented\n")).toEqual([p(text("text")), { t: "code", lang: "", text: "indented" }]);
+    expect(parseMarkdown("```python title=x\npass\n```")).toEqual([{ t: "code", lang: "python", text: "pass", closed: true }]);
+    expect(parseMarkdown("text\n\n    indented\n")).toEqual([
+      p(text("text")),
+      { t: "code", lang: "", text: "indented", closed: true },
+    ]);
   });
 
   it("runs an unclosed fence to the end (the text is still streaming)", () => {
-    expect(parseMarkdown("```\nline 1\nline 2")).toEqual([{ t: "code", lang: "", text: "line 1\nline 2" }]);
+    expect(parseMarkdown("```\nline 1\nline 2")).toEqual([{ t: "code", lang: "", text: "line 1\nline 2", closed: false }]);
   });
 
   it("makes lists, and splits an unordered list from an ordered one", () => {
@@ -83,7 +86,7 @@ describe("parseMarkdown: blocks", () => {
         t: "list",
         ordered: true,
         start: 1,
-        items: [[tight(text("run:")), { t: "code", lang: "sh", text: "ls" }]],
+        items: [[tight(text("run:")), { t: "code", lang: "sh", text: "ls", closed: true }]],
       },
     ]);
   });

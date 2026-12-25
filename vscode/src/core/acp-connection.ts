@@ -1,6 +1,7 @@
 import * as acp from "@agentclientprotocol/sdk";
 
 import type { McpServerConfig } from "./host.js";
+import { IUI_ALL_COMPONENTS, IUI_VERSION } from "./intelligent-ui.js";
 import type { AppLook } from "./mcp-app.js";
 import type { ImageAttachment } from "./protocol.js";
 
@@ -226,7 +227,14 @@ export class AcpConnection {
         auth: { terminal: true },
         // Form questions (`ask_user_question`): the chat shows them as a card.
         elicitation: { form: {} },
-        _meta: { "pi/capabilities": { steer: true, btw: true, mcpApps: true } },
+        _meta: {
+          "pi/capabilities": {
+            steer: true,
+            btw: true,
+            mcpApps: true,
+            intelligentUi: { version: IUI_VERSION, components: [...IUI_ALL_COMPONENTS] },
+          },
+        },
       },
       clientInfo: { name: "zycode-vscode", title: "zycode for VS Code", version: clientVersion },
     });

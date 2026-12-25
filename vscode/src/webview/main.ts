@@ -49,10 +49,12 @@ import {
 } from "../core/protocol.js";
 import { autoModeNoticeTitle, describeContext, folderName, formatCost, formatDuration } from "../core/status-row.js";
 import { throttle, type Scheduler, type Throttled } from "../core/throttle.js";
+import { replaceIuiBlocksWithSnapshots } from "../core/intelligent-ui.js";
 import { pageKey, parsePageMessage } from "../core/mcp-app.js";
 import { checklistMark, type ResultBlockView } from "../core/tool-blocks.js";
 import { progressRows, progressSummary } from "../core/tool-progress.js";
-import { copyButton, el, highlightedText, renderBlocks } from "./dom.js";
+import { copyButton, el, highlightedText, patchBlocks, renderBlocks } from "./dom.js";
+import { createIntelligentUiStore, type IntelligentUiStore } from "./intelligent-ui-dom.js";
 
 interface PersistedWebviewState {
   draft: string;
@@ -236,6 +238,14 @@ type MessageEntry = {
   stream: MarkdownStream;
   /** The number of child nodes of `text` that show the frozen blocks of `stream`. */
   frozenNodes: number;
+  /** The number of `iui` fences inside frozen blocks (keying blocks by fence ordinal, spec Section 6). */
+  frozenIuiCount: number;
+  /** True once the assistant message has ended (stop, turnEnd, or replay). */
+  closed: boolean;
+  /** The `closed` value that was last drawn into `text`. */
+  drawnClosed: boolean;
+  /** Preserves Intelligent UI runtime state and root DOM elements across streaming tail updates. */
+  iuiStore: IntelligentUiStore;
   /** The thought text that `thought` shows now. */
   drawnThought: string;
   /** Draws `raw.text` into `text`. */
@@ -1132,17 +1142,45 @@ function addUser(id: string, text: string, steered?: boolean): void {
   messageEls.delete(id);
 }
 
+function syncMessageCopyText(entry: MessageEntry): void {
+  const text = entry.raw.text;
+  entry.copyBtn.hidden = text === "";
+  if (text === "") {
+    entry.copyBtn.dataset.copy = "";
+    return;
+  }
+  entry.copyBtn.dataset.copy =
+    entry.iuiStore.entries.size > 0
+      ? replaceIuiBlocksWithSnapshots(text, (ord) => entry.iuiStore.entries.get(ord)?.runtime.snapshot())
+      : text;
+}
+
 function drawText(entry: MessageEntry): void {
-  if (entry.drawn === entry.raw.text) return;
+  if (entry.drawn === entry.raw.text && entry.drawnClosed === entry.closed) return;
   entry.drawn = entry.raw.text;
-  // Only the tail is built again. The nodes of the frozen blocks stay, with a text selection in them.
+  entry.drawnClosed = entry.closed;
+  // Only the tail is built again. Frozen nodes stay, and Intelligent UI root elements stay in place
+  // in the document so a dragged slider is never detached while text streams in (spec Section 8.2.2).
   const update = entry.stream.update(entry.raw.text);
-  if (update.reset) entry.frozenNodes = 0;
-  const node = entry.text;
-  while (node.childNodes.length > entry.frozenNodes) node.lastChild?.remove();
-  const frozen = renderBlocks(update.frozen);
-  node.append(...frozen, ...renderBlocks(update.tail));
-  entry.frozenNodes += frozen.length;
+  if (update.reset) {
+    entry.frozenNodes = 0;
+    entry.frozenIuiCount = 0;
+  }
+  const ordinal = { count: entry.frozenIuiCount };
+  const { prefixNodes, prefixIuiCount } = patchBlocks(
+    entry.text,
+    entry.frozenNodes,
+    [...update.frozen, ...update.tail],
+    {
+      iuiStore: entry.iuiStore,
+      iuiOrdinal: ordinal,
+      messageClosed: entry.closed,
+    },
+    update.frozen.length,
+  );
+  entry.frozenNodes += prefixNodes;
+  entry.frozenIuiCount = prefixIuiCount;
+  syncMessageCopyText(entry);
   // A draw that waited changed the height after the message that asked for it was handled.
   scrollToEnd();
 }
@@ -1186,6 +1224,10 @@ function agentMessage(id: string): MessageEntry {
       drawn: "",
       stream: new MarkdownStream(),
       frozenNodes: 0,
+      frozenIuiCount: 0,
+      closed: false,
+      drawnClosed: false,
+      iuiStore: createIntelligentUiStore(() => syncMessageCopyText(created)),
       drawnThought: "",
       draw: throttle(() => drawText(created), DRAW_INTERVAL_MS, scheduler),
       drawThought: throttle(() => drawThoughtText(created), DRAW_INTERVAL_MS, scheduler),
@@ -1215,8 +1257,7 @@ function setAgentText(id: string, text: string, thought: string): void {
   const entry = agentMessage(id);
   entry.raw.text = text;
   entry.raw.thought = thought;
-  entry.copyBtn.dataset.copy = text;
-  entry.copyBtn.hidden = text === "";
+  syncMessageCopyText(entry);
   const noticeTitle = thought === "" ? autoModeNoticeTitle(text) : undefined;
   if (noticeTitle !== undefined) {
     entry.root.classList.add("auto-notice-msg");
@@ -1927,7 +1968,18 @@ function resetTranscript(items: TranscriptItem[]): void {
       if (!validDetailKeys.has(key)) openDetails.delete(key);
     }
   }
+  let lastAgentId: string | undefined;
+  for (const item of items) {
+    if (item.type === "agent") lastAgentId = item.id;
+  }
   for (const item of items) renderItem(item);
+  for (const entry of messageEls.values()) {
+    if (state.status !== "busy" || entry.id !== lastAgentId) {
+      entry.closed = true;
+      entry.draw.cancel();
+      drawText(entry);
+    }
+  }
   if (isInitial && pendingScrollRestore) {
     const restore = pendingScrollRestore;
     pendingScrollRestore = undefined;
@@ -1961,6 +2013,7 @@ function onHostMessage(message: HostMessage): void {
     case "agentText":
     case "agentThought": {
       const entry = agentMessage(message.messageId);
+      if (message.type === "agentText") entry.closed = false;
       const text = message.type === "agentText" ? entry.raw.text + message.text : entry.raw.text;
       const thought = message.type === "agentThought" ? entry.raw.thought + message.text : entry.raw.thought;
       if (message.type === "agentText" && entry.thoughtStreaming) {
@@ -2031,6 +2084,7 @@ function onHostMessage(message: HostMessage): void {
     case "turnEnd":
       finishAllStreamingThoughts();
       for (const entry of messageEls.values()) {
+        entry.closed = true;
         entry.draw.cancel();
         drawText(entry);
         entry.drawThought.cancel();

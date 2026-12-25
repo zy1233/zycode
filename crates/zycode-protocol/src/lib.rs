@@ -4,6 +4,7 @@
 pub mod blocks;
 pub mod daemon;
 pub mod home;
+pub mod intelligent_ui;
 pub mod keychain;
 pub mod mcp_app;
 pub mod progress;
@@ -18,6 +19,7 @@ pub mod workspace;
 pub use blocks::*;
 pub use daemon::*;
 pub use home::*;
+pub use intelligent_ui::*;
 pub use mcp_app::*;
 pub use progress::*;
 pub use remote::*;

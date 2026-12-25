@@ -8,7 +8,7 @@ import logging
 import os
 import threading
 import time
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import Awaitable, Callable, Iterable, Sequence
 from concurrent.futures import Future
 from dataclasses import replace
 from pathlib import Path
@@ -27,6 +27,7 @@ from pi_agent_cli.config import (
 )
 from pi_agent_cli.create_harness import build_coding_agent_harness_system_prompt
 from pi_agent_cli.extension_trust import ProjectTrust, project_extensions_trusted
+from pi_agent_cli.intelligent_ui import render_prompt as render_intelligent_ui_prompt
 from pi_agent_cli.mcp_apps import AppStore
 from pi_agent_cli.pdd_kit import (
     MCP_SERVER,
@@ -420,6 +421,7 @@ async def create_session_harness(
     ask_user_question: Callable[[dict[str, Any]], Awaitable[Any]] | None = None,
     plan: PlanHost | None = None,
     mcp_apps: AppStore | None = None,
+    intelligent_ui_components: Sequence[str] | None = None,
 ) -> AgentHarness:
     """Build the harness for one session.
 
@@ -524,6 +526,18 @@ async def create_session_harness(
             ast_grep = built is not None and serves_ast_grep(built.client_mcp_servers)
             appended = [t for t in (options.append_system_prompt, pdd.prompt_block(ast_grep)) if t]
             options = replace(options, append_system_prompt="\n\n".join(appended))
+        if intelligent_ui_components is not None:
+            has_ask = (
+                "ask_user_question" in active_names
+                if active_names is not None
+                else any(getattr(tool, "name", None) == "ask_user_question" for tool in all_tools)
+            )
+            iui_block = render_intelligent_ui_prompt(
+                intelligent_ui_components, has_ask_user_question=has_ask
+            )
+            if iui_block:
+                appended = [t for t in (options.append_system_prompt, iui_block) if t]
+                options = replace(options, append_system_prompt="\n\n".join(appended))
         return build_coding_agent_harness_system_prompt(
             cwd=cwd_s,
             tools=all_tools,

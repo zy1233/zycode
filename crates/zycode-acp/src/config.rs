@@ -175,6 +175,8 @@ pub struct AgentConfig {
     pub pdd_kit: PddKitConfig,
     /// `[mcp_apps] enabled`: show the pages of MCP tools ([`crate::mcp_apps`]). Off by default.
     pub mcp_apps: bool,
+    /// `[intelligent_ui] enabled`: let the model author `iui` interactive views (X18). Off by default.
+    pub intelligent_ui: bool,
     /// Notes for the user about settings that were dropped.
     pub notes: Vec<String>,
 }
@@ -855,6 +857,33 @@ fn read_mcp_apps(value: Option<&Toml>, notes: &mut Vec<String>) -> bool {
     }
 }
 
+/// `[intelligent_ui]` of `agent.toml`: `enabled` (off by default). `pi-python` reads the same table.
+fn read_intelligent_ui(value: Option<&Toml>, notes: &mut Vec<String>) -> bool {
+    let table = match value {
+        None => return false,
+        Some(Toml::Table(table)) => table,
+        Some(_) => {
+            notes.push("intelligent_ui in agent.toml is not a table, and it is ignored.".into());
+            return false;
+        }
+    };
+    for key in table.keys().filter(|key| *key != "enabled") {
+        notes.push(format!(
+            "The key \"{key}\" in [intelligent_ui] is not known, and it is ignored."
+        ));
+    }
+    match table.get("enabled") {
+        None => false,
+        Some(Toml::Boolean(enabled)) => *enabled,
+        Some(_) => {
+            notes.push(
+                "enabled in [intelligent_ui] must be true or false. Intelligent UI is off.".into(),
+            );
+            false
+        }
+    }
+}
+
 /// One entry of `[[post_edit_checks.commands]]`: a file glob and a command.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PostEditCheck {
@@ -1450,6 +1479,7 @@ pub fn load_config(home: &Path) -> AgentConfig {
     let post_edit_checks = read_post_edit_checks(table.get("post_edit_checks"), &mut notes);
     let pdd_kit = read_pdd_kit(table.get("pdd_kit"), &mut notes);
     let mcp_apps = read_mcp_apps(table.get("mcp_apps"), &mut notes);
+    let intelligent_ui = read_intelligent_ui(table.get("intelligent_ui"), &mut notes);
     if !advisor.model.is_empty() && !models.iter().any(|m| m.id == advisor.model) {
         notes.push(format!(
             "model in [advisor] is \"{}\", which is not the id of a model in [model] or [[models]]. The advisor tool is off.",
@@ -1497,6 +1527,7 @@ pub fn load_config(home: &Path) -> AgentConfig {
         post_edit_checks,
         pdd_kit,
         mcp_apps,
+        intelligent_ui,
         notes,
     }
 }

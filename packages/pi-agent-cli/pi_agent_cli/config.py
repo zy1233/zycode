@@ -499,6 +499,8 @@ class CliConfig:
     post_edit_checks: PostEditChecksConfig = field(default_factory=PostEditChecksConfig)
     # ``[mcp_apps] enabled``: show the pages of MCP tools (``pi_agent_cli.mcp_apps``; off).
     mcp_apps: bool = False
+    # ``[intelligent_ui] enabled``: let the model author ``iui`` views (X18; off).
+    intelligent_ui: bool = False
     # ``[pdd_kit]``: the PDD Kit environment bridge (``pi_agent_cli.pdd_kit``; off).
     pdd_kit: PddKitConfig = field(default_factory=PddKitConfig)
     computer_use: ComputerUseConfig = field(default_factory=ComputerUseConfig)
@@ -949,6 +951,9 @@ def _from_toml(data: dict[str, Any]) -> CliConfig:
     mcp_apps, mcp_apps_notes = _mcp_apps_enabled(data.get("mcp_apps"))
     if mcp_apps_notes:
         auto = replace(auto, notes=(*auto.notes, *mcp_apps_notes))
+    intelligent_ui, iui_notes = _intelligent_ui_enabled(data.get("intelligent_ui"))
+    if iui_notes:
+        auto = replace(auto, notes=(*auto.notes, *iui_notes))
     post_edit_checks = _post_edit_checks_config(data.get("post_edit_checks"))
     if post_edit_checks.notes:
         auto = replace(auto, notes=(*auto.notes, *post_edit_checks.notes))
@@ -999,6 +1004,7 @@ def _from_toml(data: dict[str, Any]) -> CliConfig:
         advisor=advisor,
         swarm=swarm,
         mcp_apps=mcp_apps,
+        intelligent_ui=intelligent_ui,
         task=task,
         post_edit_checks=post_edit_checks,
         pdd_kit=pdd_kit,
@@ -1350,6 +1356,25 @@ def _mcp_apps_enabled(value: object) -> tuple[bool, tuple[str, ...]]:
     enabled = value.get("enabled", False)
     if not isinstance(enabled, bool):
         notes.append("enabled in [mcp_apps] must be true or false. MCP Apps are off.")
+        enabled = False
+    return enabled, tuple(notes)
+
+
+def _intelligent_ui_enabled(value: object) -> tuple[bool, tuple[str, ...]]:
+    """``enabled`` of the ``[intelligent_ui]`` table (off by default), and what is wrong with it.
+    ``pi-rust`` reads the same table."""
+    if value is None:
+        return False, ()
+    if not isinstance(value, dict):
+        return False, ("intelligent_ui in agent.toml is not a table, and it is ignored.",)
+    notes = [
+        f'The key "{key}" in [intelligent_ui] is not known, and it is ignored.'
+        for key in value
+        if key != "enabled"
+    ]
+    enabled = value.get("enabled", False)
+    if not isinstance(enabled, bool):
+        notes.append("enabled in [intelligent_ui] must be true or false. Intelligent UI is off.")
         enabled = False
     return enabled, tuple(notes)
 
