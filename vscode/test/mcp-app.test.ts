@@ -128,6 +128,14 @@ describe("the controller", () => {
     await waitFor(() => log().length === 2, "the close");
   });
 
+  it("ends the pages when the agent starts again and the chat stays", async () => {
+    // The setup does this. The new agent does not serve the pages of the old one.
+    const { controller, messages } = await rig("1");
+    await controller.openApp("call_a", "dark");
+    await controller.restart(true);
+    expect(ofType(messages, "appClosed")).toEqual([{ type: "appClosed", toolCallId: "call_a" }]);
+  });
+
   it("asks the user about each link of a page", async () => {
     let yes = true;
     const { host, controller, messages } = await rig("1", { confirm: () => yes });
