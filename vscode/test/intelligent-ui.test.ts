@@ -201,7 +201,7 @@ describe("intelligent-ui v1 conformance (tests/conformance/iui/iui-v1.json)", ()
         (s: string, at: number) => s.slice(0, at) + '"' + s.slice(at), // stray quote
       ];
 
-      for (const c of suite.cases.slice(0, 8)) {
+      for (const c of suite.cases) {
         const positions = [0, 3, Math.floor(c.source.length / 3), Math.floor(c.source.length / 2), c.source.length - 5]
           .filter((p) => p >= 0 && p < c.source.length);
         for (const pos of positions) {

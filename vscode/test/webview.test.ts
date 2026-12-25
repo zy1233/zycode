@@ -3056,6 +3056,127 @@ describe.skipIf(!chrome || !built)("webview: P1 images, insertMention, saveAll, 
     expect(out.stoppedSourceText).toContain('const [n, setN] = useState(5)');
   });
 
+  it("keeps slider focus without detaching the iui root when a list or blockquote keeps growing (X18)", () => {
+    const listPart1 = [
+      "- Sizing:",
+      "  ```iui",
+      "  const [n, setN] = useState(4)",
+      "  <Card>",
+      '    <Slider label="Workers" value={n} min={1} max={16} onChange={setN} />',
+      '    <Metric label="Capacity" value={`${n * 10}`} />',
+      "  </Card>",
+      "  ```",
+    ].join("\n");
+    const listPart2 = "\n\n- Second item arrives";
+    const listPart3 = "\n- Third item arrives";
+    const quotePart1 = [
+      "> Quoted calculator:",
+      "> ```iui",
+      "> const [q, setQ] = useState(2)",
+      "> <Card>",
+      '>   <Slider label="Nodes" value={q} min={1} max={10} onChange={setQ} />',
+      '>   <Metric label="Total" value={`${q * 5}`} />',
+      "> </Card>",
+      "> ```",
+    ].join("\n");
+    const quotePart2 = "\n>\n> Extra line inside the blockquote.";
+    const out = run(
+      `${state}
+      state({});
+      host({ type: "agentText", messageId: "m1", text: ${lit(listPart1)} });
+      const m1 = document.querySelector(".msg.agent");
+      const listBlock = m1.querySelector("li .iui-block");
+      const listSlider = m1.querySelector("li .iui-slider input[type=range]");
+      let listBlurred = false;
+      listSlider.addEventListener("blur", () => { listBlurred = true; });
+      listSlider.focus();
+      listSlider.value = "9";
+      listSlider.dispatchEvent(new Event("input", { bubbles: true }));
+      host({ type: "agentText", messageId: "m1", text: ${lit(listPart2)} });
+      setTimeout(() => {
+        const afterItem2 = {
+          sameBlock: m1.querySelector("li .iui-block") === listBlock,
+          sameSlider: m1.querySelector("li .iui-slider input[type=range]") === listSlider,
+          keptFocus: document.activeElement === listSlider,
+          blurred: listBlurred,
+          sliderValue: listSlider.value,
+          metric: m1.querySelector("li .iui-metric-val")?.textContent,
+          items: m1.querySelectorAll("ul > li").length,
+        };
+        host({ type: "agentText", messageId: "m1", text: ${lit(listPart3)} });
+        setTimeout(() => {
+          host({ type: "turnEnd" });
+          const afterItem3 = {
+            sameBlock: m1.querySelector("li .iui-block") === listBlock,
+            sameSlider: m1.querySelector("li .iui-slider input[type=range]") === listSlider,
+            keptFocus: document.activeElement === listSlider,
+            blurred: listBlurred,
+            sliderValue: listSlider.value,
+            items: m1.querySelectorAll("ul > li").length,
+          };
+
+          host({ type: "agentText", messageId: "m2", text: ${lit(quotePart1)} });
+          const m2 = document.querySelectorAll(".msg.agent")[1];
+          const quoteBlock = m2.querySelector("blockquote .iui-block");
+          const quoteSlider = m2.querySelector("blockquote .iui-slider input[type=range]");
+          let quoteBlurred = false;
+          quoteSlider.addEventListener("blur", () => { quoteBlurred = true; });
+          quoteSlider.focus();
+          quoteSlider.value = "7";
+          quoteSlider.dispatchEvent(new Event("input", { bubbles: true }));
+          host({ type: "agentText", messageId: "m2", text: ${lit(quotePart2)} });
+          setTimeout(() => {
+            host({ type: "turnEnd" });
+            const afterQuote = {
+              sameBlock: m2.querySelector("blockquote .iui-block") === quoteBlock,
+              sameSlider: m2.querySelector("blockquote .iui-slider input[type=range]") === quoteSlider,
+              keptFocus: document.activeElement === quoteSlider,
+              blurred: quoteBlurred,
+              sliderValue: quoteSlider.value,
+              metric: m2.querySelector("blockquote .iui-metric-val")?.textContent,
+              quoteText: m2.querySelector("blockquote")?.textContent ?? "",
+            };
+            document.getElementById("result").textContent = JSON.stringify({
+              ok: true,
+              afterItem2,
+              afterItem3,
+              afterQuote,
+            });
+          }, 200);
+        }, 200);
+      }, 200);`,
+    );
+    expect(out).toMatchObject({
+      ok: true,
+      afterItem2: {
+        sameBlock: true,
+        sameSlider: true,
+        keptFocus: true,
+        blurred: false,
+        sliderValue: "9",
+        metric: "90",
+        items: 2,
+      },
+      afterItem3: {
+        sameBlock: true,
+        sameSlider: true,
+        keptFocus: true,
+        blurred: false,
+        sliderValue: "9",
+        items: 3,
+      },
+      afterQuote: {
+        sameBlock: true,
+        sameSlider: true,
+        keptFocus: true,
+        blurred: false,
+        sliderValue: "7",
+        metric: "35",
+      },
+    });
+    expect((out.afterQuote as { quoteText: string }).quoteText).toContain("Extra line inside the blockquote.");
+  });
+
   it("shows the page of an MCP tool in a frame, and hears only the agent's page", () => {
     const url = `http://127.0.0.1:4001/${"a".repeat(64)}/`;
     const out = run(`${state}

@@ -53,8 +53,8 @@ import { replaceIuiBlocksWithSnapshots } from "../core/intelligent-ui.js";
 import { pageKey, parsePageMessage } from "../core/mcp-app.js";
 import { checklistMark, type ResultBlockView } from "../core/tool-blocks.js";
 import { progressRows, progressSummary } from "../core/tool-progress.js";
-import { copyButton, el, highlightedText, renderBlocks } from "./dom.js";
-import { createIntelligentUiStore, reconcileChildNodes, type IntelligentUiStore } from "./intelligent-ui-dom.js";
+import { copyButton, el, highlightedText, patchBlocks, renderBlocks } from "./dom.js";
+import { createIntelligentUiStore, type IntelligentUiStore } from "./intelligent-ui-dom.js";
 
 interface PersistedWebviewState {
   draft: string;
@@ -1167,20 +1167,19 @@ function drawText(entry: MessageEntry): void {
     entry.frozenIuiCount = 0;
   }
   const ordinal = { count: entry.frozenIuiCount };
-  const frozen = renderBlocks(update.frozen, {
-    iuiStore: entry.iuiStore,
-    iuiOrdinal: ordinal,
-    messageClosed: entry.closed,
-  });
-  const nextFrozenIuiCount = ordinal.count;
-  const tail = renderBlocks(update.tail, {
-    iuiStore: entry.iuiStore,
-    iuiOrdinal: ordinal,
-    messageClosed: entry.closed,
-  });
-  reconcileChildNodes(entry.text, entry.frozenNodes, [...frozen, ...tail]);
-  entry.frozenNodes += frozen.length;
-  entry.frozenIuiCount = nextFrozenIuiCount;
+  const { prefixNodes, prefixIuiCount } = patchBlocks(
+    entry.text,
+    entry.frozenNodes,
+    [...update.frozen, ...update.tail],
+    {
+      iuiStore: entry.iuiStore,
+      iuiOrdinal: ordinal,
+      messageClosed: entry.closed,
+    },
+    update.frozen.length,
+  );
+  entry.frozenNodes += prefixNodes;
+  entry.frozenIuiCount = prefixIuiCount;
   syncMessageCopyText(entry);
   // A draw that waited changed the height after the message that asked for it was handled.
   scrollToEnd();

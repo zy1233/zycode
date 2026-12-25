@@ -182,10 +182,12 @@ mod tests {
 
     #[test]
     fn rejects_boolean_true_unknown_version_and_missing_base() {
-        assert!(parse_intelligent_ui_client_cap(Some(&json!({
-            "pi/capabilities": { "intelligentUi": true }
-        })))
-        .is_none());
+        assert!(
+            parse_intelligent_ui_client_cap(Some(&json!({
+                "pi/capabilities": { "intelligentUi": true }
+            })))
+            .is_none()
+        );
         assert!(parse_intelligent_ui_client_cap(Some(&json!({
             "pi/capabilities": { "intelligentUi": { "version": 2, "components": all_v1_components() } }
         })))

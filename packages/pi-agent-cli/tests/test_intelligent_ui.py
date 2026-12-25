@@ -8,16 +8,23 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from acp.schema import ClientCapabilities, Implementation
+from acp import text_block
+from acp.schema import (
+    ClientCapabilities,
+    DeniedOutcome,
+    Implementation,
+    RequestPermissionResponse,
+)
 
 from pi_agent_cli.agent import PiAcpAgent
-from pi_agent_cli.config import load_config
+from pi_agent_cli.config import CliConfig, load_config
 from pi_agent_cli.intelligent_ui import (
     ACP_INTELLIGENT_UI_CAPABILITY,
     agent_cap_value,
     parse_client_cap,
     render_prompt,
 )
+from pi_agent_core.tests.mock_stream import mock_text_stream
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -127,6 +134,61 @@ def test_render_prompt_filters_components_and_ask_user_question():
     assert "{{components}}" not in prompt_all
 
 
+class _StubClient:
+    async def session_update(self, session_id: str, update: Any, **kwargs: Any) -> None:
+        return None
+
+    async def request_permission(
+        self, session_id: str, tool_call: Any, options: list[Any], **kwargs: Any
+    ) -> RequestPermissionResponse:
+        return RequestPermissionResponse(outcome=DeniedOutcome(outcome="cancelled"))
+
+
+async def _session_system_prompt(
+    tmp_path: Path,
+    *,
+    enabled: bool,
+    client_name: str,
+    client_capabilities: ClientCapabilities | None,
+    plan_mode: bool = True,
+) -> tuple[Any, str]:
+    home = tmp_path / "home"
+    work = tmp_path / "work"
+    home.mkdir(parents=True, exist_ok=True)
+    work.mkdir(parents=True, exist_ok=True)
+    seen_prompts: list[str] = []
+
+    async def fake_stream(model: Any, context: Any, options: Any = None) -> Any:
+        seen_prompts.append(context.system_prompt or "")
+        return await mock_text_stream(model, context, options)
+
+    config = CliConfig(
+        permission="ask",
+        provider="mock",
+        model_id="mock",
+        intelligent_ui=enabled,
+    )
+    agent = PiAcpAgent(stream_fn=fake_stream, home=home, config=config)
+    agent.on_connect(_StubClient())  # type: ignore[arg-type]
+    init = await agent.initialize(
+        protocol_version=1,
+        client_info=Implementation(name=client_name, version="1.0.0"),
+        client_capabilities=client_capabilities,
+    )
+    extra: dict[str, Any] = {} if plan_mode else {"planMode": False}
+    session = (await agent.new_session(cwd=str(work), **extra)).session_id
+    await agent.prompt(session_id=session, prompt=[text_block("hello")])
+    assert seen_prompts
+    return init, seen_prompts[0]
+
+
+def _x18_caps(components: list[str] | None = None) -> ClientCapabilities:
+    comps = _all_v1_components() if components is None else components
+    return ClientCapabilities(
+        field_meta={"pi/capabilities": {"intelligentUi": {"version": 1, "components": comps}}}
+    )
+
+
 @pytest.mark.asyncio
 async def test_initialize_announces_intelligent_ui_only_when_enabled(tmp_path: Path):
     off_home = tmp_path / "off"
@@ -143,19 +205,65 @@ async def test_initialize_announces_intelligent_ui_only_when_enabled(tmp_path: P
     resp_on = await agent_on.initialize(
         protocol_version=1,
         client_info=Implementation(name="zycode-vscode", version="1.0.0"),
-        client_capabilities=ClientCapabilities(
-            field_meta={
-                "pi/capabilities": {
-                    "intelligentUi": {"version": 1, "components": _all_v1_components()}
-                }
-            }
-        ),
+        client_capabilities=_x18_caps(),
     )
     assert resp_on.field_meta is not None
     assert resp_on.field_meta["pi/capabilities"][ACP_INTELLIGENT_UI_CAPABILITY] == agent_cap_value()
 
 
-def test_chat_gateway_never_receives_intelligent_ui_prompt(tmp_path: Path):
-    """Verify the client name check is independent of Plan mode."""
-    gw_info: Any = Implementation(name="zycode-chat", version="1.0.0")
-    assert getattr(gw_info, "name", None) == "zycode-chat"
+@pytest.mark.asyncio
+async def test_session_receives_prompt_only_when_enabled_negotiated_and_interactive(tmp_path: Path):
+    # Enabled + interactive client + X18 v1 (even with planMode=False: independent of Plan mode).
+    init_on, prompt_on = await _session_system_prompt(
+        tmp_path / "on",
+        enabled=True,
+        client_name="zycode-vscode",
+        client_capabilities=_x18_caps(),
+        plan_mode=False,
+    )
+    assert init_on.field_meta is not None
+    assert init_on.field_meta["pi/capabilities"][ACP_INTELLIGENT_UI_CAPABILITY] == agent_cap_value()
+    expected_no_ask = render_prompt(_all_v1_components(), has_ask_user_question=False)
+    assert expected_no_ask is not None and expected_no_ask in prompt_on
+    assert "ask_user_question" not in prompt_on
+
+    # Setting off: no capability announcement and no iui prompt.
+    init_off, prompt_off = await _session_system_prompt(
+        tmp_path / "off",
+        enabled=False,
+        client_name="zycode-vscode",
+        client_capabilities=_x18_caps(),
+    )
+    assert init_off.field_meta is not None
+    assert ACP_INTELLIGENT_UI_CAPABILITY not in init_off.field_meta["pi/capabilities"]
+    assert "```iui" not in prompt_off
+
+    # Missing X18 capability (or boolean true): no iui prompt.
+    _, prompt_no_cap = await _session_system_prompt(
+        tmp_path / "no_cap",
+        enabled=True,
+        client_name="zycode-vscode",
+        client_capabilities=ClientCapabilities(),
+    )
+    assert "```iui" not in prompt_no_cap
+
+    bool_caps = ClientCapabilities(field_meta={"pi/capabilities": {"intelligentUi": True}})
+    _, prompt_bool_cap = await _session_system_prompt(
+        tmp_path / "bool_cap",
+        enabled=True,
+        client_name="zycode-vscode",
+        client_capabilities=bool_caps,
+    )
+    assert "```iui" not in prompt_bool_cap
+
+
+@pytest.mark.asyncio
+async def test_chat_gateway_never_receives_intelligent_ui_prompt(tmp_path: Path):
+    """Real session opened by ``zycode-chat`` gets no Intelligent UI prompt even with setting on."""
+    _, prompt_gw = await _session_system_prompt(
+        tmp_path / "gw",
+        enabled=True,
+        client_name="zycode-chat",
+        client_capabilities=_x18_caps(),
+    )
+    assert "```iui" not in prompt_gw

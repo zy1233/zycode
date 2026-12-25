@@ -194,6 +194,58 @@
    "warnings": [],
    "snapshot": "n/a",
    "steps": []
+  },
+  {
+   "name": "ternary apostrophes in text",
+   "source": "const [on, setOn] = useState(true)\n<Col><Button label=\"toggle\" onClick={() => setOn(!on)} />{on ? <Text>Don't wait</Text> : <Text>It's off</Text>}</Col>",
+   "warnings": [],
+   "snapshot": "Don't wait",
+   "steps": [
+    {
+     "action": "0.0:onClick",
+     "snapshot": "It's off"
+    }
+   ]
+  },
+  {
+   "name": "ternary slash comment in text",
+   "source": "const [on, setOn] = useState(true)\n<Col>{on ? <Text>5 / 3 // about 1.67</Text> : null}</Col>",
+   "warnings": [],
+   "snapshot": "5 / 3 // about 1.67",
+   "steps": []
+  },
+  {
+   "name": "ternary unmatched parens and colon in text",
+   "source": "const [on, setOn] = useState(true)\n<Col><Button label=\"toggle\" onClick={() => setOn(!on)} />{on ? (<Text>1) first :(</Text>) : (<Text>(none</Text>)}</Col>",
+   "warnings": [],
+   "snapshot": "1) first :(",
+   "steps": [
+    {
+     "action": "0.0:onClick",
+     "snapshot": "(none"
+    }
+   ]
+  },
+  {
+   "name": "ternary quote and backtick in text",
+   "source": "const [on, setOn] = useState(true)\n<Col>{on ? <Text>5\" disk, `raw</Text> : null}</Col>",
+   "warnings": [],
+   "snapshot": "5\" disk, `raw",
+   "steps": []
+  },
+  {
+   "name": "quoted prop keeps backslashes",
+   "source": "<Card title=\"C:\\temp\\new\"><Code lang=\"ts\" code=\"/\\d+/\" /></Card>",
+   "warnings": [],
+   "snapshot": "C:\\temp\\new\n/\\d+/",
+   "steps": []
+  },
+  {
+   "name": "quoted prop allows newline",
+   "source": "<Card title=\"two\n  lines\"><Text>x</Text></Card>",
+   "warnings": [],
+   "snapshot": "two\n  lines\nx",
+   "steps": []
   }
  ],
  "errors": [

@@ -2,7 +2,7 @@ import { cleanCodeLine, codeLanguageLabel } from "../core/copy.js";
 import { isIntelligentUiLang } from "../core/intelligent-ui.js";
 import { inlineText, type Align, type Block, type Inline } from "../core/markdown.js";
 import { isSafeLink } from "../core/protocol.js";
-import { renderIntelligentUiBlock, type IntelligentUiStore } from "./intelligent-ui-dom.js";
+import { reconcileChildNodes, renderIntelligentUiBlock, type IntelligentUiStore } from "./intelligent-ui-dom.js";
 
 type Child = Node | string | null | undefined | false;
 
@@ -409,4 +409,106 @@ function blockNodes(block: Block, opts?: RenderBlocksOptions): Node[] {
 /** Builds DOM nodes from parsed Markdown. It never sets `innerHTML`. */
 export function renderBlocks(blocks: Block[], opts?: RenderBlocksOptions): Node[] {
   return blocks.flatMap((block) => blockNodes(block, opts));
+}
+
+function containsIuiBlock(block: Block): boolean {
+  if (block.t === "code") return isIntelligentUiLang(block.lang);
+  if (block.t === "list") return block.items.some((item) => item.some(containsIuiBlock));
+  if (block.t === "quote") return block.blocks.some(containsIuiBlock);
+  return false;
+}
+
+function findContainerWithIui(
+  parent: HTMLElement,
+  fromIndex: number,
+  tagName: string,
+  targetOrdinal: number,
+  store: IntelligentUiStore,
+  claimed: Set<Node>,
+): HTMLElement | undefined {
+  const root = store.entries.get(targetOrdinal)?.root;
+  if (!root) return undefined;
+  for (let i = fromIndex; i < parent.childNodes.length; i++) {
+    const child = parent.childNodes[i];
+    if (
+      child instanceof HTMLElement &&
+      !claimed.has(child) &&
+      child.tagName === tagName &&
+      child.contains(root)
+    ) {
+      claimed.add(child);
+      return child;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Reconciles `blocks` into `parent` starting at `fromIndex` without detaching any live
+ * Intelligent UI root element — including inside lists and blockquotes (spec Section 8.2.2).
+ */
+export function patchBlocks(
+  parent: HTMLElement,
+  fromIndex: number,
+  blocks: readonly Block[],
+  opts?: RenderBlocksOptions,
+  countPrefixBlocks = 0,
+): { prefixNodes: number; prefixIuiCount: number } {
+  const desired: Node[] = [];
+  const claimed = new Set<Node>();
+  let prefixNodes = 0;
+  let prefixIuiCount = opts?.iuiOrdinal?.count ?? 0;
+
+  for (let bIdx = 0; bIdx < blocks.length; bIdx++) {
+    const block = blocks[bIdx]!;
+    if (opts?.iuiStore !== undefined && block.t === "list" && containsIuiBlock(block)) {
+      const tag = block.ordered ? "OL" : "UL";
+      const targetOrdinal = opts.iuiOrdinal?.count ?? 0;
+      const existingList = findContainerWithIui(parent, fromIndex, tag, targetOrdinal, opts.iuiStore, claimed);
+      const listEl = existingList ?? el(block.ordered ? "ol" : "ul");
+      if (block.ordered && block.start !== 1) listEl.setAttribute("start", String(block.start));
+      else listEl.removeAttribute("start");
+
+      const desiredItems: HTMLElement[] = [];
+      const claimedItems = new Set<Node>();
+      for (const item of block.items) {
+        const hasIui = item.some(containsIuiBlock);
+        const itemOrd = opts.iuiOrdinal?.count ?? 0;
+        const existingLi =
+          existingList && hasIui
+            ? findContainerWithIui(existingList, 0, "LI", itemOrd, opts.iuiStore, claimedItems)
+            : undefined;
+        const li = existingLi ?? document.createElement("li");
+        if (existingLi) {
+          patchBlocks(existingLi, 0, item, opts);
+        } else {
+          li.append(...renderBlocks(item, opts));
+        }
+        desiredItems.push(li);
+      }
+      reconcileChildNodes(listEl, 0, desiredItems);
+      desired.push(listEl);
+    } else if (opts?.iuiStore !== undefined && block.t === "quote" && containsIuiBlock(block)) {
+      const targetOrdinal = opts.iuiOrdinal?.count ?? 0;
+      const existingQuote = findContainerWithIui(parent, fromIndex, "BLOCKQUOTE", targetOrdinal, opts.iuiStore, claimed);
+      if (existingQuote) {
+        patchBlocks(existingQuote, 0, block.blocks, opts);
+        desired.push(existingQuote);
+      } else {
+        const quoteEl = document.createElement("blockquote");
+        quoteEl.append(...renderBlocks(block.blocks, opts));
+        desired.push(quoteEl);
+      }
+    } else {
+      desired.push(...blockNodes(block, opts));
+    }
+
+    if (bIdx + 1 === countPrefixBlocks) {
+      prefixNodes = desired.length;
+      prefixIuiCount = opts?.iuiOrdinal?.count ?? 0;
+    }
+  }
+
+  reconcileChildNodes(parent, fromIndex, desired);
+  return { prefixNodes, prefixIuiCount };
 }

@@ -485,6 +485,33 @@ function scanQuotedString(
   throw new ParseErr("unexpected-end", "unterminated string literal", startLine);
 }
 
+/**
+ * Scan a quoted JSX prop value (`"..."` or `'...'`) per spec Section 3.4:
+ * read verbatim to the matching quote (backslashes are ordinary characters,
+ * newlines are allowed) and decode only HTML entities.
+ */
+function scanJsxPropString(
+  src: string,
+  startIdx: number,
+  startLine: number,
+  closed: boolean,
+): { value: string; next: number; line: number } {
+  const n = src.length;
+  const quote = src[startIdx]!;
+  let i = startIdx + 1;
+  let line = startLine;
+  while (i < n) {
+    const ch = src[i]!;
+    if (ch === quote) {
+      return { value: decodeEntities(src.slice(startIdx + 1, i)), next: i + 1, line };
+    }
+    if (ch === "\n") line++;
+    i++;
+  }
+  if (!closed) throw new Incomplete(startLine);
+  throw new ParseErr("unexpected-end", "unterminated prop string", startLine);
+}
+
 function countNewlines(src: string, from: number, to: number): number {
   let count = 0;
   for (let i = from; i < to; i++) {
@@ -1448,12 +1475,12 @@ class BlockParser {
 
       const ch = s[this.pos]!;
       if (ch === '"' || ch === "'") {
-        const res = scanQuotedString(s, this.pos, this.line, this.closed);
+        const res = scanJsxPropString(s, this.pos, this.line, this.closed);
         this.pos = res.next;
         this.line = res.line;
         rawProps.push({
           name: propName,
-          value: { k: "str", v: decodeEntities(res.value), line: propLine },
+          value: { k: "str", v: res.value, line: propLine },
           line: propLine,
         });
       } else if (ch === "{") {
@@ -1649,8 +1676,8 @@ class BlockParser {
    * Parse `{ ... }` inside an element.
    * Supports:
    * - `{}` / `{/* comment *\/}` (empty)
-   * - `{cond && <El>...</El>}` and `{cond && (<El>...</El>)}` (streams element as soon as `<El>` opens!)
-   * - `{cond ? <A/> : <B/>}` and `{cond ? (<A/>) : null}` (waits for `}` when streaming)
+   * - `{cond && [(]<El>...</El>[)]}` (parses `<El>` in place via `parseElement`)
+   * - `{cond ? [(]<A>...</A>[)] : (null | [(]<B>...</B>[)])}` (parses `<A>`/`<B>` in place via `parseElement`)
    * - `{expr}` (waits for `}` when streaming)
    */
   private parseBracedChild(
@@ -1663,45 +1690,104 @@ class BlockParser {
     const braceLine = this.line;
     this.pos++; // skip '{'
 
-    // Try to detect streaming `{cond && [(]<Tag...` BEFORE scanning to closing `}`!
-    const andProbe = this.findStreamingAndElement();
-    if (andProbe !== null) {
-      const condExpr = parseExprString(andProbe.condText, braceLine);
+    const probe = this.findConditionalJsx(braceLine);
+    if (probe !== null) {
+      const condExpr = parseExprString(probe.condText, braceLine);
       this.checkExpr(condExpr, new Set(), false);
-      this.pos = andProbe.elemPos;
-      this.line = andProbe.elemLine;
-      const el = this.parseElement(childId, parentCtx, depth + 1);
-      if (this.hitIncomplete) {
+      this.pos = probe.elemPos;
+      this.line = probe.elemLine;
+
+      if (probe.kind === "and") {
+        const el = this.parseElement(childId, parentCtx, depth + 1);
+        if (this.hitIncomplete) {
+          return { k: "and", cond: condExpr, el, line: braceLine };
+        }
+        this.consumeConditionalClosing(probe.hasParen);
         return { k: "and", cond: condExpr, el, line: braceLine };
       }
-      // Now consume optional `)` (if `(` preceded `<Tag`) and closing `}`.
-      this.skipWsAndComments();
-      if (andProbe.hasParen) {
+
+      // Ternary JSX: `{cond ? [(]<Yes>[)] : (null | [(]<No>[)])}`
+      const yesEl = this.parseElement(childId, parentCtx, depth + 1);
+      if (this.hitIncomplete) {
+        return { k: "tern", cond: condExpr, yes: yesEl, no: null, line: braceLine };
+      }
+      const partialYes = (): ChildAst => {
+        this.hitIncomplete = true;
+        return { k: "tern", cond: condExpr, yes: yesEl, no: null, line: braceLine };
+      };
+
+      if (!this.skipWsStreaming()) return partialYes();
+      if (probe.hasParen) {
         if (this.pos >= n) {
-          if (!this.closed) {
-            this.hitIncomplete = true;
-            return { k: "and", cond: condExpr, el, line: braceLine };
-          }
+          if (!this.closed) return partialYes();
           throw new Incomplete(this.line);
         }
         if (s[this.pos] !== ")") {
-          throw new ParseErr("syntax", `expected ")" after conditional element`, this.line);
+          throw new ParseErr("syntax", 'expected ")" after ternary branch', this.line);
         }
         this.pos++;
-        this.skipWsAndComments();
+        if (!this.skipWsStreaming()) return partialYes();
       }
+
       if (this.pos >= n) {
-        if (!this.closed) {
-          this.hitIncomplete = true;
-          return { k: "and", cond: condExpr, el, line: braceLine };
-        }
+        if (!this.closed) return partialYes();
         throw new Incomplete(this.line);
       }
-      if (s[this.pos] !== "}") {
-        throw new ParseErr("syntax", `expected "}" after conditional element`, this.line);
+      if (s[this.pos] !== ":") {
+        throw new ParseErr("syntax", 'expected ":" in ternary expression', this.line);
       }
       this.pos++;
-      return { k: "and", cond: condExpr, el, line: braceLine };
+
+      if (!this.skipWsStreaming()) return partialYes();
+      if (this.pos >= n) {
+        if (!this.closed) return partialYes();
+        throw new Incomplete(this.line);
+      }
+
+      let noEl: ElementAst | null = null;
+      let noHasParen = false;
+      if (s[this.pos] === "(" || s[this.pos] === "<") {
+        if (s[this.pos] === "(") {
+          noHasParen = true;
+          this.pos++;
+          if (!this.skipWsStreaming()) return partialYes();
+          if (this.pos >= n) {
+            if (!this.closed) return partialYes();
+            throw new Incomplete(this.line);
+          }
+          if (s[this.pos] !== "<") {
+            throw new ParseErr("syntax", 'expected JSX element after "(" in ternary', this.line);
+          }
+        }
+        try {
+          noEl = this.parseElement(childId, parentCtx, depth + 1);
+        } catch (err) {
+          if (err instanceof Incomplete && !this.closed) {
+            return partialYes();
+          }
+          throw err;
+        }
+        if (this.hitIncomplete) {
+          return { k: "tern", cond: condExpr, yes: yesEl, no: noEl, line: braceLine };
+        }
+      } else {
+        const wStart = this.pos;
+        while (this.pos < n && /[A-Za-z0-9_$]/.test(s[this.pos]!)) this.pos++;
+        const word = s.slice(wStart, this.pos);
+        if (word.length > 0 && this.pos >= n && !this.closed && "null".startsWith(word)) {
+          return partialYes();
+        }
+        if (word !== "null") {
+          throw new ParseErr(
+            "syntax",
+            'expected JSX element or "null" in ternary false branch',
+            this.line,
+          );
+        }
+      }
+
+      this.consumeConditionalClosing(noHasParen);
+      return { k: "tern", cond: condExpr, yes: yesEl, no: noEl, line: braceLine };
     }
 
     // Otherwise scan to matching `}` (throws Incomplete if !closed).
@@ -1712,20 +1798,7 @@ class BlockParser {
       return null;
     }
 
-    // Check ternary with JSX element: `cond ? [(]<A>[)] : (null | [(]<B>[)])`
-    const ternParts = splitTopLevelTernaryJsx(brace.content, brace.line);
-    if (ternParts !== null) {
-      const condExpr = parseExprString(ternParts.cond, brace.line);
-      this.checkExpr(condExpr, new Set(), false);
-      const yesEl = this.parseSubElement(ternParts.yes, ternParts.yesLine, childId, parentCtx, depth + 1);
-      let noEl: ElementAst | null = null;
-      if (ternParts.no !== null) {
-        noEl = this.parseSubElement(ternParts.no, ternParts.noLine, childId, parentCtx, depth + 1);
-      }
-      return { k: "tern", cond: condExpr, yes: yesEl, no: noEl, line: brace.line };
-    }
-
-    // Otherwise it's a value expression `{expr}`
+    // Value expression `{expr}`
     const expr = parseExprString(brace.content, brace.line);
     if (parentCtx.spec.children === "none") {
       throw new ParseErr("bad-child", `<${parentCtx.tag}> cannot contain expressions`, brace.line);
@@ -1741,11 +1814,58 @@ class BlockParser {
     return { k: "expr", expr, line: brace.line };
   }
 
+  private skipWsStreaming(): boolean {
+    try {
+      this.skipWsAndComments();
+      return true;
+    } catch (err) {
+      if (err instanceof Incomplete && !this.closed) {
+        this.hitIncomplete = true;
+        return false;
+      }
+      throw err;
+    }
+  }
+
+  private consumeConditionalClosing(hasParen: boolean): boolean {
+    const s = this.src;
+    const n = s.length;
+    if (!this.skipWsStreaming()) return false;
+    if (hasParen) {
+      if (this.pos >= n) {
+        if (!this.closed) {
+          this.hitIncomplete = true;
+          return false;
+        }
+        throw new Incomplete(this.line);
+      }
+      if (s[this.pos] !== ")") {
+        throw new ParseErr("syntax", 'expected ")" after conditional element', this.line);
+      }
+      this.pos++;
+      if (!this.skipWsStreaming()) return false;
+    }
+    if (this.pos >= n) {
+      if (!this.closed) {
+        this.hitIncomplete = true;
+        return false;
+      }
+      throw new Incomplete(this.line);
+    }
+    if (s[this.pos] !== "}") {
+      throw new ParseErr("syntax", 'expected "}" after conditional element', this.line);
+    }
+    this.pos++;
+    return true;
+  }
+
   /**
-   * Look ahead from right after `{` for `cond && [(] <Tag` at paren/bracket/brace depth 0,
-   * where `&&` is followed by an element start (and not a ternary `?`).
+   * Scan from right after `{` for top-level `&&` or `?` followed by optional `(` and `<`.
+   * Stops before the JSX element so `parseElement` parses the element in place without
+   * ever scanning JSX text with a JS lexer.
    */
-  private findStreamingAndElement(): {
+  private findConditionalJsx(braceLine: number): {
+    kind: "and" | "tern";
     condText: string;
     hasParen: boolean;
     elemPos: number;
@@ -1757,6 +1877,80 @@ class BlockParser {
     let i = startPos;
     let line = this.line;
     let depth = 0;
+
+    const skipWsAndCommentsFrom = (
+      pos0: number,
+      line0: number,
+    ): { pos: number; line: number; incomplete: boolean } => {
+      let j = pos0;
+      let jLine = line0;
+      while (j < n) {
+        const c = s[j]!;
+        if (c === " " || c === "\t" || c === "\r") {
+          j++;
+          continue;
+        }
+        if (c === "\n") {
+          jLine++;
+          j++;
+          continue;
+        }
+        if (c === "/") {
+          if (j + 1 >= n) {
+            return { pos: j, line: jLine, incomplete: !this.closed };
+          }
+          if (s[j + 1] === "/") {
+            j += 2;
+            while (j < n && s[j] !== "\n") j++;
+            if (j >= n) return { pos: j, line: jLine, incomplete: !this.closed };
+            continue;
+          }
+          if (s[j + 1] === "*") {
+            const end = s.indexOf("*/", j + 2);
+            if (end === -1) return { pos: j, line: jLine, incomplete: !this.closed };
+            jLine += countNewlines(s, j, end + 2);
+            j = end + 2;
+            continue;
+          }
+        }
+        break;
+      }
+      return { pos: j, line: jLine, incomplete: j >= n && !this.closed };
+    };
+
+    const probeElementStart = (
+      kind: "and" | "tern",
+      opPos: number,
+      afterOpPos: number,
+      afterOpLine: number,
+    ):
+      | { kind: "and" | "tern"; condText: string; hasParen: boolean; elemPos: number; elemLine: number }
+      | "incomplete"
+      | "none" => {
+      const ws1 = skipWsAndCommentsFrom(afterOpPos, afterOpLine);
+      if (ws1.incomplete) return "incomplete";
+      let j = ws1.pos;
+      let jLine = ws1.line;
+      let hasParen = false;
+      if (j < n && s[j] === "(") {
+        hasParen = true;
+        const ws2 = skipWsAndCommentsFrom(j + 1, jLine);
+        if (ws2.incomplete) return "incomplete";
+        j = ws2.pos;
+        jLine = ws2.line;
+      }
+      if (j < n && s[j] === "<") {
+        if (j + 1 >= n && !this.closed) return "incomplete";
+        return {
+          kind,
+          condText: s.slice(startPos, opPos),
+          hasParen,
+          elemPos: j,
+          elemLine: jLine,
+        };
+      }
+      return "none";
+    };
 
     while (i < n) {
       const ch = s[i]!;
@@ -1803,42 +1997,25 @@ class BlockParser {
         continue;
       }
       if (ch === "}") {
-        if (depth === 0) return null; // reached end of `{...}` without `&& <Tag`
+        if (depth === 0) return null;
         depth--;
         i++;
         continue;
       }
+      if (depth === 0 && ch === "?" && s[i + 1] === "?") {
+        i += 2;
+        continue;
+      }
       if (depth === 0 && ch === "?") {
-        return null; // ternary, not `&& <El>`
+        const res = probeElementStart("tern", i, i + 1, line);
+        if (res === "incomplete") throw new Incomplete(braceLine);
+        if (res !== "none") return res;
+        return null; // Value ternary, not JSX ternary
       }
       if (depth === 0 && ch === "&" && s[i + 1] === "&") {
-        const ampPos = i;
-        let j = i + 2;
-        let jLine = line;
-        const skipWs = (): void => {
-          while (j < n) {
-            if (s[j] === " " || s[j] === "\t" || s[j] === "\r") j++;
-            else if (s[j] === "\n") {
-              jLine++;
-              j++;
-            } else break;
-          }
-        };
-        skipWs();
-        let hasParen = false;
-        if (j < n && s[j] === "(") {
-          hasParen = true;
-          j++;
-          skipWs();
-        }
-        if (j < n && s[j] === "<" && j + 1 < n && /[A-Za-z_$>]/.test(s[j + 1]!)) {
-          return {
-            condText: s.slice(startPos, ampPos),
-            hasParen,
-            elemPos: j,
-            elemLine: jLine,
-          };
-        }
+        const res = probeElementStart("and", i, i + 2, line);
+        if (res === "incomplete") throw new Incomplete(braceLine);
+        if (res !== "none") return res;
         i += 2;
         continue;
       }
@@ -1846,43 +2023,6 @@ class BlockParser {
       i++;
     }
     return null;
-  }
-
-  private parseSubElement(
-    raw: string,
-    startLine: number,
-    id: string,
-    parentCtx: { tag: string; spec: CatalogComponentSpec; tableCols?: number },
-    depth: number,
-  ): ElementAst {
-    let trimmed = raw.trim();
-    let line = startLine;
-    // Strip wrapping parentheses `(<Card />)`
-    while (trimmed.startsWith("(") && trimmed.endsWith(")")) {
-      const inner = trimmed.slice(1, -1);
-      if (isBalancedParens(inner)) {
-        const leading = raw.slice(0, raw.indexOf("(") + 1);
-        line += countNewlines(leading, 0, leading.length);
-        trimmed = inner.trim();
-      } else {
-        break;
-      }
-    }
-    if (!trimmed.startsWith("<")) {
-      throw new ParseErr("syntax", "expected JSX element in conditional branch", line);
-    }
-    const sub = new BlockParser(trimmed, true);
-    sub.line = line;
-    sub.elementCount = this.elementCount;
-    for (const [k, v] of this.scope) sub.scope.set(k, v);
-    const el = sub.parseElement(id, parentCtx, depth);
-    sub.skipWsAndComments();
-    if (sub.pos < trimmed.length) {
-      throw new ParseErr("syntax", "unexpected trailing tokens in conditional branch", sub.line);
-    }
-    this.elementCount = sub.elementCount;
-    this.warnings.push(...sub.warnings);
-    return el;
   }
 
   private scanBracedContent(): { content: string; line: number } {
@@ -2207,126 +2347,6 @@ function isTextLessThanFollower(ch: string): boolean {
 function isOnlyComments(s: string): boolean {
   const toks = tokenizeJs(s, 1, true);
   return toks.length === 1 && toks[0]!.kind === "eof";
-}
-
-function isBalancedParens(s: string): boolean {
-  let depth = 0;
-  let i = 0;
-  while (i < s.length) {
-    const ch = s[i]!;
-    if (ch === '"' || ch === "'") {
-      try {
-        i = scanQuotedString(s, i, 1, true).next;
-      } catch {
-        return false;
-      }
-      continue;
-    }
-    if (ch === "`") {
-      try {
-        i = scanTemplateLiteral(s, i, 1, true).next;
-      } catch {
-        return false;
-      }
-      continue;
-    }
-    if (ch === "(") depth++;
-    else if (ch === ")") {
-      depth--;
-      if (depth < 0) return false;
-    }
-    i++;
-  }
-  return depth === 0;
-}
-
-/**
- * Split a top-level ternary `{cond ? <A> : <B>}` (or `: null`) if either branch starts with a JSX element.
- * Returns null if it is a normal value ternary `{cond ? "a" : "b"}`.
- */
-function splitTopLevelTernaryJsx(
-  src: string,
-  startLine: number,
-): { cond: string; yes: string; yesLine: number; no: string | null; noLine: number } | null {
-  const n = src.length;
-  let depth = 0;
-  let qPos = -1;
-  let cPos = -1;
-  let ternDepth = 0;
-  let i = 0;
-
-  while (i < n) {
-    const ch = src[i]!;
-    if (ch === '"' || ch === "'") {
-      try {
-        i = scanQuotedString(src, i, 1, true).next;
-      } catch {
-        return null;
-      }
-      continue;
-    }
-    if (ch === "`") {
-      try {
-        i = scanTemplateLiteral(src, i, 1, true).next;
-      } catch {
-        return null;
-      }
-      continue;
-    }
-    if (ch === "/" && src[i + 1] === "/") {
-      while (i < n && src[i] !== "\n") i++;
-      continue;
-    }
-    if (ch === "/" && src[i + 1] === "*") {
-      const end = src.indexOf("*/", i + 2);
-      if (end === -1) return null;
-      i = end + 2;
-      continue;
-    }
-    if (ch === "(" || ch === "[" || ch === "{") depth++;
-    else if (ch === ")" || ch === "]" || ch === "}") depth--;
-    else if (depth === 0) {
-      if (ch === "?" && src[i + 1] !== "?") {
-        if (qPos === -1) qPos = i;
-        else ternDepth++;
-      } else if (ch === "?") {
-        i += 2;
-        continue;
-      } else if (ch === ":" && qPos !== -1) {
-        if (ternDepth === 0) {
-          cPos = i;
-          break;
-        }
-        ternDepth--;
-      }
-    }
-    i++;
-  }
-
-  if (qPos === -1 || cPos === -1) return null;
-  const cond = src.slice(0, qPos);
-  const yes = src.slice(qPos + 1, cPos);
-  const no = src.slice(cPos + 1);
-
-  const startsWithJsx = (branch: string): boolean => {
-    let t = branch.trim();
-    while (t.startsWith("(") && t.endsWith(")") && isBalancedParens(t.slice(1, -1))) {
-      t = t.slice(1, -1).trim();
-    }
-    return t.startsWith("<");
-  };
-
-  if (!startsWithJsx(yes)) return null;
-  const noTrim = no.trim();
-  const yesLine = startLine + countNewlines(src, 0, qPos + 1);
-  const noLine = startLine + countNewlines(src, 0, cPos + 1);
-  return {
-    cond,
-    yes,
-    yesLine,
-    no: noTrim === "null" ? null : no,
-    noLine,
-  };
 }
 
 /** Pure parse + static check of an `iui` block. */

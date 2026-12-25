@@ -3198,21 +3198,20 @@ impl Agent {
         options.pdd_kit = state.pdd.as_ref().map(|pdd| {
             crate::pdd_kit::prompt_block(&pdd.status.lock_ignore_poison(), pdd.ast_grep)
         });
-        options.intelligent_ui = if config.intelligent_ui
-            && self.client_interactive.load(Ordering::SeqCst)
-        {
-            self.client_intelligent_ui
-                .lock_ignore_poison()
-                .as_ref()
-                .and_then(|cap| {
-                    zycode_protocol::render_intelligent_ui_prompt(
-                        &cap.components,
-                        tools.contains(&crate::ask::NAME),
-                    )
-                })
-        } else {
-            None
-        };
+        options.intelligent_ui =
+            if config.intelligent_ui && self.client_interactive.load(Ordering::SeqCst) {
+                self.client_intelligent_ui
+                    .lock_ignore_poison()
+                    .as_ref()
+                    .and_then(|cap| {
+                        zycode_protocol::render_intelligent_ui_prompt(
+                            &cap.components,
+                            tools.contains(&crate::ask::NAME),
+                        )
+                    })
+            } else {
+                None
+            };
         if config.git_enabled && trusted {
             options.git_status = snapshot_git_context(
                 &cwd,

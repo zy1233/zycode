@@ -85,9 +85,23 @@ export function renderIntelligentUiBlock(
     entry.sourceCode.textContent = source;
   }
 
-  const view = entry.runtime.update(source, closed);
-  applyView(entry, view, store, tokenizeCodeLine);
+  try {
+    const view = entry.runtime.update(source, closed);
+    applyView(entry, view, store, tokenizeCodeLine);
+  } catch (err) {
+    showUnexpectedError(entry, err);
+  }
   return entry.root;
+}
+
+function showUnexpectedError(entry: IntelligentUiEntry, err: unknown): void {
+  const raw = err instanceof Error ? err.message : String(err);
+  const singleLine = raw.replace(/\s+/g, " ").trim() || "unexpected error";
+  const text = `This view cannot be drawn: ${singleLine}`;
+  if (entry.errorBanner.textContent !== text) {
+    entry.errorBanner.textContent = text;
+  }
+  syncVisibility(entry, true);
 }
 
 function createEntry(
@@ -222,9 +236,13 @@ function applyView(
   }
 
   const onAction: ActionHandler = (actionId, value) => {
-    const nextView = entry.runtime.dispatch(actionId, value);
-    applyView(entry, nextView, store, tokenizeCodeLine);
-    store.onStateChange?.();
+    try {
+      const nextView = entry.runtime.dispatch(actionId, value);
+      applyView(entry, nextView, store, tokenizeCodeLine);
+      store.onStateChange?.();
+    } catch (err) {
+      showUnexpectedError(entry, err);
+    }
   };
 
   patchChildren(entry.stage, view.nodes, onAction, tokenizeCodeLine);
