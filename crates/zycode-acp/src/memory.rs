@@ -11,6 +11,7 @@
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
@@ -152,8 +153,9 @@ fn note_of_line(line: &str) -> Option<&str> {
 // ------------------------------------------------------------------------ the file
 
 /// The section: its heading, and the line after its end. A heading inside a code block does not
-/// count.
-fn section(lines: &[&str]) -> Option<(usize, usize)> {
+/// count. With no section, the error is the mark of a code block that the file never closes
+/// (empty: there is none).
+fn section<'a>(lines: &[&'a str]) -> Result<(usize, usize), &'a str> {
     static FENCE: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"^ {0,3}(`{3,}|~{3,})").expect("a valid pattern"));
     static HEADING: LazyLock<Regex> =
@@ -174,13 +176,13 @@ fn section(lines: &[&str]) -> Option<(usize, usize)> {
             fence = mark;
         } else if let Some(start) = start {
             if HEADING.is_match(text) {
-                return Some((start, index));
+                return Ok((start, index));
             }
         } else if text == SECTION {
             start = Some(index);
         }
     }
-    start.map(|start| (start, lines.len()))
+    start.map(|start| (start, lines.len())).ok_or(fence)
 }
 
 /// The lines with their ends. Only `\n` ends a line, as in Markdown and in git.
@@ -189,7 +191,7 @@ fn lines_of(content: &str) -> Vec<&str> {
 }
 
 fn notes<'a>(lines: &[&'a str]) -> Vec<(usize, &'a str)> {
-    let Some((start, end)) = section(lines) else {
+    let Ok((start, end)) = section(lines) else {
         return Vec::new();
     };
     (start + 1..end)
@@ -206,7 +208,8 @@ pub fn saved_notes(content: &str) -> Vec<&str> {
 }
 
 /// `content` with one more note at the end of the section; the section is made at the end of the
-/// file when there is none. No other line changes.
+/// file when there is none. No other line changes. A code block that is still open there is closed
+/// first, or the section would be in it.
 pub fn add_note(content: &str, note: &str, today: &str) -> Result<String, NoteError> {
     let lines = lines_of(content);
     if notes(&lines).len() >= MAX_NOTES {
@@ -218,23 +221,9 @@ pub fn add_note(content: &str, note: &str, today: &str) -> Result<String, NoteEr
         "\n"
     };
     let entry = format!("- {note} ({today}){eol}");
-    let Some((start, end)) = section(&lines) else {
-        let mut out = content.to_string();
-        if !content
-            .trim_matches(|c| BLANK.contains(&c) || c == '\u{feff}')
-            .is_empty()
-        {
-            if !out.ends_with('\n') {
-                out.push_str(eol);
-            }
-            if lines
-                .last()
-                .is_some_and(|l| !l.trim_matches(BLANK).is_empty())
-            {
-                out.push_str(eol);
-            }
-        }
-        return Ok(format!("{out}{SECTION}{eol}{eol}{entry}"));
+    let (start, end) = match section(&lines) {
+        Ok(found) => found,
+        Err(open_fence) => return Ok(with_new_section(content, open_fence, eol, &entry)),
     };
     let last = (start..end)
         .rfind(|&index| !lines[index].trim_matches(BLANK).is_empty())
@@ -250,6 +239,28 @@ pub fn add_note(content: &str, note: &str, today: &str) -> Result<String, NoteEr
     // An empty line that followed the heading stays below: only lines are added.
     out.push_str(&lines[last + 1..].concat());
     Ok(out)
+}
+
+/// `content` with the section and its first note at the end.
+fn with_new_section(content: &str, open_fence: &str, eol: &str, entry: &str) -> String {
+    let mut out = content.to_string();
+    let empty = content
+        .trim_matches(|c| BLANK.contains(&c) || c == '\u{feff}')
+        .is_empty();
+    if !empty {
+        if !out.ends_with('\n') {
+            out.push_str(eol);
+        }
+        if !open_fence.is_empty() {
+            out.push_str(open_fence);
+            out.push_str(eol);
+        }
+        let last = out.lines().next_back().unwrap_or_default();
+        if !last.trim_matches(BLANK).is_empty() {
+            out.push_str(eol);
+        }
+    }
+    format!("{out}{SECTION}{eol}{eol}{entry}")
 }
 
 /// `content` with the note `old` changed to `note`, or without it (`None`).
@@ -325,6 +336,15 @@ pub struct MemoryFiles {
     root: PathBuf,
 }
 
+/// Sets the flag when it goes out of scope, also when a future that holds it is dropped.
+struct StopOnDrop(Arc<AtomicBool>);
+
+impl Drop for StopOnDrop {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+}
+
 type Edit = Box<dyn FnOnce(&str) -> Result<String, NoteError> + Send>;
 
 impl MemoryFiles {
@@ -364,18 +384,25 @@ impl MemoryFiles {
         })
     }
 
-    /// Read the file, change it and write it, with no other process between.
+    /// Read the file, change it and write it, with no other process between. A caller that stops
+    /// to wait (`session/cancel`) stops the change too: the thread writes nothing after that.
     pub async fn change(&self, scope: Scope, edit: Edit) -> Result<(), NoteError> {
         // The lock file is one for each process; this keeps the sessions of one process apart.
         static IN_PROCESS: Mutex<()> = Mutex::new(());
         let files = self.clone();
+        let stopped = Arc::new(AtomicBool::new(false));
+        let _stop = StopOnDrop(stopped.clone());
         panic_scope::spawn_blocking(move || {
             let _in_process = IN_PROCESS.lock_ignore_poison();
             let _held = file_lock::hold(&files.path(Scope::All), LOCK_WAIT).map_err(|_| {
                 NoteError::Text("Another process writes the notes now. Try again.".into())
             })?;
             let target = files.target(scope)?;
-            write(&target, &edit(&read(&target)?)?)
+            let content = edit(&read(&target)?)?;
+            if stopped.load(Ordering::SeqCst) {
+                return refuse("The change was cancelled.");
+            }
+            write(&target, &content)
         })
         .await
         .unwrap_or_else(|e| refuse(&format!("The file could not be written: {e}")))
@@ -725,6 +752,29 @@ mod tests {
         }
     }
 
+    /// The same pairs as in `test_memory.py`.
+    #[test]
+    fn a_code_block_that_is_never_closed_does_not_hold_the_section() {
+        for (before, after) in [
+            (
+                "# A\n\n```sh\nmake\n",
+                "# A\n\n```sh\nmake\n```\n\n## Remembered\n\n- n (2026-12-25)\n",
+            ),
+            (
+                "~~~~\n~~~\nx",
+                "~~~~\n~~~\nx\n~~~~\n\n## Remembered\n\n- n (2026-12-25)\n",
+            ),
+            (
+                "```\r\nx\r\n",
+                "```\r\nx\r\n```\r\n\r\n## Remembered\r\n\r\n- n (2026-12-25)\r\n",
+            ),
+        ] {
+            let with_note = add_note(before, "n", "2026-12-25").unwrap();
+            assert_eq!(with_note, after);
+            assert_eq!(saved_notes(&with_note), ["n"]);
+        }
+    }
+
     /// A client that gives its answers in order; `None`: it cannot show the question.
     struct Host {
         answers: Mutex<VecDeque<Option<&'static str>>>,
@@ -886,6 +936,29 @@ mod tests {
             task.await.unwrap().unwrap();
         }
         assert_eq!(saved_notes(&w.notes().unwrap()).len(), 20);
+    }
+
+    /// `session/cancel` drops the future, but the thread that writes goes on.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_change_that_nobody_waits_for_any_more_is_not_written() {
+        let w = world(&[]);
+        let files = w.memory.files.clone();
+        let (reached, at_edit) = tokio::sync::oneshot::channel();
+        let (go_on, wait) = std::sync::mpsc::channel::<()>();
+        let edit: Edit = Box::new(move |content| {
+            reached.send(()).unwrap();
+            wait.recv().unwrap();
+            add_note(content, "cancelled", "2026-12-25")
+        });
+        let change = tokio::spawn(async move { files.change(Scope::Project, edit).await });
+        at_edit.await.unwrap();
+        change.abort();
+        assert!(change.await.unwrap_err().is_cancelled());
+        go_on.send(()).unwrap();
+        // One change at a time: this one runs after the end of the first.
+        let next: Edit = Box::new(|content| add_note(content, "next", "2026-12-25"));
+        w.memory.files.change(Scope::Project, next).await.unwrap();
+        assert_eq!(saved_notes(&w.notes().unwrap()), ["next"]);
     }
 
     #[cfg(unix)]
