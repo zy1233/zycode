@@ -475,6 +475,8 @@ describe.skipIf(!chrome || !built)("webview in headless Chrome", () => {
       host({ type: "agentText", messageId: "a", text: "Run it:\\n\\n\\\`\\\`\\\`sh\\nnpm test\\n\\\`\\\`\\\`" });
       host({ type: "toolCall", toolCall: { id: "t1", title: "date", kind: "execute", status: "completed", rawInput: { command: "date" }, terminal: { output: "Wed Nov  4", exitCode: 0 } } });
       host({ type: "permission", requestId: "p1", kind: "tool", title: "bash", summary: "ls", canDiff: false, options: [{ id: "allow-once", name: "Allow once", kind: "allow_once" }] });
+      // The text came right after the thinking, so its draw waits; the end of the turn draws it now.
+      host({ type: "turnEnd" });
       const size = (selector, pseudo) => Number.parseFloat(getComputedStyle(document.querySelector(selector), pseudo).fontSize);
       const sizes = () => ({
         text: size(".msg.agent .body p"), code: size("pre.code code"), title: size(".tool-title"),
