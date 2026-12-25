@@ -4,14 +4,18 @@
 import { mount, Scroll, View } from "nsh";
 import { ThemedTextView } from "./ThemedTextView";
 
+/** Longer than one line of either scale. Typography.test.tsx has the same two texts. */
+const PARAGRAPH = `Paragraph start. ${"A long paragraph of the answer. ".repeat(12)}`.trim();
+const ITEM = `Item start. ${"A long item of a list. ".repeat(12)}`.trim();
+
 const SAMPLE = [
   "# Heading one",
   "## Heading two",
   "### Heading three",
   "#### Heading four",
-  `Paragraph start. ${"A long paragraph of the answer. ".repeat(12)}`,
+  PARAGRAPH,
   "Text with `inline code` and **strong words**.",
-  `- Item start. ${"A long item of a list. ".repeat(12)}`,
+  `- ${ITEM}`,
   "1. Run this:\n\n   ```sh\n   npm run check\n   ```",
   "- [x] Finished step",
   "```sh\ncargo test\n```",
