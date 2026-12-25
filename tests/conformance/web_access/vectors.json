@@ -758,6 +758,61 @@
       },
       "text": "No results found for: nothing",
       "details": null
+    },
+    {
+      "provider": "ateve",
+      "args": {
+        "query": "ateve docs",
+        "max_results": 5
+      },
+      "answer": {
+        "results": [
+          {
+            "title": "Ateve Result",
+            "url": "https://ateve.example/docs",
+            "snippet": "Snippet A"
+          },
+          {
+            "title": "",
+            "url": "https://ateve.example/bare",
+            "snippet": ""
+          },
+          {
+            "title": "Bad URL",
+            "url": "javascript:alert(1)",
+            "snippet": "ignored"
+          }
+        ]
+      },
+      "text": "Search results for: ateve docs\n\n1. Ateve Result\n   https://ateve.example/docs\n   Snippet A\n\n2. https://ateve.example/bare\n   https://ateve.example/bare\n",
+      "details": {
+        "provider": "ateve",
+        "resultCount": 2,
+        "blocks": [
+          {
+            "kind": "table",
+            "title": "Search results",
+            "columns": [
+              {
+                "name": "Title"
+              },
+              {
+                "name": "Site"
+              }
+            ],
+            "rows": [
+              [
+                "Ateve Result",
+                "ateve.example"
+              ],
+              [
+                "https://ateve.example/bare",
+                "ateve.example"
+              ]
+            ]
+          }
+        ]
+      }
     }
   ]
 }

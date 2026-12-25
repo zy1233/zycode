@@ -3,19 +3,28 @@
 from __future__ import annotations
 
 import os
-from typing import Any
+from typing import TYPE_CHECKING, Any, Protocol
 
 from pydantic import BaseModel, Field
 
 from pi_agent_core.coding_tools.blocks import BLOCK_MAX_ROWS, block_cell, site_of
 from pi_agent_core.types import AgentToolResult
 
+if TYPE_CHECKING:
+    from pi_web_access.providers.brave import SearchResult
+
+
+class _SearchProvider(Protocol):
+    async def search(self, query: str, max_results: int) -> list[SearchResult]: ...
+
 
 class WebSearchParams(BaseModel):
     query: str = Field(description="The search query")
     provider: str | None = Field(
         default=None,
-        description="Search provider: 'brave', 'tavily', or 'searxng'. Auto-detected if omitted.",
+        description=(
+            "Search provider: 'brave', 'tavily', 'searxng', or 'ateve'. Auto-detected if omitted."
+        ),
     )
     max_results: int = Field(
         default=5,
@@ -42,6 +51,10 @@ def _detect_provider() -> tuple[str, str]:
     if searxng_url:
         return "searxng", searxng_url
 
+    ateve_key = os.environ.get("ATEVE_API_KEY", "").strip()
+    if ateve_key:
+        return "ateve", ateve_key
+
     return "", ""
 
 
@@ -57,6 +70,12 @@ async def web_search_execute(
     if provider_name:
         if provider_name == "brave":
             credential = os.environ.get("BRAVE_API_KEY", "")
+        elif provider_name == "ateve":
+            credential = os.environ.get("ATEVE_API_KEY", "").strip()
+            if not credential:
+                return AgentToolResult(
+                    content=[{"type": "text", "text": "Set ATEVE_API_KEY to use Ateve search."}]
+                )
         elif provider_name == "tavily":
             credential = os.environ.get("TAVILY_API_KEY", "")
         elif provider_name == "searxng":
@@ -77,17 +96,23 @@ async def web_search_execute(
                         "No search provider configured. Set one of these environment variables:\n"
                         "  BRAVE_API_KEY   — Brave Search API key\n"
                         "  TAVILY_API_KEY  — Tavily Search API key\n"
-                        "  SEARXNG_URL     — SearXNG instance URL (e.g. http://localhost:8080)"
+                        "  SEARXNG_URL     — SearXNG instance URL (e.g. http://localhost:8080)\n"
+                        "  ATEVE_API_KEY   — Ateve Search API key"
                     ),
                 }
             ]
         )
 
+    provider: _SearchProvider
     try:
         if provider_name == "brave":
             from pi_web_access.providers.brave import BraveProvider
 
             provider = BraveProvider(credential)
+        elif provider_name == "ateve":
+            from pi_web_access.providers.ateve import AteveProvider
+
+            provider = AteveProvider(credential)
         elif provider_name == "tavily":
             from pi_web_access.providers.tavily import TavilyProvider
 
@@ -125,6 +150,15 @@ async def web_search_execute(
             },
         )
     except Exception as e:
+        if provider_name == "ateve":
+            import httpx
+
+            message = "Ateve search failed"
+            if isinstance(e, httpx.HTTPStatusError):
+                message += f" (HTTP {e.response.status_code})"
+            elif isinstance(e, ValueError):
+                message = "Invalid Ateve search response"
+            return AgentToolResult(content=[{"type": "text", "text": message}])
         return AgentToolResult(
             content=[{"type": "text", "text": f"Search failed ({provider_name}): {e}"}]
         )
@@ -152,7 +186,9 @@ def create_web_search_tool() -> dict[str, Any]:
 
     return ToolDefinition(
         name="web_search",
-        description="Search the web for real-time information using Brave, Tavily, or SearXNG",
+        description=(
+            "Search the web for real-time information using Brave, Tavily, SearXNG, or Ateve"
+        ),
         parameters=WebSearchParams,
         execute=web_search_execute,
         label="Web Search",

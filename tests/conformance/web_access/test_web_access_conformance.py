@@ -26,7 +26,12 @@ from pi_web_access.web_search import WebSearchParams, web_search_execute
 
 VECTORS = json.loads((Path(__file__).parent / "vectors.json").read_text(encoding="utf-8"))
 INVALID_LOCATION = "Invalid URL in location header: "
-VARIABLES = {"brave": "BRAVE_API_KEY", "tavily": "TAVILY_API_KEY", "searxng": "SEARXNG_URL"}
+VARIABLES = {
+    "brave": "BRAVE_API_KEY",
+    "tavily": "TAVILY_API_KEY",
+    "searxng": "SEARXNG_URL",
+    "ateve": "ATEVE_API_KEY",
+}
 
 
 def test_the_vectors_have_no_part_without_a_consumer() -> None:

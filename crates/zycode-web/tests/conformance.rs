@@ -260,6 +260,7 @@ async fn web_search() {
             "brave" => ("BRAVE_API_KEY", "key".to_string()),
             "tavily" => ("TAVILY_API_KEY", "key".to_string()),
             "searxng" => ("SEARXNG_URL", base.clone()),
+            "ateve" => ("ATEVE_API_KEY", "sk_test_key".to_string()),
             other => panic!("unknown provider {other}"),
         };
         let vars: Vars = Arc::new(move || vec![(name.to_string(), value.clone())]);
@@ -268,6 +269,7 @@ async fn web_search() {
             Endpoints {
                 brave: format!("{base}/res/v1/web/search"),
                 tavily: format!("{base}/search"),
+                ateve: format!("{base}/v1/search"),
             },
         );
         let result = tool
