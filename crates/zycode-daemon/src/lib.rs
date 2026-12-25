@@ -22,11 +22,11 @@ use tokio::net::TcpListener;
 use tokio::sync::{Mutex, broadcast, watch};
 use tokio::task::JoinHandle;
 use zycode_protocol::{
-    BtwResponse, CreateSessionRequest, CreateSessionResponse, DaemonDiscovery, HandoffOpenRequest,
-    HistoryPageResponse, NO_SUCH_FOLDER_REASON, PROTOCOL_VERSION, PromptAttachment, RpcError,
-    SESSION_CHANGE_ADDED, SESSION_CHANGE_REMOVED, SessionMeta, SessionStatus,
-    SessionsChangedNotification, SteerResponse, UNTRUSTED_PROJECT_REASON, error_codes,
-    resolve_home,
+    BtwResponse, CommittedMessage, CreateSessionRequest, CreateSessionResponse, DaemonDiscovery,
+    HandoffOpenRequest, HistoryPageResponse, NO_SUCH_FOLDER_REASON, PROTOCOL_VERSION,
+    PromptAttachment, RpcError, SESSION_CHANGE_ADDED, SESSION_CHANGE_REMOVED, SessionEventKind,
+    SessionMeta, SessionStatus, SessionsChangedNotification, SteerResponse,
+    UNTRUSTED_PROJECT_REASON, error_codes, resolve_home,
 };
 
 use crate::engine::{
@@ -43,6 +43,10 @@ use crate::lifecycle::{
 use crate::session_bus::{RingConfig, SessionBus};
 use crate::transport::{serve_ipc_stream, serve_ws_stream};
 use crate::workspace::TrustedRepoGate;
+
+/// What the user reads when a session does not start in the `always-approve` of `agent.toml`.
+const ASKS_WITHOUT_TRUST: &str = "This session asks before each action. agent.toml sets \
+     always-approve, but this folder is not trusted. Trust the folder to use always-approve here.";
 
 #[derive(Debug, Error)]
 pub enum DaemonError {
@@ -130,10 +134,8 @@ pub struct DaemonState {
     standby: Mutex<Option<JoinHandle<Result<PreparedPythonChild, EngineError>>>>,
     /// The paired devices, their connections and the open pairing link.
     remote: Arc<remote::RemoteAccess>,
-    /// Ids of sessions as they are created or loaded (the AHP host follows them).
-    session_added_tx: broadcast::Sender<String>,
     /// Sessions that open in or leave the daemon, for every `zycode/*` connection
-    /// (`zycode/daemon/sessions_changed`).
+    /// (`zycode/daemon/sessions_changed`) and for the AHP host.
     sessions_changed_tx: broadcast::Sender<SessionsChangedNotification>,
     shutdown_tx: watch::Sender<bool>,
     _shutdown_rx: watch::Receiver<bool>,
@@ -266,18 +268,12 @@ impl DaemonState {
         let _ = rx.wait_for(|&shutting_down| shutting_down).await;
     }
 
-    /// Receive the id of each session created or loaded from now on.
-    pub fn subscribe_session_added(&self) -> broadcast::Receiver<String> {
-        self.session_added_tx.subscribe()
-    }
-
     /// Receive each session that opens in or leaves the daemon from now on.
     pub fn subscribe_sessions_changed(&self) -> broadcast::Receiver<SessionsChangedNotification> {
         self.sessions_changed_tx.subscribe()
     }
 
     fn session_opened(&self, session_id: &str) {
-        let _ = self.session_added_tx.send(session_id.to_owned());
         let _ = self.sessions_changed_tx.send(SessionsChangedNotification {
             session_id: session_id.to_owned(),
             change: SESSION_CHANGE_ADDED.to_owned(),
@@ -373,6 +369,38 @@ impl DaemonState {
         Ok(())
     }
 
+    /// A request that names no permission mode gets the one of `agent.toml`, which only the agent
+    /// knows. When that is `always-approve` and the folder is not trusted, the session asks
+    /// instead, and a line in the chat says why. (A request that names the mode is refused before
+    /// an agent starts: [`Self::check_permission_mode_allowed`].)
+    async fn ask_without_trust(
+        &self,
+        worker: &PythonAcpWorker,
+        bus: &SessionBus,
+    ) -> Result<(), EngineError> {
+        if !worker.opened_always_approve() {
+            return Ok(());
+        }
+        // The folder as the agent has it: a saved chat can have another one than the request.
+        let cwd = bus.snapshot().await.session_meta.cwd;
+        if self.workspace_gate.is_trusted_async(Path::new(&cwd)).await {
+            return Ok(());
+        }
+        worker.set_base_permission_mode("ask".to_owned()).await?;
+        tracing::info!("always-approve of agent.toml not used: the folder is not trusted");
+        bus.emit(SessionEventKind::MessageCommitted {
+            message: CommittedMessage {
+                id: format!("notice-{}", uuid::Uuid::now_v7()),
+                role: "system".to_owned(),
+                text: ASKS_WITHOUT_TRUST.to_owned(),
+                timestamp_ms: now_unix_ms(),
+                ..Default::default()
+            },
+        })
+        .await;
+        Ok(())
+    }
+
     pub async fn create_session(
         &self,
         req: CreateSessionRequest,
@@ -460,6 +488,9 @@ impl DaemonState {
             // The standby was taken: make the next one also when the session failed.
             self.ensure_warm_standby().await;
             let py = py.map_err(|e| RpcError::new(error_codes::ENGINE_ERROR, e.to_string()))?;
+            self.ask_without_trust(&py, &bus)
+                .await
+                .map_err(|e| RpcError::new(error_codes::ENGINE_ERROR, e.to_string()))?;
             SessionWorker::Python(py)
         } else {
             let mock = MockWorker::new(Arc::clone(&bus));
@@ -640,6 +671,9 @@ impl DaemonState {
                 // The standby was taken: make the next one also when the load failed.
                 self.ensure_warm_standby().await;
                 let py = py.map_err(|e| RpcError::new(error_codes::ENGINE_ERROR, e.to_string()))?;
+                self.ask_without_trust(&py, &bus)
+                    .await
+                    .map_err(|e| RpcError::new(error_codes::ENGINE_ERROR, e.to_string()))?;
                 SessionWorker::Python(py)
             }
         };
@@ -996,6 +1030,8 @@ impl DaemonState {
         }
         // Dropping the worker stops the agent process (`kill_on_drop`).
         guard.remove(session_id);
+        drop(guard);
+        self.session_left(session_id);
         Ok(true)
     }
 
@@ -1141,7 +1177,6 @@ impl DaemonServer {
             sessions: Mutex::new(HashMap::new()),
             standby: Mutex::new(None),
             remote: Arc::new(remote::RemoteAccess::new(home.clone(), remote_config)),
-            session_added_tx: broadcast::channel(256).0,
             sessions_changed_tx: broadcast::channel(256).0,
             shutdown_tx,
             _shutdown_rx: shutdown_rx,

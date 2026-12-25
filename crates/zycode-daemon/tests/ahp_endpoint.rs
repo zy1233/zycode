@@ -2233,3 +2233,166 @@ async fn ahp_a_form_question_is_an_input_request_and_its_answer_goes_to_the_agen
     assert!(!bus.has_question_client());
     server.shutdown().await;
 }
+
+/// A client that lists its channels in `initialize` watches the chat as one that subscribes does.
+#[tokio::test]
+async fn ahp_an_initial_subscription_to_a_chat_shows_form_questions() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (server, home, _a) = trusted_server_with_session(&tmp, "ahp-session:/ask-init").await;
+    let port = server.discovery().ahp_port.unwrap();
+    let bus = server
+        .state()
+        .get_session_bus("ask-init")
+        .await
+        .expect("bus");
+    let mut b = Client::connect(port, &ahp_token(&home)).await;
+    b.initialize_as("client-b", json!(["ahp-root://", "ahp-chat:/ask-init"]))
+        .await;
+    assert!(
+        bus.has_question_client(),
+        "the agent would hear that nobody can see its question"
+    );
+    server.shutdown().await;
+}
+
+/// `reconnect` keeps every kind of channel that `subscribe` takes.
+#[tokio::test]
+async fn ahp_a_reconnect_keeps_changeset_and_terminal_channels() {
+    let tmp = tempfile::tempdir().unwrap();
+    let chat = "ahp-chat:/re-edit";
+    let changes = "ahp-changeset:/re-edit/session";
+    let (server, home, mut a) = trusted_server_with_session(&tmp, "ahp-session:/re-edit").await;
+    let port = server.discovery().ahp_port.unwrap();
+    a.call("subscribe", json!({ "channel": chat }))
+        .await
+        .unwrap();
+    // A terminal channel exists once a shell command ran.
+    a.dispatch(chat, turn_started("t1", "/approve echo hi"))
+        .await;
+    a.actions_until("chat/toolCallReady").await;
+    let bus = server.state().get_session_bus("re-edit").await.unwrap();
+    let request_id = bus.snapshot().await.pending_approvals[0].request_id.clone();
+    assert!(
+        bus.respond_approval(&request_id, "allow_once".to_owned())
+            .await
+    );
+    let turn = a.actions_until("chat/turnComplete").await;
+    let terminal = turn
+        .iter()
+        .filter_map(|e| e["action"]["content"][0]["resource"].as_str())
+        .find(|uri| uri.starts_with("ahp-terminal:"))
+        .expect("a terminal channel in the chat's actions")
+        .to_owned();
+    let mut seen = 0;
+    for channel in [changes, terminal.as_str()] {
+        let snap = a.call("subscribe", json!({ "channel": channel })).await;
+        seen = snap.unwrap()["snapshot"]["fromSeq"].as_u64().unwrap();
+    }
+    drop(a);
+
+    let subs = json!([chat, changes, terminal]);
+    let mut b = Client::connect(port, &ahp_token(&home)).await;
+    let r = b.reconnect("client-a", seen, subs.clone()).await;
+    assert_eq!(r["type"], "replay", "{r}");
+    assert_eq!(r["missing"], json!([]));
+    // The edits of the next turn reach the client on the changeset's channel.
+    b.dispatch(chat, turn_started("t2", "/edit src/a.txt"))
+        .await;
+    let after = b.actions_until("chat/turnComplete").await;
+    assert!(
+        after.iter().any(|e| e["channel"] == changes),
+        "no action on {changes}"
+    );
+    // Too old for a replay: a snapshot of each.
+    let mut c = Client::connect(port, &ahp_token(&home)).await;
+    let r = c.reconnect("client-c", 1, subs.clone()).await;
+    assert_eq!(r["type"], "snapshot", "{r}");
+    let snapshots = r["snapshots"].as_array().unwrap().iter();
+    let resources: Vec<_> = snapshots.map(|s| s["resource"].clone()).collect();
+    assert_eq!(json!(resources), subs);
+    server.shutdown().await;
+}
+
+/// When the host missed events, no client may go on with the state from before: that is also so
+/// for a client that watches only the session's changeset.
+#[tokio::test]
+async fn ahp_lagged_events_resync_a_client_of_the_changeset_alone() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (server, _home, mut a) = trusted_server_with_session(&tmp, "ahp-session:/lag-set").await;
+    let changes = json!({ "channel": "ahp-changeset:/lag-set/session" });
+    a.call("subscribe", changes).await.unwrap();
+    let state = server.state();
+    let bus = state.get_session_bus("lag-set").await.expect("session bus");
+    tokio::task::unconstrained(async {
+        for _ in 0..5000 {
+            let delta = "x".to_owned();
+            bus.emit(zycode_protocol::SessionEventKind::TextDelta { delta })
+                .await;
+        }
+    })
+    .await;
+    assert_eq!(a.close_code().await, 1012);
+    server.shutdown().await;
+}
+
+/// Another client closes a session and opens it again from the history. The host tells its
+/// clients that the session went, and then follows the new one.
+#[tokio::test]
+async fn ahp_a_session_closed_by_another_client_goes_and_comes_back() {
+    let tmp = tempfile::tempdir().unwrap();
+    let session = "ahp-session:/closed";
+    let chat = "ahp-chat:/closed";
+    let (server, home, mut a) = trusted_server_with_session(&tmp, session).await;
+    let snap = a.call("subscribe", json!({ "channel": chat })).await;
+    let seen = snap.unwrap()["snapshot"]["fromSeq"].as_u64().unwrap();
+    a.pending.clear();
+
+    assert!(server.state().close_session("closed").await.unwrap());
+    let removed = loop {
+        let n = a.notification().await;
+        if n["method"] == "root/sessionRemoved" {
+            break n;
+        }
+    };
+    assert_eq!(removed["params"]["session"], session);
+    let list = a.call("listSessions", json!({})).await.unwrap();
+    assert_eq!(list["items"], json!([]));
+
+    let project = tmp.path().join("project").to_string_lossy().into_owned();
+    let load = zycode_protocol::LoadSessionRequest {
+        session_id: "closed".to_owned(),
+        cwd: Some(project),
+        permission_mode: None,
+        engine: None,
+    };
+    server.state().load_session(load).await.unwrap();
+    while a.notification().await["method"] != "root/sessionAdded" {}
+    a.call("subscribe", json!({ "channel": chat }))
+        .await
+        .unwrap();
+    let turn = hello_turn(&mut a, chat, "after").await;
+    assert_eq!(turn.last().unwrap()["action"]["type"], "chat/turnComplete");
+
+    // No replay goes from the old state of the chat to the new one.
+    let port = server.discovery().ahp_port.unwrap();
+    let mut b = Client::connect(port, &ahp_token(&home)).await;
+    let r = b.reconnect("client-b", seen, json!([chat])).await;
+    assert_eq!(r["type"], "snapshot", "{r}");
+    server.shutdown().await;
+}
+
+/// The other clients of the daemon hear that a session went when the Agents window disposes it.
+#[tokio::test]
+async fn ahp_a_disposed_session_is_announced_to_the_other_clients() {
+    let tmp = tempfile::tempdir().unwrap();
+    let session = "ahp-session:/unused";
+    let (server, _home, mut a) = trusted_server_with_session(&tmp, session).await;
+    let mut changes = server.state().subscribe_sessions_changed();
+    a.call("disposeSession", json!({ "channel": session }))
+        .await
+        .unwrap();
+    let change = changes.try_recv().expect("a sessions_changed event");
+    assert_eq!(change.session_id, "unused");
+    assert_eq!(change.change, zycode_protocol::SESSION_CHANGE_REMOVED);
+    server.shutdown().await;
+}

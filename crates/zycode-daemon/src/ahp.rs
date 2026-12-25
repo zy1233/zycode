@@ -196,6 +196,8 @@ struct HubInner {
     /// Daemon session id → the host's count as a client that shows form questions, while a
     /// connection subscribes to the session's chat (`sync_question_clients`).
     question_clients: HashMap<String, crate::session_bus::QuestionClientGuard>,
+    /// Daemon session id → ends the task that follows the session's events, when dropped.
+    pumps: HashMap<String, oneshot::Sender<()>>,
 }
 
 /// The AHP host: one per daemon.
@@ -231,18 +233,22 @@ impl AhpHub {
     /// Accept connections and follow the daemon's sessions until shutdown.
     pub async fn run(self: Arc<Self>, listener: TcpListener) {
         // D3: the Agents window shows every daemon session, also those of other clients.
-        let mut added = self.daemon.subscribe_session_added();
+        let mut changes = self.daemon.subscribe_sessions_changed();
         for meta in self.daemon.list_sessions().await {
             self.ensure_session(&meta.session_id).await;
         }
         loop {
             tokio::select! {
                 _ = self.daemon.wait_shutdown() => break,
-                res = added.recv() => match res {
-                    Ok(id) => self.ensure_session(&id).await,
+                res = changes.recv() => match res {
+                    // Added or removed: what the daemon has now counts, not the event. A session
+                    // can close and open again before the event comes here.
+                    Ok(change) => self.ensure_session(&change.session_id).await,
                     Err(broadcast::error::RecvError::Lagged(_)) => {
-                        for meta in self.daemon.list_sessions().await {
-                            self.ensure_session(&meta.session_id).await;
+                        let followed: Vec<String> = self.lock().sessions.keys().cloned().collect();
+                        let live = self.daemon.list_sessions().await;
+                        for id in followed.into_iter().chain(live.into_iter().map(|m| m.session_id)) {
+                            self.ensure_session(&id).await;
                         }
                     }
                     Err(broadcast::error::RecvError::Closed) => break,
@@ -578,6 +584,7 @@ impl AhpHub {
             c.subscriptions.extend(initial);
             c.hold_until_reply();
         }
+        sync_question_clients(&mut inner);
         drop(inner);
         // Where the Agents window's folder picker starts: the folder that the VS Code
         // extension recorded (the one an editor window has open, or the one the user chose
@@ -934,29 +941,7 @@ impl AhpHub {
                 "zycode keeps a session that has messages or that another client uses",
             ));
         }
-        let mut inner = self.lock();
-        if let Some(p) = inner.sessions.remove(&session_id) {
-            inner.channels.remove(p.session_uri());
-            inner.channels.remove(p.chat_uri());
-        }
-        inner.notified.remove(&session_id);
-        inner.effects.remove(&session_id);
-        inner.buses.remove(&session_id);
-        inner.question_clients.remove(&session_id);
-        for c in inner.conns.values_mut() {
-            c.subscriptions
-                .retain(|s| inner_channel_alive(s, channel, &session_id));
-        }
-        let count = inner.sessions.len() as i64;
-        apply_root(
-            &mut inner,
-            json!({ "type": "root/activeSessionsChanged", "activeSessions": count }),
-        );
-        notify_root(
-            &mut inner,
-            "root/sessionRemoved",
-            json!({ "channel": ROOT_URI, "session": channel }),
-        );
+        forget_session(&mut self.lock(), &session_id);
         tracing::info!(session = %session_id, "ahp: disposed an unused session");
         Ok(Value::Null)
     }
@@ -1435,12 +1420,20 @@ impl AhpHub {
 
     // ---- sessions -----------------------------------------------------------------------
 
-    /// Follow a daemon session: projection from its snapshot, then a pump for its events.
+    /// Follow a daemon session: projection from its snapshot, then a pump for its events. A
+    /// session that the daemon no longer has goes from the host, and so does the old one when a
+    /// session was closed and opened again.
     async fn ensure_session(self: &Arc<Self>, session_id: &str) {
-        if self.lock().sessions.contains_key(session_id) {
-            return;
+        let bus = self.daemon.get_session_bus(session_id).await;
+        {
+            let mut inner = self.lock();
+            match (inner.buses.get(session_id), &bus) {
+                (Some(followed), Some(bus)) if Arc::ptr_eq(followed, bus) => return,
+                (Some(_), _) => forget_session(&mut inner, session_id),
+                (None, _) => {}
+            }
         }
-        let Some(bus) = self.daemon.get_session_bus(session_id).await else {
+        let Some(bus) = bus else {
             return;
         };
         // Subscribe first, then take the snapshot: events in between are in `rx` with a
@@ -1449,6 +1442,7 @@ impl AhpHub {
         let pump_bus = Arc::clone(&bus);
         let snapshot = bus.snapshot().await;
         let now = now_unix_ms();
+        let (follows, mut ended) = oneshot::channel::<()>();
         {
             let mut inner = self.lock();
             if inner.sessions.contains_key(session_id) {
@@ -1469,6 +1463,7 @@ impl AhpHub {
             let meta = p.meta().clone();
             inner.sessions.insert(session_id.to_owned(), p);
             inner.buses.insert(session_id.to_owned(), Arc::clone(&bus));
+            inner.pumps.insert(session_id.to_owned(), follows);
             let (effect_tx, effect_rx) = mpsc::unbounded_channel();
             inner.effects.insert(session_id.to_owned(), effect_tx);
             tokio::spawn(Arc::clone(self).run_effects(session_id.to_owned(), effect_rx));
@@ -1491,6 +1486,9 @@ impl AhpHub {
         tokio::spawn(async move {
             loop {
                 tokio::select! {
+                    // First: an event that waits is of a session that is gone.
+                    biased;
+                    _ = &mut ended => break,
                     _ = hub.daemon.wait_shutdown() => break,
                     res = rx.recv() => match res {
                         Ok(env) => hub.on_event(&session_id, &env),
@@ -1513,20 +1511,18 @@ impl AhpHub {
     fn resync_session(&self, session_id: &str, snapshot: &zycode_protocol::SessionStateSnapshot) {
         let mut inner = self.lock();
         let now = now_unix_ms();
-        let (session_uri, chat_uri) = match inner.sessions.get_mut(session_id) {
+        let session_uri = match inner.sessions.get_mut(session_id) {
             Some(p) => {
                 p.resync(snapshot, now);
-                (p.session_uri().to_owned(), p.chat_uri().to_owned())
+                p.session_uri().to_owned()
             }
             None => return,
         };
-        // A number with no action: every client saw less than the floor (a snapshot made
-        // from now on has it as `fromSeq`), so none gets a replay across the rebuild.
-        inner.server_seq += 1;
-        inner.replay_floor = inner.server_seq;
+        end_replays(&mut inner);
         let mut closed = 0;
         for c in inner.conns.values_mut() {
-            if c.subscriptions.contains(&session_uri) || c.subscriptions.contains(&chat_uri) {
+            let mut watched = c.subscriptions.iter();
+            if watched.any(|s| !inner_channel_alive(s, &session_uri, session_id)) {
                 c.close_for_resync();
                 closed += 1;
             }
@@ -1637,6 +1633,44 @@ fn broadcast_all(inner: &mut HubInner, out: Vec<Emitted>) {
         let env = next_envelope(inner, &e.channel, e.action, None, None);
         broadcast(inner, &env);
     }
+}
+
+/// No client gets a replay across this point. It is a number with no action: every client saw
+/// less than the floor, and a snapshot made from now on has it as `fromSeq`.
+fn end_replays(inner: &mut HubInner) {
+    inner.server_seq += 1;
+    inner.replay_floor = inner.server_seq;
+}
+
+/// The daemon no longer has a session: drop all that the host keeps of it, and tell the clients.
+fn forget_session(inner: &mut HubInner, session_id: &str) {
+    let Some(p) = inner.sessions.remove(session_id) else {
+        return;
+    };
+    let session_uri = p.session_uri().to_owned();
+    inner.channels.remove(&session_uri);
+    inner.channels.remove(p.chat_uri());
+    inner.notified.remove(session_id);
+    inner.effects.remove(session_id);
+    inner.buses.remove(session_id);
+    inner.pumps.remove(session_id);
+    inner.question_clients.remove(session_id);
+    for c in inner.conns.values_mut() {
+        c.subscriptions
+            .retain(|s| inner_channel_alive(s, &session_uri, session_id));
+    }
+    // The session can open again with the same channels and another state.
+    end_replays(inner);
+    let count = inner.sessions.len() as i64;
+    apply_root(
+        inner,
+        json!({ "type": "root/activeSessionsChanged", "activeSessions": count }),
+    );
+    notify_root(
+        inner,
+        "root/sessionRemoved",
+        json!({ "channel": ROOT_URI, "session": session_uri }),
+    );
 }
 
 /// Whether a subscription survives the disposal of `session_uri` (daemon id `session_id`).
@@ -1820,14 +1854,19 @@ fn seq_base() -> u64 {
     now_unix_ms().saturating_mul(1000)
 }
 
-/// Whether a channel URI names the root or a session or chat the host has now.
+/// Whether a channel URI names one that the host has now, of the kinds that `subscribe` takes.
 fn channel_exists(inner: &HubInner, channel: &str) -> bool {
-    channel == ROOT_URI
-        || inner
-            .channels
-            .get(channel)
-            .and_then(|id| inner.sessions.get(id))
-            .is_some_and(|p| p.session_uri() == channel || p.chat_uri() == channel)
+    let session = |id: &str| inner.sessions.get(id);
+    if channel == ROOT_URI {
+        true
+    } else if let Some(id) = changeset_session_id(channel) {
+        session(id).is_some_and(|p| p.changeset_state(channel).is_some())
+    } else if let Some(id) = terminal_session_id(channel) {
+        session(id).is_some_and(|p| p.terminal_state(channel).is_some())
+    } else {
+        let p = inner.channels.get(channel).and_then(|id| session(id));
+        p.is_some_and(|p| p.session_uri() == channel || p.chat_uri() == channel)
+    }
 }
 
 #[cfg(test)]
