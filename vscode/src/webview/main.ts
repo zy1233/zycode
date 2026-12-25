@@ -1159,6 +1159,8 @@ function drawText(entry: MessageEntry): void {
   if (entry.drawn === entry.raw.text && entry.drawnClosed === entry.closed) return;
   entry.drawn = entry.raw.text;
   entry.drawnClosed = entry.closed;
+  // chat.css wraps the last blocks of a growing answer without looking ahead.
+  entry.text.classList.toggle("streaming", !entry.closed);
   // Only the tail is built again. Frozen nodes stay, and Intelligent UI root elements stay in place
   // in the document so a dragged slider is never detached while text streams in (spec Section 8.2.2).
   const update = entry.stream.update(entry.raw.text);

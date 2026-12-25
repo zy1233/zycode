@@ -861,7 +861,8 @@ describe("Fonts", () => {
   test("the bundled fonts register the families that nsh.json's theme names", () => {
     // nsh.json: "font-sans": "Inter, ...", "font-mono": "OpenMono, ...". A font file whose family
     // name differs would leave the theme on the system font without an error.
-    expect([...APP_FONT_FAMILIES.sans]).toEqual(["Inter", "Inter", "Inter", "Inter"]);
+    // Inter Medium and SemiBold have two family names; the app needs the plain one.
+    expect([...APP_FONT_FAMILIES.sans]).toEqual(Array(6).fill("Inter"));
     expect([...APP_FONT_FAMILIES.mono]).toEqual(["OpenMono", "OpenMono", "OpenMono", "OpenMono"]);
   });
 });

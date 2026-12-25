@@ -3,6 +3,8 @@
    zycode.chatFont = "editor" puts the fonts of VS Code first (the class editor-fonts). */
 @font-face { font-family: "Inter"; src: url("fonts/Inter-Regular.woff2") format("woff2"); font-weight: 400; font-style: normal; font-display: swap; }
 @font-face { font-family: "Inter"; src: url("fonts/Inter-Italic.woff2") format("woff2"); font-weight: 400; font-style: italic; font-display: swap; }
+@font-face { font-family: "Inter"; src: url("fonts/Inter-Medium.woff2") format("woff2"); font-weight: 500; font-style: normal; font-display: swap; }
+@font-face { font-family: "Inter"; src: url("fonts/Inter-SemiBold.woff2") format("woff2"); font-weight: 600; font-style: normal; font-display: swap; }
 @font-face { font-family: "Inter"; src: url("fonts/Inter-Bold.woff2") format("woff2"); font-weight: 700; font-style: normal; font-display: swap; }
 @font-face { font-family: "Inter"; src: url("fonts/Inter-BoldItalic.woff2") format("woff2"); font-weight: 700; font-style: italic; font-display: swap; }
 @font-face { font-family: "OpenMono"; src: url("fonts/OpenMono-Regular.woff2") format("woff2"); font-weight: 400; font-style: normal; font-display: swap; }
@@ -12,6 +14,13 @@
 :root {
   --zy-font: "Inter", var(--vscode-font-family, system-ui, sans-serif);
   --zy-mono: "OpenMono", var(--vscode-editor-font-family, ui-monospace, monospace);
+  /* The two sizes under the text size: 12px (secondary text, code) and 11px (labels, badges, buttons)
+     at the 13px of VS Code. They follow --vscode-font-size and not the parent, so a small text in a
+     small text does not get smaller again. */
+  --zy-text-sm: calc(var(--vscode-font-size, 13px) * 12 / 13);
+  --zy-text-xs: calc(var(--vscode-font-size, 13px) * 11 / 13);
+  /* The longest line of running text, about 40 Chinese characters. */
+  --zy-measure: 65ch;
 }
 body.editor-fonts {
   --zy-font: var(--vscode-font-family, system-ui, sans-serif);
@@ -73,14 +82,14 @@ select {
 .status { color: var(--vscode-descriptionForeground); }
 .meta {
   color: var(--vscode-descriptionForeground);
-  font-size: 0.9em;
+  font-size: var(--zy-text-sm);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .clock { color: var(--vscode-descriptionForeground); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .clock::before { content: "· "; }
-.usage { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 6px; color: var(--vscode-descriptionForeground); font-size: 0.9em; }
+.usage { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 6px; color: var(--vscode-descriptionForeground); font-size: var(--zy-text-sm); }
 .usage-cost::before { content: "· "; }
 .usage-meter { -webkit-appearance: none; appearance: none; width: 56px; height: 6px; border: 0; background: transparent; }
 .usage-meter::-webkit-meter-bar {
@@ -109,7 +118,7 @@ select {
 .usage.warn .usage-text { color: var(--vscode-editorWarning-foreground, #d29922); }
 .usage.danger .usage-text { color: var(--vscode-editorError-foreground, #f85149); }
 .controls { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.controls .mode { margin-right: 6px; color: var(--vscode-descriptionForeground); font-size: 0.92em; }
+.controls .mode { margin-right: 6px; color: var(--vscode-descriptionForeground); font-size: var(--zy-text-sm); }
 .controls .thinking { margin-right: auto; }
 select:disabled { opacity: 0.6; }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--vscode-descriptionForeground); display: inline-block; flex: none; }
@@ -142,7 +151,7 @@ select:disabled { opacity: 0.6; }
   word-break: break-word;
   margin: 0 0 8px;
   font-family: var(--zy-mono);
-  font-size: 0.9em;
+  font-size: var(--zy-text-sm);
   max-height: 14em;
   overflow: auto;
 }
@@ -162,7 +171,7 @@ select:disabled { opacity: 0.6; }
   padding: 24px 16px;
   text-align: center;
   color: var(--vscode-descriptionForeground);
-  font-size: 0.95em;
+  font-size: var(--zy-text-sm);
   max-width: 32ch;
   line-height: 1.5;
 }
@@ -222,7 +231,7 @@ img.avatar {
 .msg .who {
   font-weight: 600;
   color: var(--vscode-descriptionForeground);
-  font-size: 0.85em;
+  font-size: var(--zy-text-xs);
   letter-spacing: 0.01em;
 }
 .msg.user .body {
@@ -257,6 +266,16 @@ img.avatar {
   font-weight: 600;
   line-height: 1.3;
 }
+/* Running text has a longest line. Code, tables and views use the whole width, also in a list. */
+:is(.msg.agent .body, .btw-a) p,
+:is(.msg.agent .body, .btw-a) li:not(:has(.code-block, .table-wrap, .iui-block)) { max-width: var(--zy-measure); }
+/* In the wider characters of a heading: not past the text below it. */
+.msg.agent .body :is(h1, h2, h3, h4, h5, h6) { max-width: 52ch; text-wrap: balance; }
+/* No single word on the last line. Not in the last two blocks of an answer that still grows: each
+   new word could move the lines above it. */
+.msg.agent .body :is(p, li) { text-wrap: pretty; }
+.msg.agent .body.streaming > :nth-last-child(-n + 2),
+.msg.agent .body.streaming > :nth-last-child(-n + 2) :is(p, li) { text-wrap: wrap; }
 .msg.agent .body h1 { font-size: 1.3em; }
 .msg.agent .body h2 { font-size: 1.18em; }
 .msg.agent .body h3 { font-size: 1.08em; }
@@ -305,7 +324,8 @@ img.avatar {
 
 code {
   font-family: var(--zy-mono);
-  font-size: 0.9em;
+  /* Inline code follows its text (a heading, a small text): 12px in 13px. */
+  font-size: calc(12em / 13);
   background: var(--vscode-textCodeBlock-background);
   padding: 1px 5px;
   border-radius: 4px;
@@ -345,7 +365,7 @@ a code.inline-code {
 }
 .code-lang {
   font-family: var(--zy-mono);
-  font-size: 0.8em;
+  font-size: var(--zy-text-xs);
   text-transform: lowercase;
   color: var(--vscode-descriptionForeground);
   user-select: none;
@@ -368,7 +388,7 @@ pre.code code {
   border: 0;
   padding: 0;
   border-radius: 0;
-  font-size: 0.92em;
+  font-size: var(--zy-text-sm);
   line-height: 1.5;
 }
 .code-line {
@@ -406,7 +426,7 @@ pre.code code {
   min-block-size: 24px;
   padding: 2px 7px;
   border-radius: 4px;
-  font-size: 0.8em;
+  font-size: var(--zy-text-xs);
   line-height: 1.2;
   color: var(--vscode-descriptionForeground);
   background: transparent;
@@ -488,10 +508,10 @@ pre.code code {
 .thought {
   color: var(--vscode-descriptionForeground);
   margin: 0;
-  font-size: 0.92em;
+  font-size: var(--zy-text-sm);
 }
 .thought-duration {
-  font-size: 0.8em;
+  font-size: var(--zy-text-xs);
   color: var(--vscode-descriptionForeground);
   opacity: 0.85;
   margin-top: 2px;
@@ -509,7 +529,7 @@ pre.code code {
   cursor: pointer;
   user-select: none;
   color: var(--vscode-descriptionForeground);
-  font-size: 0.9em;
+  font-size: var(--zy-text-sm);
 }
 .thought > summary::-webkit-details-marker,
 .tool-output > summary::-webkit-details-marker,
@@ -560,7 +580,7 @@ pre.code code {
 }
 .auto-notice > .body {
   margin-top: 6px;
-  font-size: 0.9em;
+  font-size: var(--zy-text-sm);
   color: var(--vscode-descriptionForeground);
 }
 
@@ -578,13 +598,13 @@ pre.code code {
 .tool-head { display: flex; gap: 8px; align-items: center; }
 .tool-title {
   font-family: var(--zy-mono);
-  font-size: 0.92em;
+  font-size: var(--zy-text-sm);
   flex: 1 1 auto;
   min-width: 0;
   word-break: break-all;
 }
 .badge {
-  font-size: 0.78em;
+  font-size: var(--zy-text-xs);
   font-weight: 600;
   padding: 1px 7px;
   border-radius: 10px;
@@ -630,7 +650,7 @@ pre.code code {
   white-space: pre-wrap;
   word-break: break-word;
   font-family: var(--zy-mono);
-  font-size: 0.88em;
+  font-size: var(--zy-text-sm);
   max-height: 16em;
   overflow: auto;
 }
@@ -645,7 +665,7 @@ pre.code code {
   white-space: pre-wrap;
   word-break: break-word;
   font-family: var(--zy-mono);
-  font-size: 0.9em;
+  font-size: var(--zy-text-sm);
   max-height: 16em;
   overflow: auto;
 }
@@ -666,7 +686,7 @@ pre.code code {
   right: 8px;
   bottom: 4px;
   font-family: var(--zy-font);
-  font-size: 0.78em;
+  font-size: var(--zy-text-xs);
   color: var(--vscode-descriptionForeground);
 }
 .perm-summary[data-copied]::after {
@@ -679,7 +699,7 @@ pre.code code {
 .perm-note { margin: 4px 0; color: var(--vscode-descriptionForeground); }
 .perm-done { margin-top: 4px; color: var(--vscode-descriptionForeground); font-style: italic; }
 .question-item { margin-top: 8px; }
-.question-header { font-size: 0.85em; color: var(--vscode-descriptionForeground); }
+.question-header { font-size: var(--zy-text-xs); color: var(--vscode-descriptionForeground); }
 .question-text { margin: 2px 0; }
 .question-other {
   width: 100%;
@@ -693,7 +713,7 @@ pre.code code {
 }
 .actions { display: flex; gap: 6px; justify-content: flex-end; margin-top: 6px; flex-wrap: wrap; }
 .notice {
-  font-size: 0.9em;
+  font-size: var(--zy-text-sm);
   color: var(--vscode-descriptionForeground);
   padding: 4px 10px;
   border-left: 2px solid var(--vscode-widget-border, #888);
@@ -729,7 +749,7 @@ pre.code code {
 .composer-popover[hidden] { display: none; }
 .popover-head {
   padding: 4px 10px;
-  font-size: 0.78em;
+  font-size: var(--zy-text-xs);
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.03em;
@@ -776,7 +796,7 @@ pre.code code {
   flex: 0 1 auto;
   min-width: 0;
   font-family: var(--zy-mono);
-  font-size: 0.92em;
+  font-size: var(--zy-text-sm);
   font-weight: 500;
   white-space: nowrap;
   overflow: hidden;
@@ -786,7 +806,7 @@ pre.code code {
   flex: 1 1 0;
   min-width: 0;
   font-family: var(--zy-mono);
-  font-size: 0.82em;
+  font-size: var(--zy-text-xs);
   color: var(--vscode-descriptionForeground);
   white-space: nowrap;
   overflow: hidden;
@@ -795,7 +815,7 @@ pre.code code {
 .popover-badge {
   margin-left: auto;
   flex: none;
-  font-size: 0.75em;
+  font-size: var(--zy-text-xs);
   padding: 0 6px;
   border-radius: 10px;
   border: 1px solid color-mix(in srgb, var(--vscode-widget-border, #888) 55%, transparent);
@@ -813,7 +833,7 @@ pre.code code {
   border-color: color-mix(in srgb, currentColor 40%, transparent);
 }
 .popover-detail {
-  font-size: 0.82em;
+  font-size: var(--zy-text-xs);
   color: var(--vscode-descriptionForeground);
   white-space: nowrap;
   overflow: hidden;
@@ -821,7 +841,7 @@ pre.code code {
 }
 .popover-empty {
   padding: 8px 10px;
-  font-size: 0.88em;
+  font-size: var(--zy-text-sm);
   color: var(--vscode-descriptionForeground);
 }
 mark.match {
@@ -849,7 +869,7 @@ mark.match {
   border-radius: 12px;
   background: var(--vscode-input-background);
   border: 1px solid color-mix(in srgb, var(--vscode-widget-border, #888) 70%, transparent);
-  font-size: 0.86em;
+  font-size: var(--zy-text-xs);
 }
 .chip-label {
   font-family: var(--zy-mono);
@@ -930,7 +950,7 @@ mark.match {
   top: -32px;
   border-radius: 14px;
   padding: 3px 12px;
-  font-size: 0.85em;
+  font-size: var(--zy-text-xs);
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
   z-index: 2;
 }
@@ -960,7 +980,7 @@ mark.match {
   white-space: nowrap;
   padding: 0 8px;
   border-radius: 8px;
-  font-size: 0.85em;
+  font-size: var(--zy-text-xs);
   font-weight: 600;
   background: var(--vscode-statusBarItem-warningBackground, #7a5b00);
   color: var(--vscode-statusBarItem-warningForeground, #fff);
@@ -987,11 +1007,11 @@ mark.match {
   border-radius: 6px;
   border: 1px solid color-mix(in srgb, var(--vscode-focusBorder, #0e70c0) 45%, transparent);
   background: color-mix(in srgb, var(--vscode-textBlockQuote-background) 70%, transparent);
-  font-size: 0.88em;
+  font-size: var(--zy-text-sm);
 }
 .pending-steers[hidden] { display: none; }
 .pending-steer-label {
-  font-size: 0.85em;
+  font-size: var(--zy-text-xs);
   font-weight: 600;
   color: var(--vscode-textLink-foreground, var(--vscode-focusBorder));
 }
@@ -1037,10 +1057,10 @@ mark.match {
   flex-wrap: wrap;
 }
 .btw-title {
-  font-size: 0.9em;
+  font-size: var(--zy-text-sm);
 }
 .btw-subtitle {
-  font-size: 0.82em;
+  font-size: var(--zy-text-xs);
   color: var(--vscode-descriptionForeground);
 }
 .btw-close {
@@ -1076,7 +1096,7 @@ mark.match {
 }
 .btw-q {
   font-weight: 600;
-  font-size: 0.92em;
+  font-size: var(--zy-text-sm);
   white-space: pre-wrap;
   word-break: break-word;
 }
@@ -1088,13 +1108,13 @@ mark.match {
 }
 .btw-stop-btn {
   padding: 1px 7px;
-  font-size: 0.8em;
+  font-size: var(--zy-text-xs);
 }
 .btw-a {
   word-break: break-word;
   overflow-wrap: anywhere;
   line-height: 1.5;
-  font-size: 0.94em;
+  font-size: var(--zy-text-sm);
 }
 .btw-a p:first-child { margin-top: 0; }
 .btw-a p:last-child { margin-bottom: 0; }
@@ -1104,7 +1124,7 @@ mark.match {
 }
 .btw-error {
   color: var(--vscode-errorForeground, #f85149);
-  font-size: 0.88em;
+  font-size: var(--zy-text-sm);
   white-space: pre-wrap;
 }
 .btw-footer {
@@ -1123,7 +1143,7 @@ mark.match {
   color: var(--vscode-input-foreground);
   border: 1px solid var(--vscode-input-border, var(--vscode-widget-border, transparent));
   font-family: inherit;
-  font-size: 0.92em;
+  font-size: var(--zy-text-sm);
 }
 .btw-input:focus-visible {
   outline: 1px solid var(--vscode-focusBorder);
@@ -1137,7 +1157,7 @@ mark.match {
 .usage.clickable:focus-visible .usage-label { text-decoration: underline; }
 .usage.clickable:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 1px; }
 .context-card {
-  font-size: 0.9em;
+  font-size: var(--zy-text-sm);
   padding: 8px 10px;
   border: 1px solid var(--vscode-widget-border, var(--vscode-panel-border, rgba(128, 128, 128, 0.35)));
   border-radius: 6px;
@@ -1178,7 +1198,7 @@ mark.match {
 .tool-progress {
   margin: 4px 0 2px;
   padding-left: 17px;
-  font-size: 0.9em;
+  font-size: var(--zy-text-sm);
   font-variant-numeric: tabular-nums;
 }
 .tool-progress-summary {
@@ -1271,7 +1291,7 @@ mark.match {
   background: var(--vscode-editorWidget-background, transparent);
 }
 .iui-toolbar-label {
-  font-size: 0.8em;
+  font-size: var(--zy-text-xs);
   color: var(--vscode-descriptionForeground);
   letter-spacing: 0.02em;
 }
@@ -1281,7 +1301,7 @@ mark.match {
   gap: 4px;
 }
 .iui-source-toggle {
-  font-size: 0.8em;
+  font-size: var(--zy-text-xs);
   padding: 2px 7px;
   background: transparent;
   color: var(--vscode-descriptionForeground);
@@ -1296,7 +1316,7 @@ mark.match {
 }
 .iui-error {
   padding: 6px 12px;
-  font-size: 0.85em;
+  font-size: var(--zy-text-xs);
   color: var(--vscode-errorForeground);
   background: var(--vscode-inputValidation-errorBackground, transparent);
   border-bottom: 1px solid var(--vscode-contrastBorder, var(--vscode-inputValidation-errorBorder, var(--vscode-panel-border, rgba(128, 128, 128, 0.2))));
@@ -1314,7 +1334,7 @@ mark.match {
   display: none;
 }
 .iui-streaming {
-  font-size: 0.85em;
+  font-size: var(--zy-text-xs);
   color: var(--vscode-descriptionForeground);
 }
 .iui-source {
@@ -1335,7 +1355,7 @@ mark.match {
   color: var(--vscode-foreground);
 }
 .iui-card-sub {
-  font-size: 0.85em;
+  font-size: var(--zy-text-xs);
   color: var(--vscode-descriptionForeground);
   margin-top: -4px;
 }
@@ -1361,7 +1381,7 @@ mark.match {
   font-size: 1.05em;
 }
 .iui-variant-muted {
-  font-size: 0.85em;
+  font-size: var(--zy-text-xs);
   color: var(--vscode-descriptionForeground);
 }
 .iui-metric {
@@ -1374,7 +1394,7 @@ mark.match {
 }
 .iui-metric-label,
 .iui-metric-delta {
-  font-size: 0.82em;
+  font-size: var(--zy-text-xs);
   color: var(--vscode-descriptionForeground);
 }
 .iui-metric-val {
@@ -1391,13 +1411,13 @@ mark.match {
   align-items: center;
   padding: 2px 8px;
   border-radius: 999px;
-  font-size: 0.82em;
+  font-size: var(--zy-text-xs);
   border: 1px solid var(--vscode-contrastBorder, var(--vscode-panel-border, var(--vscode-widget-border, rgba(128, 128, 128, 0.25))));
   background: var(--vscode-badge-background, transparent);
 }
 .iui-btn {
   padding: 3px 9px;
-  font-size: 0.85em;
+  font-size: var(--zy-text-xs);
   background: var(--vscode-button-secondaryBackground);
   color: var(--vscode-button-secondaryForeground);
   border: 1px solid var(--vscode-contrastBorder, transparent);
@@ -1425,7 +1445,7 @@ mark.match {
 .iui-slider-head {
   display: flex;
   justify-content: space-between;
-  font-size: 0.85em;
+  font-size: var(--zy-text-xs);
 }
 .iui-slider-label {
   color: var(--vscode-descriptionForeground);
@@ -1447,7 +1467,7 @@ mark.match {
   border-bottom: 1px solid var(--vscode-contrastBorder, var(--vscode-panel-border, var(--vscode-widget-border, rgba(128, 128, 128, 0.2))));
 }
 .iui-tab {
-  font-size: 0.85em;
+  font-size: var(--zy-text-xs);
   padding: 3px 9px;
   background: transparent;
   color: var(--vscode-descriptionForeground);
@@ -1466,7 +1486,7 @@ mark.match {
 .iui-progress-head {
   display: flex;
   justify-content: space-between;
-  font-size: 0.85em;
+  font-size: var(--zy-text-xs);
   color: var(--vscode-descriptionForeground);
 }
 .iui-progress-track,
@@ -1491,7 +1511,7 @@ mark.match {
   grid-template-columns: minmax(70px, 120px) 1fr auto;
   align-items: center;
   gap: 8px;
-  font-size: 0.85em;
+  font-size: var(--zy-text-xs);
 }
 .iui-bar-label {
   color: var(--vscode-descriptionForeground);
@@ -1510,7 +1530,7 @@ mark.match {
 }
 .iui-table-more {
   margin-top: 4px;
-  font-size: 0.82em;
+  font-size: var(--zy-text-xs);
   color: var(--vscode-descriptionForeground);
 }
 .iui-divider {

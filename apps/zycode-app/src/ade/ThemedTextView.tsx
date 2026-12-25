@@ -25,9 +25,13 @@ import {
   MENU_ROW_CLASS,
   MENU_SEPARATOR_CLASS,
 } from "./menuStyles";
+import { TEXT_VIEW_CLASSES, type TextViewTypography } from "./textViewTypography";
 import { formatShortcutHint } from "./tooltip";
 
-export type ThemedTextViewProps = TextViewProps;
+/** `typography` sets the sizes of all parts, so there is no `classes`, and `class` has no size. */
+export type ThemedTextViewProps = Omit<TextViewProps, "classes"> & {
+  typography: TextViewTypography;
+};
 
 let closeActiveTextViewMenu: (() => void) | null = null;
 
@@ -179,7 +183,7 @@ export function ThemedTextView(props: ThemedTextViewProps) {
         document={props.document}
         options={props.options}
         extensions={props.extensions}
-        classes={props.classes}
+        classes={TEXT_VIEW_CLASSES[props.typography]}
         styles={props.styles}
         selectable={props.selectable}
         searchMatches={props.searchMatches}

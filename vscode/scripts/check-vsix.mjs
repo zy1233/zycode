@@ -67,6 +67,8 @@ export function checkVsix(file, expectedTarget, { proposedApi = false } = {}) {
     "extension/dist/uninstall.js",
     "extension/media/chat.css",
     "extension/media/fonts/Inter-Regular.woff2",
+    "extension/media/fonts/Inter-Medium.woff2",
+    "extension/media/fonts/Inter-SemiBold.woff2",
     "extension/media/fonts/Inter-Bold.woff2",
     "extension/media/fonts/OpenMono-Regular.woff2",
     "extension/media/fonts/OpenMono-Bold.woff2",

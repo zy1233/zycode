@@ -590,7 +590,8 @@ function SwarmInspectorPanel(props: {
                       <TextView
                         markdown={selectedTask.prompt}
                         selectable
-                        class="w-full min-w-0 text-xs text-foreground"
+                        typography="compact"
+                        class="w-full min-w-0 text-foreground"
                       />
                     </View>
                   </View>
@@ -616,7 +617,8 @@ function SwarmInspectorPanel(props: {
                       <TextView
                         markdown={selectedTask.resultText}
                         selectable
-                        class="w-full min-w-0 text-xs text-foreground"
+                        typography="compact"
+                        class="w-full min-w-0 text-foreground"
                       />
                     </View>
                   </View>
@@ -894,7 +896,8 @@ function SwarmInspectorPanel(props: {
                     <TextView
                       markdown={run.verifier.instructions}
                       selectable
-                      class="w-full min-w-0 text-xs text-foreground"
+                      typography="compact"
+                      class="w-full min-w-0 text-foreground"
                     />
                   </View>
                 </View>
@@ -909,7 +912,8 @@ function SwarmInspectorPanel(props: {
                     <TextView
                       markdown={run.verifier.answer}
                       selectable
-                      class="w-full min-w-0 text-xs text-foreground"
+                      typography="compact"
+                      class="w-full min-w-0 text-foreground"
                     />
                   </View>
                 </View>
@@ -2134,7 +2138,8 @@ export function SwarmBoard(props: { store: AdeStore }) {
                                     <TextView
                                       markdown={run.verifier.instructions}
                                       selectable
-                                      class="w-full min-w-0 text-xs text-foreground"
+                                      typography="compact"
+                                      class="w-full min-w-0 text-foreground"
                                     />
                                   </View>
                                 </View>
@@ -2149,7 +2154,8 @@ export function SwarmBoard(props: { store: AdeStore }) {
                                     <TextView
                                       markdown={run.verifier.answer}
                                       selectable
-                                      class="w-full min-w-0 text-xs text-foreground"
+                                      typography="compact"
+                                      class="w-full min-w-0 text-foreground"
                                     />
                                   </View>
                                 </View>
@@ -2180,7 +2186,8 @@ export function SwarmBoard(props: { store: AdeStore }) {
                               <TextView
                                 markdown={fencedCodeMarkdown("text", run.rawOutput)}
                                 selectable
-                                class="w-full min-w-0 text-xs text-foreground"
+                                typography="compact"
+                                class="w-full min-w-0 text-foreground"
                               />
                             </Scroll>
                           ) : null}

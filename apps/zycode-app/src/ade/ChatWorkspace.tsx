@@ -254,7 +254,8 @@ function NoticeCard(props: { text: () => string; testID: string }) {
             <TextView
               markdown={props.text()}
               selectable
-              class="w-full min-w-0 text-xs text-muted-foreground"
+              typography="compact"
+              class="w-full min-w-0 text-muted-foreground"
             />
           </View>
         }
@@ -540,7 +541,8 @@ export function ToolCallCard(props: {
               <TextView
                 markdown={fencedCodeMarkdown(inputDetail.lang, inputDetail.content)}
                 selectable
-                class="w-full min-w-0 text-xs text-foreground"
+                typography="compact"
+                class="w-full min-w-0 text-foreground"
               />
             </View>
           ) : null}
@@ -554,7 +556,8 @@ export function ToolCallCard(props: {
               <TextView
                 markdown={fencedCodeMarkdown("text", tc.output)}
                 selectable
-                class="w-full min-w-0 text-xs text-foreground"
+                typography="compact"
+                class="w-full min-w-0 text-foreground"
               />
             </View>
           ) : null}
@@ -568,7 +571,8 @@ export function ToolCallCard(props: {
               <TextView
                 markdown={fencedCodeMarkdown("diff", formatFileDiffPatch(d))}
                 selectable
-                class="w-full min-w-0 text-xs text-foreground"
+                typography="compact"
+                class="w-full min-w-0 text-foreground"
               />
             </View>
           ))}
@@ -1423,7 +1427,8 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                         testID="chat-plan"
                         markdown={plan.plan}
                         selectable
-                        class="w-full min-w-0 text-sm text-foreground"
+                        typography="reading"
+                        class="w-full min-w-0 text-foreground"
                       />
                     </Scroll>
                   ) : null}
@@ -1611,7 +1616,8 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                     selectable
                     options={{ streaming: true }}
                     streamingCaret={<View class="ml-1 h-4 w-2 rounded-sm bg-primary" />}
-                    class="w-full min-w-0 text-sm text-foreground"
+                    typography="reading"
+                    class="w-full min-w-0 text-foreground"
                   />
                 </View>
               ) : null}
@@ -1769,7 +1775,8 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                       testID={`chat-msg-text-${item().id}`}
                       markdown={item().text}
                       selectable
-                      class="w-full min-w-0 text-sm text-foreground"
+                      typography="reading"
+                      class="w-full min-w-0 text-foreground"
                     />
                   </View>
                 )}
@@ -2123,7 +2130,8 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                         }
                         selectable
                         options={{ streaming: turn.status === "streaming" }}
-                        class="w-full min-w-0 text-xs text-foreground"
+                        typography="compact"
+                        class="w-full min-w-0 text-foreground"
                       />
                       {turn.error ? (
                         <Text class="w-full min-w-0 text-xs text-destructive">{`⚠ ${turn.error}`}</Text>

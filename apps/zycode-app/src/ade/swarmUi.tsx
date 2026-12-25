@@ -526,7 +526,8 @@ export function SubagentTranscriptView(props: {
                     <TextView
                       markdown={block.text}
                       selectable
-                      class="w-full min-w-0 text-xs text-muted-foreground"
+                      typography="compact"
+                      class="w-full min-w-0 text-muted-foreground"
                     />
                   </View>
                 ) : null}
@@ -540,7 +541,8 @@ export function SubagentTranscriptView(props: {
                 <TextView
                   markdown={block.text}
                   selectable
-                  class="w-full min-w-0 text-xs text-foreground"
+                  typography="compact"
+                  class="w-full min-w-0 text-foreground"
                 />
               </View>
             );

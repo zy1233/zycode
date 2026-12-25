@@ -788,7 +788,8 @@ export function ChatSwarmPanel(props: { store: AdeStore }) {
                                     <TextView
                                       markdown={task.prompt}
                                       selectable
-                                      class="w-full min-w-0 text-xs text-foreground"
+                                      typography="compact"
+                                      class="w-full min-w-0 text-foreground"
                                     />
                                   </View>
                                 ) : null}
@@ -798,7 +799,8 @@ export function ChatSwarmPanel(props: { store: AdeStore }) {
                                     <TextView
                                       markdown={task.resultText}
                                       selectable
-                                      class="w-full min-w-0 text-xs text-foreground"
+                                      typography="compact"
+                                      class="w-full min-w-0 text-foreground"
                                     />
                                   </View>
                                 ) : null}
