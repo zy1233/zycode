@@ -23,6 +23,9 @@ on:
       - ".github/workflows/vscode-extension.yml"
       - "vscode/**"
       - "tests/conformance/home-dir-vectors.json"
+      - "tests/conformance/iui/**"
+      # The catalog and the prompt of Intelligent UI: test/intelligent-ui.test.ts reads them.
+      - "crates/zycode-protocol/data/**"
   workflow_dispatch:
     inputs:
       publish:
