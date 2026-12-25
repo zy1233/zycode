@@ -73,6 +73,27 @@
    "after": "```md\n## Remembered\n- x\n```\n\n## Remembered\n\n- n (2026-12-25)\n"
   },
   {
+   "name": "a code block that the file never closes is closed first",
+   "before": "# A\n\n```sh\nmake\n",
+   "op": "add",
+   "note": "n",
+   "after": "# A\n\n```sh\nmake\n```\n\n## Remembered\n\n- n (2026-12-25)\n"
+  },
+  {
+   "name": "an open block of four tildes, with no newline at the end",
+   "before": "~~~~\n~~~\nx",
+   "op": "add",
+   "note": "n",
+   "after": "~~~~\n~~~\nx\n~~~~\n\n## Remembered\n\n- n (2026-12-25)\n"
+  },
+  {
+   "name": "an open code block with CRLF",
+   "before": "```\r\nx\r\n",
+   "op": "add",
+   "note": "n",
+   "after": "```\r\nx\r\n```\r\n\r\n## Remembered\r\n\r\n- n (2026-12-25)\r\n"
+  },
+  {
    "name": "a code block in the section does not end it",
    "before": "## Remembered\n\n- one (2026-01-02)\n```\n# not a heading\n```\n",
    "op": "add",
