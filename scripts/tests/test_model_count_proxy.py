@@ -44,11 +44,20 @@ class Provider:
 
     def __init__(self, answers: list[tuple[int, Any]]):
         self.seen: list[tuple[dict[str, Any], str | None]] = []
+        self.records: dict[str, Any] = {}  # what /generation knows
         provider = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
             def log_message(self, *args: Any) -> None:
                 pass
+
+            def do_GET(self) -> None:
+                found = provider.records.get(self.path.partition("/generation?id=")[2])
+                data = json.dumps({"data": found}).encode()
+                self.send_response(200 if found else 404)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
 
             def do_POST(self) -> None:
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
@@ -83,7 +92,7 @@ def start(mod: ModuleType, tmp_path: Path):
 
     def make(answers: list[tuple[int, Any]], **settings: Any):
         provider = Provider(answers)
-        given = {"waits": (0.0,), "log": tmp_path / "log.jsonl", **settings}
+        given = {"waits": (0.0,), "looks": (0.0,), "log": tmp_path / "log.jsonl", **settings}
         proxy = mod.CountProxy(mod.Settings(upstream=provider.url, model="real", **given))
         opened.extend((proxy.server, provider.server))
         direct = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -200,6 +209,121 @@ def test_the_tokens_are_counted_even_when_the_program_is_gone(start: Start, stre
     with pytest.raises(BrokenPipeError):
         proxy.pass_on(handler, answer, record)
     assert (record["input"], proxy.stopped) == (100, "a request to the free model cost money")
+
+
+PRICED = {"max_cost": 0.5, "price": (1.0, 2.0), "max_output": 100_000}  # 0.2 for the output
+
+
+def test_the_sum_cannot_pass_the_limit(start: Start):
+    answers = [(200, {"usage": {**USAGE, "cost": cost}}) for cost in (0.15, 0.2, 0.05)]
+    proxy, provider, send = start(answers, **PRICED)
+    assert [send()[0] for _ in range(3)] == [200, 200, 429]
+    assert len(provider.seen) == 2
+    assert (proxy.spent, proxy.stopped) == (
+        pytest.approx(0.35),
+        "the next request could pass the limit of $0.5, $0.3500 is spent",
+    )
+    again, _, send = start(answers, **PRICED, spent=proxy.spent)
+    assert send()[0] == 429
+    assert "limit of $0.5" in again.stopped
+
+
+@pytest.mark.parametrize(("cost", "fits"), [(0.05, True), (0.45, False)])
+def test_an_open_request_holds_its_highest_cost(start: Start, monkeypatch, cost, fits):
+    proxy, _, _ = start([], **PRICED)
+    first, second, third = ({"run": "r", "characters": 10, "tries": 0} for _ in range(3))
+    assert proxy.admit(first) and proxy.admit(second)  # 0.2 each: a third one must wait
+    waits: list[int] = []
+
+    def wait() -> None:
+        """The first two end while the third one waits."""
+        waits.append(proxy.sent)
+        proxy._held.clear()
+        proxy.spent += cost
+
+    monkeypatch.setattr(proxy._ended, "wait", wait)
+    assert proxy.admit(third) is fits
+    assert waits == [2]
+    assert (proxy.stopped is None) is fits
+
+
+def test_an_answer_that_nobody_priced_counts_with_its_highest_cost(mod, start: Start):
+    proxy, _, send = start([(200, {"usage": USAGE})], **PRICED)
+    send()
+    assert proxy.spent == pytest.approx((100 * 1.0 + 7 * 2.0) / 1e6)
+    assert mod.total(proxy.records)["cost_at_most"] == 1
+
+
+def test_only_one_provider_may_answer(start: Start):
+    more = {"provider": {"only": ["one"], "allow_fallbacks": False}}
+    answers = [(200, {"usage": USAGE, "provider": name}) for name in ("One", "Two")]
+    proxy, provider, send = start(answers, provider="One", more=more)
+    assert [send()[0] for _ in range(3)] == [200, 200, 429]
+    assert provider.seen[0][0]["provider"] == more["provider"]
+    assert proxy.stopped == "Two answered, not One"
+
+
+@pytest.mark.parametrize("known", [True, False])
+def test_a_cut_answer_is_counted_from_the_record_of_the_provider(mod, start: Start, known):
+    """The program leaves before the end, so the tokens at the end of the answer never come."""
+    parts = [{"id": "gen-7", "choices": [{"delta": {"content": "hi"}}]}]
+    proxy, provider, send = start([(200, parts)], **PRICED)
+    data = {
+        "native_tokens_prompt": 80,
+        "native_tokens_cached": 0,
+        "native_tokens_completion": 3,
+        "total_cost": 0.01,
+    }
+    provider.records["gen-7"] = data if known else None
+    send(stream=True)
+    result = mod.total(proxy.records)
+    if known:
+        assert (result["input"], result["output"], result["cost"]) == (80, 3, 0.01)
+        assert (result["looked_up"], result["not_counted"]) == (1, 0)
+    else:
+        assert (result["looked_up"], result["not_counted"], result["cost_at_most"]) == (0, 1, 1)
+        assert proxy.spent > 0.2
+    assert "gen-7" not in proxy.settings.log.read_text(encoding="utf-8")
+
+
+def test_the_end_of_a_run_cuts_an_answer_that_nobody_reads(start: Start, monkeypatch, mod):
+    """The program does not close its connection, and the model would go on for ever."""
+    proxy, provider, _ = start([], **PRICED)
+    begun, cut = threading.Event(), threading.Event()
+
+    class Endless:
+        status = 200
+        headers = {"Content-Type": "text/event-stream", "X-Generation-Id": "gen-1"}  # noqa: RUF012
+
+        def __enter__(self) -> Endless:
+            return self
+
+        def __exit__(self, *args: Any) -> None:
+            cut.set()
+
+        def __iter__(self) -> Any:
+            while True:
+                begun.set()
+                yield b": wait\n\n" * 1000
+
+    monkeypatch.setattr(proxy, "ask", lambda body: Endless())
+    provider.records["gen-1"] = {"native_tokens_prompt": 9, "total_cost": 0.01}
+    program = http.client.HTTPConnection("127.0.0.1", proxy.port)
+    try:
+        program.request("POST", "/run-1/v1/chat/completions", b"{}")
+        assert begun.wait(20)
+        proxy.end("run-1")
+        result = mod.total(proxy.settle("run-1", 20))
+        assert cut.is_set()
+        assert (result["input"], result["cost"], result["looked_up"]) == (9, 0.01, 1)
+        late = http.client.HTTPConnection("127.0.0.1", proxy.port, timeout=20)
+        late.request("POST", "/run-1/v1/chat/completions", b"{}")
+        with pytest.raises((http.client.HTTPException, OSError)):
+            late.getresponse()
+        late.close()
+        assert proxy.sent == 1
+    finally:
+        program.close()
 
 
 def test_a_run_is_summed_up_after_its_last_request(mod, tmp_path):

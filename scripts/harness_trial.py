@@ -17,7 +17,10 @@ runs that have no counted result: a run counts when the task's own test gave a g
 the provider's limit nor a broken installation got in its way. The first counted result stays.
 
 A model whose name does not end in ``:free`` costs money: the script refuses it without
-``--paid``. With a free model it stops at the first request that has a price.
+``--paid`` and a limit in ``--max-cost`` (USD). The limit holds for all starts with the same
+``--out`` together, checks included, and the script does not send a request that could pass it.
+With a free model it stops at the first request that has a price. ``--provider`` keeps all
+requests at one provider; without it OpenRouter may choose another one for each request.
 
 The context of the three programs is what the provider gives for the model. A run is summed up
 after its last request has ended (``--settle`` seconds at most), and the table says how many
@@ -51,7 +54,7 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from answer_lookups import signs, tool_calls
-from model_count_proxy import TRY_AGAIN, CountProxy, Settings, scrubbed, total
+from model_count_proxy import TRY_AGAIN, CountProxy, Settings, cost_of, scrubbed, total
 
 REPO = Path(__file__).resolve().parents[1]
 HARBOR = "0.31.0"
@@ -234,6 +237,16 @@ def provider_facts(args: argparse.Namespace) -> dict[str, Any]:
     offers = ask(f"{args.upstream}/models/{args.model}/endpoints", args.key_env).get("endpoints")
     if not offers:
         raise Problem(f"nobody offers {args.model} now")
+    if args.provider:
+        names = [(o.get("provider_name"), o.get("tag") or "") for o in offers]
+        wanted = args.provider.lower()
+        offers = [
+            o
+            for o, (name, tag) in zip(offers, names, strict=True)
+            if wanted in (str(name).lower(), tag.lower(), tag.lower().partition("/")[0])
+        ]
+        if not offers:
+            raise Problem(f"{args.provider} does not offer {args.model}; there are {names}")
 
     def least(key: str) -> int | None:
         """The provider may send a request to each of its offers, so the smallest one holds."""
@@ -243,11 +256,32 @@ def provider_facts(args: argparse.Namespace) -> dict[str, Any]:
         "free_requests_left_today": left.get("remaining"),
         "free_requests_per_day": left.get("limit"),
         "providers": [o.get("provider_name") for o in offers],
+        "tags": [o.get("tag") for o in offers],
+        "price": [prices(o.get("pricing") or {}) for o in offers],
         "context": least("context_length"),
         "max_output": least("max_completion_tokens"),
         "quantization": offers[0].get("quantization"),
         "tools": all("tools" in (o.get("supported_parameters") or []) for o in offers),
     }
+
+
+def prices(pricing: dict[str, Any]) -> dict[str, Any]:
+    """USD per million tokens. ``overrides`` are other prices for some hours or lengths."""
+    names = {"prompt": "input", "input_cache_read": "cached", "input_cache_write": "cache_write"}
+    names |= {"completion": "output", "internal_reasoning": "reasoning"}
+    found: dict[str, Any] = {
+        new: round(float(pricing[old]) * 1e6, 6) for old, new in names.items() if pricing.get(old)
+    }
+    if pricing.get("overrides"):
+        found["overrides"] = [prices(o) for o in pricing["overrides"]]
+    return found
+
+
+def highest_price(offers: list[dict[str, Any]]) -> tuple[float, float]:
+    every = [p for offer in offers for p in (offer, *offer.get("overrides", []))]
+    both = [("input", "cache_write"), ("output", "reasoning")]
+    dearest = [max((p.get(k) or 0.0 for p in every for k in keys), default=0.0) for keys in both]
+    return dearest[0], dearest[1]
 
 
 def try_the_model(proxy: CountProxy) -> dict[str, Any]:
@@ -377,6 +411,7 @@ def one_run(
         words = last_words(done) if done.returncode else None
     except subprocess.TimeoutExpired:
         words = f"Harbor did not end in {args.limit:.0f} s"
+    proxy.end(name)
     result = outcome(args.work / "jobs" / name, proxy.settle(name, args.settle), task)
     if words and not result["error"]:
         result.update(error="HarborFailed", error_text=words, counted=False)
@@ -408,6 +443,13 @@ def recount(state: dict[str, Any], out: Path) -> None:
             r.update(total(rows[r["run"]]))
 
 
+def spent_in(out: Path) -> float:
+    """USD of all requests in the log: of every start, the checks and the runs without a grade."""
+    log = out / "requests.jsonl"
+    lines = log.read_text("utf-8").splitlines() if log.exists() else []
+    return round(sum(cost_of(json.loads(line)) for line in lines), 6)
+
+
 def missing(state: dict[str, Any], tasks: list[str]) -> list[tuple[str, list[str]]]:
     done = {(r["task"], r["program"]) for r in state["runs"] if r["counted"]}
     left = [(task, [p for p in PROGRAMS if (task, p) not in done]) for task in tasks]
@@ -422,6 +464,10 @@ def notes(r: dict[str, Any]) -> str:
     said = [r["error"], r["stopped"]]
     if r["not_counted"]:
         said.append(f"{r['not_counted']} without a token count")
+    if r.get("looked_up"):
+        said.append(f"{r['looked_up']} cut off, counted from the provider's record")
+    if r.get("cost_at_most"):
+        said.append(f"cost of {r['cost_at_most']} is an upper limit")
     if r["requests"] and r.get("tool_calls") == 0:
         said.append("no tool call found in the transcript, so not checked for lookups")
     kinds = Counter(s["kind"] for s in r["signs"] if isinstance(s, dict))
@@ -444,8 +490,8 @@ def summary(state: dict[str, Any]) -> str:
         "```",
         "",
         "| Program | Counted | Passed | Requests | Input | Cached | Output | Requests without a "
-        "token count | Own input count |",
-        "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+        "token count | Own input count | Cost, $ |",
+        "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
     for program in PROGRAMS:
         rows = [r for r in counted if r["program"] == program]
@@ -457,18 +503,25 @@ def summary(state: dict[str, Any]) -> str:
         lines.append(
             f"| {program} | {len(rows)} | {sum(bool(r['passed']) for r in rows)} "
             f"| {sums['requests']} | {sums['input']:,} | {cached} | {sums['output']:,} "
-            f"| {sums['not_counted']} | {own} |"
+            f"| {sums['not_counted']} | {own} | {sum(r['cost'] for r in rows):.4f} |"
         )
+    if state["facts"].get("max_cost") is not None:
+        lines += [
+            "",
+            f"Spent in all: ${state.get('spent', 0):.4f} of ${state['facts']['max_cost']:g}, with "
+            "the checks and the runs that do not count.",
+        ]
     lines += [
         "",
-        "| Task | Program | Counted | Pass | Requests | Failed | Input | Output | Time, s | Note |",
-        "| --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | --- |",
+        "| Task | Program | Counted | Pass | Requests | Failed | Input | Output | Cost, $ "
+        "| Time, s | Note |",
+        "| --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |",
     ]
     for r in state["runs"]:
         lines.append(
             f"| {r['task']} | {r['program']} | {'yes' if r['counted'] else 'no'} "
             f"| {r['passed']} | {r['requests']} | {r['failed']} | {r['input']:,} "
-            f"| {r['output']:,} | {r['agent_seconds']} | {notes(r)} |"
+            f"| {r['output']:,} | {r['cost']:.4f} | {r['agent_seconds']} | {notes(r)} |"
         )
     marked = [r for r in state["runs"] if any(isinstance(s, dict) for s in r["signs"])]
     if marked:
@@ -481,6 +534,7 @@ def summary(state: dict[str, Any]) -> str:
 
 def save(out: Path, state: dict[str, Any], push: bool) -> None:
     out.mkdir(parents=True, exist_ok=True)
+    state["spent"] = spent_in(out)
     text = json.dumps(state, indent=1, ensure_ascii=False) + "\n"
     (out / "results.json").write_text(text, encoding="utf-8")
     (out / "summary.md").write_text(summary(state), encoding="utf-8")
@@ -498,8 +552,10 @@ def save(out: Path, state: dict[str, Any], push: bool) -> None:
 
 def prepare(args: argparse.Namespace) -> tuple[Path, CountProxy, str, dict[str, Any]]:
     """All the checks. The order puts those that cost no quota first."""
-    if not args.model.endswith(":free") and not args.paid:
-        raise Problem(f"{args.model} costs money; --paid says that its owner agreed")
+    if not args.model.endswith(":free") and not (args.paid and args.max_cost):
+        raise Problem(
+            f"{args.model} costs money; --paid and --max-cost say what its owner agreed to"
+        )
     before = load(args.out)["facts"].get("model", args.model)
     if before != args.model:
         raise Problem(f"{args.out} has results of {before}; give a new folder with --out")
@@ -534,17 +590,26 @@ def prepare(args: argparse.Namespace) -> tuple[Path, CountProxy, str, dict[str, 
         model=args.model,
         log=args.out / "requests.jsonl",
         max_output=min(OUTPUT, facts["max_output"] or OUTPUT),
-        per_minute=args.per_minute,
+        per_minute=args.per_minute or (300 if args.paid else 18),
         budget=budget,
         free=not args.paid,
         key_env=args.key_env,
+        max_cost=args.max_cost,
+        price=highest_price(facts["price"]),
+        spent=spent_in(args.out),
     )
+    if args.provider:
+        settings.provider = facts["providers"][0]
+        settings.more = {"provider": {"only": facts["tags"], "allow_fallbacks": False}}
+    if args.max_cost and min(settings.price) <= 0:
+        raise Problem("the provider does not say what the model costs, so no limit can hold")
     proxy = CountProxy(settings, host)
     facts["model_check"] = try_the_model(proxy)
     say(f"the model says: {json.dumps(facts['model_check'])}")
     if not facts["model_check"]["calls_tools"]:
         raise Problem("the model did not call a tool")
     facts |= {"model": args.model, "effort": settings.effort, "output_limit": settings.max_output}
+    facts |= {"one_provider": bool(args.provider), "max_cost": args.max_cost}
     return harbor, proxy, host, {**facts, "harbor": HARBOR, "tasks": DATASET, "budget": budget}
 
 
@@ -585,6 +650,7 @@ def work_through(args: argparse.Namespace) -> None:
 def report(args: argparse.Namespace) -> str:
     state = load(args.out)
     recount(state, args.out)
+    state["spent"] = spent_in(args.out)
     folder = args.tasks_folder or args.work / "tasks"
     for r in state["runs"]:
         job = args.work / "jobs" / r["run"]
@@ -644,12 +710,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--upstream", default="https://openrouter.ai/api/v1")
     parser.add_argument("--key-env", default="OPENROUTER_API_KEY")
     parser.add_argument("--paid", action="store_true", help="the owner agreed to a paid model")
+    parser.add_argument("--max-cost", type=float, help="USD, for a paid model")
+    parser.add_argument("--provider", help="the only provider to use: its name or its tag")
     parser.add_argument("--tasks", nargs="+", default=list(TASKS))
     parser.add_argument("--tasks-folder", type=Path, help="local tasks in place of the download")
     parser.add_argument("--out", type=Path, default=REPO / "benchmarks" / "harness_trial")
     parser.add_argument("--work", type=Path, default=Path.home() / "harness-trial")
     parser.add_argument("--parallel", type=int, default=3, help="programs side by side")
-    parser.add_argument("--per-minute", type=int, default=18)
+    parser.add_argument("--per-minute", type=int, help="requests; 18 for a free model, else 300")
     parser.add_argument("--budget", type=int, default=950, help="requests in one start, at most")
     parser.add_argument("--least", type=int, default=100, help="free requests to begin with")
     parser.add_argument("--limit", type=float, default=7200, help="seconds for one run, all in")

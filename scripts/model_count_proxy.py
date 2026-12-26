@@ -2,20 +2,27 @@
 
 Each program counts its own tokens in its own way, and some leave out calls (a sub-agent, a
 compaction). So a comparison sends all programs through this proxy, and only its numbers count.
-It speaks ``/chat/completions`` and does four things:
+It speaks ``/chat/completions`` and does five things:
 
 * it sets the same model, reasoning effort and output limit on every request, whatever the
   program asked for. A request for fewer than 1,024 tokens (a title) keeps its limit, as in the
   FrontierHarness Arena;
 * it writes one JSON line for each request: tokens, cached tokens, status, time. The first part
   of the path names the run (``http://HOST:PORT/RUN/v1``), so each request belongs to one run.
-  Texts of the conversation are not saved. ``settle`` gives the lines of a run after its last
-  request has ended: a program that is stopped at its time limit leaves one behind;
+  Texts of the conversation are not saved. A program that is stopped at its time limit leaves
+  a request behind, and its connection may stay open. ``end`` cuts it, so that nobody pays for
+  an answer without a reader, and ``settle`` gives the lines of the run after its last request;
 * it keeps to the limits of the provider: no more than ``per_minute`` requests in 60 seconds, no
   more than ``budget`` in all, and it tries again after a short failure, the same for all
   programs. Every try counts against both limits, because the provider counts it too;
-* it stops (``stopped`` says why) at the end of the budget, at the provider's daily limit, and at
-  the first request that cost money when ``free`` is set. Later requests get an error.
+* it stops (``stopped`` says why) at the end of the budget, at the provider's daily limit, at the
+  first request that cost money when ``free`` is set, and when another provider answers than the
+  one in ``provider``. Later requests get an error;
+* it keeps the cost under ``max_cost``. A request goes out only when the money spent, the highest
+  cost of the requests that are still open and its own highest cost fit under the limit, so the
+  sum cannot pass it. When a program leaves before the end of an answer, the provider's record of
+  that answer (``/generation``) gives its tokens and its cost. Without that record the highest
+  cost counts as spent.
 
 The programs hold no real key. The proxy sends the key from ``key_env``, or none when that
 variable is not set (an environment that adds the key to outgoing requests by itself).
@@ -29,9 +36,11 @@ import http.server
 import json
 import os
 import re
+import socket
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from collections import deque
 from collections.abc import Iterator
@@ -67,6 +76,12 @@ class Settings:
     waits: tuple[float, ...] = (10, 20, 40, 60)
     timeout: float = 900
     more: dict[str, Any] = field(default_factory=dict)  # more fields for each request
+    provider: str | None = None  # the only name that may stand in an answer
+    max_cost: float | None = None  # USD
+    price: tuple[float, float] = (0.0, 0.0)  # the highest, USD per million tokens: input, output
+    spent: float = 0.0  # USD, before this start
+    # Seconds before each look at the provider's record of an answer that was cut.
+    looks: tuple[float, ...] = (1, 2, 4, 8, 15)
 
 
 def prepared(body: dict[str, Any], settings: Settings) -> dict[str, Any]:
@@ -109,6 +124,11 @@ def tokens(usage: Any) -> dict[str, Any]:
     }
 
 
+def cost_of(record: dict[str, Any]) -> float:
+    """USD. An answer that was cut and has no record counts with its highest cost."""
+    return record.get("cost") or record.get("cost_at_most") or 0.0
+
+
 class CountProxy:
     """The proxy. ``records`` holds the lines of the log of this process."""
 
@@ -117,10 +137,14 @@ class CountProxy:
         self.records: list[dict[str, Any]] = []
         self.stopped: str | None = None
         self.sent = 0
+        self.spent = settings.spent
+        self._held: dict[int, float] = {}  # the highest cost of each open request
         self._times: deque[float] = deque()
         self._lock = threading.Lock()
         self._open: list[dict[str, Any]] = []  # requests whose answer has not ended
         self._ended = threading.Condition(self._lock)
+        self._links: dict[int, socket.socket] = {}  # the connection of each open request
+        self._over: set[str] = set()  # runs whose program is gone
         settings.log.parent.mkdir(parents=True, exist_ok=True)
         proxy = self
 
@@ -145,6 +169,19 @@ class CountProxy:
     def close(self) -> None:
         self.server.shutdown()
         self.server.server_close()
+
+    def end(self, run: str) -> None:
+        """The program of a run is gone: cut its open requests and answer no new ones.
+
+        A stopped container does not always close its connections. Then the answer goes on, and is
+        paid for, until the connection is full, and a write that waits for a reader does not end.
+        """
+        with self._lock:
+            self._over.add(run)
+            for record in self._open:
+                if record["run"] == run:
+                    with contextlib.suppress(OSError):
+                        self._links[id(record)].shutdown(socket.SHUT_RDWR)
 
     def settle(self, run: str, limit: float) -> list[dict[str, Any]]:
         """The records of a run, once no request of it is open, or after ``limit`` seconds.
@@ -179,11 +216,15 @@ class CountProxy:
         }
         with self._lock:
             self._open.append(record)
+            self._links[id(record)] = handler.connection
         try:
             self.forward(handler, prepared(body, self.settings), record)
         except (BrokenPipeError, ConnectionResetError):
             record["error"] = "the connection closed before the end"
         finally:
+            answer = record.pop("answer", None)
+            if record.get("status") == 200 and record.get("input") is None:
+                self.look_up(answer, record)
             record["seconds"] = round(time.time() - start, 1)
             self.save(record)
 
@@ -195,7 +236,9 @@ class CountProxy:
     ) -> None:
         status, text = 503, "no try"
         for wait in (*self.settings.waits, None):
-            if not self.admit():
+            if record["run"] in self._over:
+                raise BrokenPipeError
+            if not self.admit(record):
                 status, text = 429, f"the test stopped: {self.stopped}"
                 break
             record["tries"] += 1
@@ -222,14 +265,37 @@ class CountProxy:
             record["stopped"] = self.stopped
         self.reply(handler, status, {"error": {"message": record["error"], "code": status}})
 
-    def admit(self) -> bool:
-        """Wait for a free place under the limit per minute. False: the test has stopped."""
+    def highest(self, record: dict[str, Any]) -> float:
+        """USD, when nothing is cached, the output is as long as allowed, and tokens are short."""
+        price_in, price_out = self.settings.price
+        return (record["characters"] / 2 * price_in + self.settings.max_output * price_out) / 1e6
+
+    def fits(self, record: dict[str, Any]) -> bool:
+        """Hold the highest cost of a request, or wait for the open ones. Needs the lock.
+
+        False: it does not fit even when no other request is open, so the test stops.
+        """
+        limit = self.settings.max_cost
+        if limit is None or id(record) in self._held:
+            return True
+        cost = self.highest(record)
+        while self.stopped is None and self.spent + cost + sum(self._held.values()) > limit:
+            if not self._held:
+                self.stopped = f"the next request could pass the limit of ${limit:g}"
+                self.stopped += f", ${self.spent:.4f} is spent"
+                return False
+            self._ended.wait()
+        self._held[id(record)] = cost
+        return self.stopped is None
+
+    def admit(self, record: dict[str, Any] | None = None) -> bool:
+        """Wait for a free place under the limits per minute and of cost. False: it has stopped."""
         while True:
             with self._lock:
                 budget = self.settings.budget
                 if self.stopped is None and budget is not None and self.sent >= budget:
                     self.stopped = f"the budget of {budget} requests is used"
-                if self.stopped is not None:
+                if self.stopped is not None or (record is not None and not self.fits(record)):
                     return False
                 now = time.monotonic()
                 while self._times and now - self._times[0] >= 60:
@@ -242,19 +308,45 @@ class CountProxy:
             time.sleep(max(pause, 0.01))
 
     def ask(self, body: dict[str, Any]) -> Any:
-        headers = {"Content-Type": "application/json"}
-        key = os.environ.get(self.settings.key_env)
-        if key:
-            headers["Authorization"] = f"Bearer {key}"
         url = f"{self.settings.upstream}/chat/completions"
+        headers = {"Content-Type": "application/json", **self.key()}
         request = urllib.request.Request(url, json.dumps(body).encode(), headers)
         return urllib.request.urlopen(request, timeout=self.settings.timeout)
+
+    def key(self) -> dict[str, str]:
+        key = os.environ.get(self.settings.key_env)
+        return {"Authorization": f"Bearer {key}"} if key else {}
+
+    def look_up(self, answer: str | None, record: dict[str, Any]) -> None:
+        """Take the numbers of an answer that was cut from the provider's own record of it."""
+        url = f"{self.settings.upstream}/generation?id={urllib.parse.quote(answer or '')}"
+        for wait in self.settings.looks if answer else ():
+            time.sleep(wait)  # the record is not there at once
+            try:
+                request = urllib.request.Request(url, headers=self.key())
+                with urllib.request.urlopen(request, timeout=60) as reply:
+                    data = json.load(reply).get("data") or {}
+            except (OSError, ValueError, http.client.HTTPException):
+                continue
+            if data.get("native_tokens_prompt") is not None:
+                record.update(
+                    input=data["native_tokens_prompt"],
+                    cached=data.get("native_tokens_cached"),
+                    output=data.get("native_tokens_completion"),
+                    reasoning=data.get("native_tokens_reasoning"),
+                    cost=data.get("total_cost"),
+                    looked_up=True,
+                )
+                return
+        if self.settings.max_cost is not None:
+            record["cost_at_most"] = round(self.highest(record), 6)
 
     def pass_on(
         self, handler: http.server.BaseHTTPRequestHandler, answer: Any, record: dict[str, Any]
     ) -> None:
         kind = answer.headers.get("Content-Type") or "application/json"
         record["status"] = answer.status
+        record["answer"] = answer.headers.get("X-Generation-Id")  # not saved
         handler.send_response(answer.status)
         handler.send_header("Content-Type", kind)
         handler.send_header("Connection", "close")
@@ -279,8 +371,16 @@ class CountProxy:
             record.update(tokens(part["usage"]))
             if self.settings.free and record.get("cost"):
                 self.stopped = "a request to the free model cost money"
+            if self.settings.max_cost is not None and record["cost"] is None:
+                price_in, price_out = self.settings.price
+                spent = (record["input"] or 0) * price_in + (record["output"] or 0) * price_out
+                record["cost_at_most"] = round(spent / 1e6, 6)
         if part.get("provider"):
             record["provider"] = part["provider"]
+            if self.settings.provider not in (None, part["provider"]):
+                self.stopped = f"{part['provider']} answered, not {self.settings.provider}"
+        if part.get("id") and not record.get("answer"):
+            record["answer"] = part["id"]
         if part.get("error"):
             record["error"] = scrubbed(json.dumps(part["error"]))
         for choice in part.get("choices") or []:
@@ -302,6 +402,9 @@ class CountProxy:
             with self.settings.log.open("a", encoding="utf-8") as log:
                 log.write(json.dumps(record, ensure_ascii=False) + "\n")
             self.records.append(record)
+            self.spent += cost_of(record)
+            self._held.pop(id(record), None)
+            self._links.pop(id(record), None)
             self._open = [r for r in self._open if r is not record]
             self._ended.notify_all()
 
@@ -322,5 +425,9 @@ def total(records: Iterator[dict[str, Any]] | list[dict[str, Any]]) -> dict[str,
             1 for r in rows if r.get("status", 200) == 200 and r.get("input") is None
         ),
         "failed": sum(1 for r in rows if r.get("status", 200) != 200),
-        "cost": round(sum(r.get("cost") or 0 for r in rows), 6),
+        # Answers that the program did not wait for. The provider bills their whole input as new.
+        "looked_up": sum(1 for r in rows if r.get("looked_up")),
+        "cost": round(sum(cost_of(r) for r in rows), 6),
+        # Requests in ``cost`` with their highest cost, because nobody told us the real one.
+        "cost_at_most": sum(1 for r in rows if not r.get("cost") and r.get("cost_at_most")),
     }

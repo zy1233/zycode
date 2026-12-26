@@ -87,6 +87,29 @@ def test_a_transcript_that_nobody_could_read_is_not_called_clean(mod, tmp_path):
     assert "not checked for lookups" in mod.notes(result)
 
 
+def test_the_requests_of_a_run_end_with_it(mod, monkeypatch, tmp_path):
+    done: list[str] = []
+
+    class Proxy:
+        def url(self, run: str, host: str) -> str:
+            return "u"
+
+        def end(self, run: str) -> None:
+            done.append("end")
+
+        def settle(self, run: str, limit: float) -> list[dict[str, Any]]:
+            done.append(f"settle {limit}")
+            return [OK]
+
+    monkeypatch.setattr(
+        mod, "run", lambda *a, **k: done.append("run") or SimpleNamespace(returncode=0)
+    )
+    args = SimpleNamespace(work=tmp_path, limit=9, settle=7)
+    limits = {"context_window": 1, "max_output_tokens": 1}
+    mod.one_run(Path("harbor"), tmp_path, "pi", Proxy(), "h", args, limits)
+    assert done == ["run", "end", "settle 7"]
+
+
 def test_only_runs_without_a_counted_result_run_again(mod):
     runs = [
         {"task": "a", "program": "zycode", "counted": True},
@@ -99,10 +122,79 @@ def test_only_runs_without_a_counted_result_run_again(mod):
     ]
 
 
-def test_a_paid_model_needs_the_word_of_its_owner(mod, monkeypatch, capsys):
+def test_a_paid_model_needs_the_word_of_its_owner_and_a_limit(mod, monkeypatch, capsys):
     monkeypatch.setattr(mod, "start_docker", lambda: pytest.fail("the check came too late"))
-    assert mod.main(["run", "--model", "maker/model"]) == 1
-    assert "costs money" in capsys.readouterr().out
+    for more in ([], ["--paid"], ["--max-cost", "1"]):
+        assert mod.main(["run", "--model", "maker/model", *more]) == 1
+        assert "costs money" in capsys.readouterr().out
+
+
+PRICE = {"prompt": "0.00000007", "completion": "0.00000035", "input_cache_read": "0.000000002"}
+OFFERS = [
+    {"provider_name": "First", "tag": "one/fast", "context_length": 9, "pricing": PRICE},
+    {"provider_name": "Big Two", "tag": "two", "context_length": 5, "pricing": PRICE},
+]
+
+
+def test_the_facts_are_those_of_the_wanted_provider(mod, monkeypatch):
+    monkeypatch.setattr(mod, "ask", lambda url, key: {"endpoints": OFFERS})
+    args = SimpleNamespace(upstream="u", key_env="K", model="m", provider="big two")
+    facts = mod.provider_facts(args)
+    assert (facts["tags"], facts["context"]) == (["two"], 5)
+    assert facts["price"] == [{"input": 0.07, "cached": 0.002, "output": 0.35}]
+    args.provider = "one"
+    assert mod.provider_facts(args)["tags"] == ["one/fast"]
+    args.provider = "three"
+    with pytest.raises(mod.Problem, match="three does not offer m"):
+        mod.provider_facts(args)
+
+
+def test_the_limit_goes_by_the_highest_price_of_a_day(mod):
+    night = {**PRICE, "overrides": [{"completion": "0.0000007", "utc_start": "01:00"}]}
+    assert mod.highest_price([mod.prices(PRICE), mod.prices(night)]) == (0.07, 0.7)
+    assert mod.highest_price([{}]) == (0.0, 0.0)
+
+
+def test_the_limit_holds_for_every_start_together(mod, monkeypatch, tmp_path):
+    lines = [{"run": "check", "cost": 0.1}, {"run": "a", "cost": None, "cost_at_most": 0.05}, {}]
+    (tmp_path / "requests.jsonl").write_text("\n".join(map(json.dumps, lines)), encoding="utf-8")
+    seen: list[Any] = []
+
+    def proxy(settings: Any, host: str) -> None:
+        seen.append(settings)
+        raise mod.Problem("far enough")
+
+    ready = {
+        "start_docker": lambda: None,
+        "bridge_address": lambda: "h",
+        "install_harbor": lambda work: work,
+        "web_from_a_container": lambda compose, image: [],
+        "download_tasks": lambda harbor, work: work,
+        "find_task": lambda folder, task: folder,
+        "ask": lambda url, key: {"endpoints": OFFERS} if url.endswith("/endpoints") else {},
+        "CountProxy": proxy,
+    }
+    for name, stand_in in ready.items():
+        monkeypatch.setattr(mod, name, stand_in)
+    argv = ["check", "--model", "m", "--paid", "--max-cost", "0.5", "--provider", "Big Two"]
+    assert mod.main([*argv, "--out", str(tmp_path), "--work", str(tmp_path)]) == 1
+    (settings,) = seen
+    assert (settings.max_cost, settings.spent, settings.price) == (0.5, 0.15, (0.07, 0.35))
+    assert settings.more == {"provider": {"only": ["two"], "allow_fallbacks": False}}
+    assert (settings.provider, settings.free, settings.per_minute) == ("Big Two", False, 300)
+
+
+def test_the_table_says_what_was_spent(mod, tmp_path):
+    row = {"run": "r1", "task": "a", "program": "pi"}
+    records = [{**OK, "cost": 0.02}, {**OK, "cost": 0.01, "looked_up": True}]
+    run = {**row, **mod.outcome(_job(tmp_path, 1.0), records)}
+    lines = [json.dumps({**r, "run": "r1"}) for r in records] + ['{"run": "check", "cost": 0.004}']
+    (tmp_path / "requests.jsonl").write_text("\n".join(lines), encoding="utf-8")
+    mod.save(tmp_path, {"facts": {"max_cost": 0.5}, "runs": [run]}, push=False)
+    text = (tmp_path / "summary.md").read_text(encoding="utf-8")
+    assert "| 90 | 0.0300 |" in text
+    assert "Spent in all: $0.0340 of $0.5" in text
+    assert "1 cut off, counted from the provider's record" in text
 
 
 def test_no_key_reaches_harbor_or_a_container(mod, monkeypatch, tmp_path):
@@ -131,7 +223,8 @@ def test_every_program_gets_the_real_size_of_the_context(mod, monkeypatch, tmp_p
         {"context_length": 262_144, "max_completion_tokens": 9, "supported_parameters": ["tools"]},
     ]
     monkeypatch.setattr(mod, "ask", lambda url, key: {"endpoints": offers})
-    facts = mod.provider_facts(SimpleNamespace(upstream="u", key_env="K", model="m"))
+    args = SimpleNamespace(upstream="u", key_env="K", model="m", provider=None)
+    facts = mod.provider_facts(args)
     assert (facts["context"], facts["max_output"], facts["tools"]) == (262_144, 9, False)
 
 
@@ -200,5 +293,5 @@ def test_the_summary_leaves_out_what_does_not_count(mod, tmp_path):
     good = {**row, **mod.outcome(_job(tmp_path, 1.0), [OK])}
     bad = {**row, **mod.outcome(tmp_path / "none", [LIMIT])}
     text = mod.summary({"facts": {}, "runs": [good, bad]})
-    assert "| pi | 1 | 1 | 1 | 100 | 50% | 5 | 0 | 90 |" in text
+    assert "| pi | 1 | 1 | 1 | 100 | 50% | 5 | 0 | 90 | 0.0000 |" in text
     assert text.count("| a | pi |") == 2
