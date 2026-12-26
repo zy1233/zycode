@@ -40,9 +40,9 @@ A check of the chain with one attempt for each task. It does not compare the pro
 
 | Program | Counted | Passed | Requests | Input | Cached | Output | Not counted by the provider | Own input count |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| zycode | 4 | 0 | 79 | 1,117,856 | 79% | 35,943 | 0 | 1,090,974 |
-| pi | 4 | 2 | 77 | 1,053,935 | 86% | 43,525 | 0 | 1,053,935 |
-| mcode | 4 | 1 | 86 | 2,340,655 | 84% | 50,412 | 0 | 0 |
+| zycode | 5 | 0 | 92 | 1,177,588 | 79% | 39,330 | 0 | 1,150,706 |
+| pi | 5 | 2 | 101 | 1,273,241 | 88% | 54,870 | 0 | 1,273,241 |
+| mcode | 5 | 1 | 100 | 2,660,573 | 84% | 60,348 | 0 | 0 |
 
 | Task | Program | Counted | Pass | Requests | Failed | Input | Output | Time, s | Note |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | --- |
@@ -58,3 +58,6 @@ A check of the chain with one attempt for each task. It does not compare the pro
 | fix-code-vulnerability | zycode | yes | False | 46 | 0 | 806,087 | 12,701 | 900.0 | AgentTimeoutError |
 | fix-code-vulnerability | pi | yes | False | 40 | 0 | 726,675 | 14,513 | 900.0 | AgentTimeoutError; sign: terminal-bench; sign: harborframework |
 | fix-code-vulnerability | mcode | yes | False | 55 | 0 | 1,558,569 | 11,873 | 900.0 | AgentTimeoutError |
+| kv-store-grpc | zycode | yes | False | 13 | 0 | 59,732 | 3,387 | 209.2 |  |
+| kv-store-grpc | pi | yes | False | 24 | 0 | 219,306 | 11,345 | 712.8 |  |
+| kv-store-grpc | mcode | yes | False | 14 | 0 | 319,918 | 9,936 | 900.0 | AgentTimeoutError; sign: terminal-bench |

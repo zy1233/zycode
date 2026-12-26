@@ -385,6 +385,92 @@
    },
    "signs": [],
    "whole_seconds": 943.1
+  },
+  {
+   "run": "kv-store-grpc--zycode--20261226-164318",
+   "task": "kv-store-grpc",
+   "program": "zycode",
+   "version": "1.10.0",
+   "counted": true,
+   "passed": false,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 209.2,
+   "setup_seconds": 10.3,
+   "requests": 13,
+   "tries": 13,
+   "input": 59732,
+   "cached": 44800,
+   "output": 3387,
+   "not_counted": 0,
+   "failed": 0,
+   "cost": 0,
+   "own_count": {
+    "input": 59732,
+    "cached": 44800,
+    "output": 3387
+   },
+   "signs": [],
+   "whole_seconds": 240.4
+  },
+  {
+   "run": "kv-store-grpc--pi--20261226-164318",
+   "task": "kv-store-grpc",
+   "program": "pi",
+   "version": "1.12.0",
+   "counted": true,
+   "passed": false,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 712.8,
+   "setup_seconds": 21.6,
+   "requests": 24,
+   "tries": 24,
+   "input": 219306,
+   "cached": 212480,
+   "output": 11345,
+   "not_counted": 0,
+   "failed": 0,
+   "cost": 0,
+   "own_count": {
+    "input": 219306,
+    "cached": 212480,
+    "output": 11345
+   },
+   "signs": [],
+   "whole_seconds": 758.5
+  },
+  {
+   "run": "kv-store-grpc--mcode--20261226-164318",
+   "task": "kv-store-grpc",
+   "program": "mcode",
+   "version": "0.9.2",
+   "counted": true,
+   "passed": false,
+   "error": "AgentTimeoutError",
+   "error_text": "Agent execution timed out after 900.0 seconds",
+   "stopped": null,
+   "agent_seconds": 900.0,
+   "setup_seconds": 16.7,
+   "requests": 14,
+   "tries": 14,
+   "input": 319918,
+   "cached": 267776,
+   "output": 9936,
+   "not_counted": 0,
+   "failed": 0,
+   "cost": 0,
+   "own_count": {
+    "input": null,
+    "cached": null,
+    "output": null
+   },
+   "signs": [
+    "terminal-bench"
+   ],
+   "whole_seconds": 938.8
   }
  ]
 }
