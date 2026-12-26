@@ -162,3 +162,12 @@ def test_a_macos_app_must_be_a_bundle(tmp_path, capsys):
     app = linux_app(tmp_path / "dist")
     assert run(app, "macos-aarch64", tmp_path / "out") == 1
     assert "a macOS app is a .app bundle" in capsys.readouterr().err
+
+
+@pytest.mark.skipif(os.name == "nt", reason="links")
+def test_a_link_to_a_program_that_is_not_there_is_refused(tmp_path, capsys):
+    """The update would install an app whose agent does not start."""
+    app = macos_app(tmp_path / "dist")
+    (app / "Contents" / "Resources" / "zycode-agent" / "zycode-agent").unlink()
+    assert run(app, "macos-aarch64", tmp_path / "out") == 1
+    assert "Contents/MacOS/zycode-agent is missing" in capsys.readouterr().err

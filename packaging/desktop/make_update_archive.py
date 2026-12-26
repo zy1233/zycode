@@ -82,8 +82,9 @@ def check_layout(app: Path, platform: str, app_id: str | None) -> list[str]:
             if found != app_id:
                 problems.append(f"{app_json.name}: id {found!r}, expected {app_id!r}")
     for program in companions(app, platform):
-        # A link is fine (macOS: Contents/MacOS/zycode-agent points into Resources).
-        if not (program.is_file() or program.is_symlink()):
+        # `is_file` follows a link (macOS: Contents/MacOS/zycode-agent points into Resources), so a
+        # link to nothing is a program that is missing.
+        if not program.is_file():
             problems.append(f"{program.relative_to(app.parent)} is missing")
     return problems
 

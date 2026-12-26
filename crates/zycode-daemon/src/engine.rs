@@ -95,9 +95,11 @@ pub const WARM_STANDBY_ENV: &str = "ZYCODE_WARM_STANDBY";
 /// Plan mode of the agent. It is on top of a permission mode; the daemon keeps it in
 /// `SessionMeta::permission_mode`, as the agent lists it.
 pub const PLAN_MODE: &str = "plan";
+/// The permission mode that runs every action with no question. It needs a trusted folder.
+pub const ALWAYS_APPROVE: &str = "always-approve";
 /// Leaves Plan mode and keeps the permission mode under it (a value for a change only).
 const LEAVE_PLAN_MODE: &str = "default";
-const VALID_PERMISSION_MODES: &[&str] = &["ask", "auto", "always-approve", PLAN_MODE];
+const VALID_PERMISSION_MODES: &[&str] = &["ask", "auto", ALWAYS_APPROVE, PLAN_MODE];
 const VALID_THINKING_LEVELS: &[&str] = &["max", "xhigh", "high", "medium", "low", "minimal", "off"];
 /// The models the mock engine offers, `(id, name)`.
 const MOCK_MODELS: &[(&str, &str)] = &[("mock-small", "Mock small"), ("mock-large", "Mock large")];
@@ -844,6 +846,8 @@ pub struct PythonAcpWorker {
     /// either seen before the request (which is then not sent) or sent after it.
     prompt_gate: Mutex<()>,
     next_id: AtomicI64,
+    /// See [`Self::opened_always_approve`].
+    opened_always_approve: AtomicBool,
     _child: Mutex<Child>,
 }
 
@@ -944,6 +948,7 @@ impl PythonAcpWorker {
             cancel_requested: AtomicBool::new(false),
             prompt_gate: Mutex::new(()),
             next_id: prepared.next_id,
+            opened_always_approve: AtomicBool::new(false),
             _child: prepared.child,
         });
 
@@ -1007,6 +1012,12 @@ impl PythonAcpWorker {
         }
 
         apply_session_new_metadata(&open_resp, &bus).await;
+        // The caller's own `ask` or `auto` replaces the mode below.
+        if !matches!(initial_permission_mode, Some("ask" | "auto")) {
+            worker
+                .opened_always_approve
+                .store(lists_always_approve(&open_resp), Ordering::SeqCst);
+        }
 
         // If the caller explicitly requested a permission_mode (e.g. "ask" overriding agent.toml),
         // push it to the live ACP session so agent and SessionMeta stay strictly aligned (Item 5).
@@ -1020,6 +1031,13 @@ impl PythonAcpWorker {
         }
 
         Ok(worker)
+    }
+
+    /// Whether the session opened in `always-approve`, also when that is the mode under Plan
+    /// mode. The caller did not choose `ask` or `auto`, so the mode can be the one of
+    /// `agent.toml`, which the daemon sees only here.
+    pub fn opened_always_approve(&self) -> bool {
+        self.opened_always_approve.load(Ordering::SeqCst)
     }
 
     async fn send_frame(&self, frame: &Value) -> Result<(), EngineError> {
@@ -1701,6 +1719,24 @@ async fn enrich_startup_error(
     } else {
         EngineError::Spawn(format!("{program} ({err}): {}", lines.join(" | ")))
     }
+}
+
+/// Whether the answer that opens a session has `always-approve` among its modes. No client can
+/// choose that mode there, so an agent lists it only when the session is in it. That is also so
+/// under Plan mode, where `currentModeId` is `plan`.
+fn lists_always_approve(resp: &Value) -> bool {
+    let modes = resp.get("modes");
+    let current = modes.and_then(|m| m.get("currentModeId"));
+    let listed = modes
+        .and_then(|m| m.get("availableModes"))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|mode| mode.get("id"));
+    current
+        .into_iter()
+        .chain(listed)
+        .any(|id| id == ALWAYS_APPROVE)
 }
 
 async fn apply_session_new_metadata(resp: &Value, bus: &SessionBus) {

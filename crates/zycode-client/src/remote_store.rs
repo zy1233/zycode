@@ -131,19 +131,25 @@ impl RemoteStore {
         }
     }
 
-    /// Keep the computer of `link`. A computer is its key: the same one gets its new address, and
-    /// another one with the same name gets a name of its own, so that a name never leads to
-    /// another computer than before.
+    /// Keep the computer of `link`. A computer is its key: the same one gets its new address and
+    /// keeps the name that it has here. Another one with the same name gets a name of its own, so
+    /// that a name never leads to another computer than before.
     fn remember(&self, link: &PairingLink) -> Result<Computer, RemoteError> {
         let _lock = self.lock()?;
         let mut computers = self.computers()?;
-        computers.retain(|c| c.key != link.daemon);
-        let mut name = link.computer.clone();
-        let mut number = 2;
-        while computers.iter().any(|c| c.name == name) {
-            name = format!("{}-{number}", link.computer);
-            number += 1;
-        }
+        let known = computers.iter().position(|c| c.key == link.daemon);
+        let name = match known {
+            Some(at) => computers.remove(at).name,
+            None => {
+                let mut name = link.computer.clone();
+                let mut number = 2;
+                while computers.iter().any(|c| c.name == name) {
+                    name = format!("{}-{number}", link.computer);
+                    number += 1;
+                }
+                name
+            }
+        };
         let computer = Computer {
             name,
             key: link.daemon,
