@@ -96,8 +96,8 @@ async fn ask_mode_asks_then_runs_the_allowed_write() {
         .iter()
         .map(|t| t["function"]["name"].as_str().unwrap())
         .collect();
-    // The built-in tools, then the goal tools (`pi-goal-x`), then the web tools
-    // (`pi-web-access`), then `task` (`advisor` is off: no `[advisor]` model).
+    // The built-in tools, then `fetch_url` (`pi-web-access`), then `task` (`advisor` is off: no
+    // `[advisor]` model). No goal tools before `/goal`, no `web_search` without a provider.
     assert_eq!(
         tools,
         [
@@ -108,9 +108,6 @@ async fn ask_mode_asks_then_runs_the_allowed_write() {
             "grep",
             "find",
             "ls",
-            "goal_update",
-            "goal_complete",
-            "web_search",
             "fetch_url",
             "enter_plan",
             "submit_plan",
@@ -1738,6 +1735,167 @@ async fn the_context_breakdown_reaches_the_client() {
     let refused = client.call("_pi/session/context", json!({})).await;
     assert!(refused.get("error").is_some());
     assert_eq!(client.close().await, 0);
+}
+
+fn offered(request: &Value) -> Vec<&str> {
+    request["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|tool| tool["function"]["name"].as_str().unwrap())
+        .collect()
+}
+
+fn system_text(request: &Value) -> String {
+    request["messages"][0]["content"].to_string()
+}
+
+/// The number of tool definitions on the context card (X13).
+async fn tools_on_the_card(client: &mut Client, session: &str) -> u64 {
+    let answer = client
+        .call("_pi/session/context", json!({"sessionId": session}))
+        .await;
+    answer["result"]["parts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|part| part["kind"] == "tool_definitions")
+        .unwrap()["count"]
+        .as_u64()
+        .unwrap()
+}
+
+/// The goal tools and their lines are in the requests from the first `/goal <text>` on. They stay
+/// when the goal is complete, so that the start of the request (the provider's cache) does not
+/// change again; the context card counts the same tools. A session that opens again has them
+/// only when its goal is open (`TestWhenTheModelHasTheTools` of `pi-goal-x`).
+#[tokio::test]
+async fn the_goal_tools_come_with_the_first_goal_and_stay() {
+    let (url, requests) = fake_model(vec![
+        text_reply("Hi."),
+        text_reply("Working."),
+        text_reply("Open again."),
+        tool_call("goal_complete", &json!({"summary": "did it"})),
+        text_reply("After the goal."),
+        text_reply("Opened after the goal."),
+    ])
+    .await;
+    let home = usage_home(&url, None);
+    let work = home.path().join("work");
+    let mut client = Client::spawn(home.path(), json!({"outcome": "cancelled"}));
+    client
+        .call("initialize", json!({"protocolVersion": 1}))
+        .await;
+    let new = client
+        .call("session/new", json!({"cwd": work, "mcpServers": []}))
+        .await;
+    let session = new["result"]["sessionId"].as_str().unwrap().to_string();
+    prompt(&mut client, &session, "Hello").await;
+    let before = tools_on_the_card(&mut client, &session).await;
+    // The usage line starts no goal.
+    prompt(&mut client, &session, "/goal").await;
+    assert_eq!(tools_on_the_card(&mut client, &session).await, before);
+    prompt(&mut client, &session, "/goal Build X").await;
+    assert_eq!(tools_on_the_card(&mut client, &session).await, before + 2);
+    prompt(&mut client, &session, "go").await;
+    assert_eq!(client.close().await, 0);
+
+    // Another process: the goal is open, so its tools are there from the first request.
+    let mut client = Client::spawn(home.path(), json!({"outcome": "cancelled"}));
+    client
+        .call("initialize", json!({"protocolVersion": 1}))
+        .await;
+    let load = json!({"sessionId": session, "cwd": work, "mcpServers": []});
+    client.call("session/load", load.clone()).await;
+    for text in ["go on", "finish", "what else?"] {
+        prompt(&mut client, &session, text).await;
+    }
+    assert_eq!(client.close().await, 0);
+
+    // And a third one: the goal is complete.
+    let mut client = Client::spawn(home.path(), json!({"outcome": "cancelled"}));
+    client
+        .call("initialize", json!({"protocolVersion": 1}))
+        .await;
+    client.call("session/load", load).await;
+    prompt(&mut client, &session, "thanks").await;
+    assert_eq!(client.close().await, 0);
+
+    let requests = requests.lock().unwrap().clone();
+    let has: Vec<(bool, bool)> = requests
+        .iter()
+        .map(|request| {
+            let tools = offered(request);
+            assert_eq!(
+                tools.contains(&"goal_update"),
+                tools.contains(&"goal_complete")
+            );
+            (
+                tools.contains(&"goal_update"),
+                system_text(request).contains("goal_update"),
+            )
+        })
+        .collect();
+    let (yes, no) = ((true, true), (false, false));
+    assert_eq!(has, [no, yes, yes, yes, yes, no]);
+}
+
+/// `web_search` and its lines are in the requests only when a search provider is set up. Without
+/// one, `/web_search` says how to set one up, with no model call; with one, the prompt goes to
+/// the model as it is.
+#[tokio::test]
+async fn web_search_is_offered_only_with_a_search_provider() {
+    for provider in [false, true] {
+        let (url, requests) = fake_model(vec![text_reply("one"), text_reply("two")]).await;
+        let home = usage_home(&url, None);
+        if provider {
+            // As a user sets it: a line of `local.env`.
+            std::fs::write(home.path().join("local.env"), "BRAVE_API_KEY=test-key\n").unwrap();
+        }
+        let mut client = Client::spawn(home.path(), json!({"outcome": "cancelled"}));
+        client
+            .call("initialize", json!({"protocolVersion": 1}))
+            .await;
+        let new = client
+            .call(
+                "session/new",
+                json!({"cwd": home.path().join("work"), "mcpServers": []}),
+            )
+            .await;
+        let session = new["result"]["sessionId"].as_str().unwrap().to_string();
+        prompt(&mut client, &session, "/web_search rust news").await;
+        prompt(&mut client, &session, "Hello").await;
+        let said: Vec<Value> = client
+            .updates("agent_message_chunk")
+            .iter()
+            .map(|update| update["content"]["text"].clone())
+            .collect();
+        assert_eq!(client.close().await, 0);
+        let requests = requests.lock().unwrap().clone();
+        let has: Vec<(bool, bool)> = requests
+            .iter()
+            .map(|request| {
+                (
+                    offered(request).contains(&"web_search"),
+                    system_text(request).contains("web_search"),
+                )
+            })
+            .collect();
+        if provider {
+            assert_eq!(has, [(true, true), (true, true)]);
+            let first = requests[0]["messages"].as_array().unwrap().last().unwrap();
+            assert!(
+                first["content"]
+                    .to_string()
+                    .contains("/web_search rust news"),
+                "{first}"
+            );
+        } else {
+            assert_eq!(has, [(false, false)]);
+            assert_eq!(said[0], zycode_web::search::NO_PROVIDER);
+        }
+        assert!(offered(&requests[0]).contains(&"fetch_url"));
+    }
 }
 
 /// X13 with real counts: the tokenizer that the config names counts each part (here the tiny

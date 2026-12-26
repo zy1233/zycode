@@ -363,6 +363,8 @@ import 一个扩展就是执行它的代码，而 `<项目>/.pi-python/extension
 | 返回 | 页面文本内容；被截断时末尾附说明 |
 | prompt_snippet | `"Fetch and read the contents of a URL"` |
 
+**没有配置提供方时不带 `web_search`**（已定，用户，2026-12-26）：这时它只能回答「没有配置」，而每次请求都要带上它的定义。扩展在会话打开时看一次环境变量：没有提供方就不注册这个工具，`fetch_url` 也不带提到它的那条准则；`/web_search` 不再转给模型，直接回答要设置哪些环境变量。只看一次，所以一个会话的工具列表不会自己变（提示缓存的前缀稳定）；加了密钥以后要重新启动 agent。
+
 ### 5.2 依赖
 
 - `httpx`（HTTP 客户端，已是 Python 生态主流，无 C 扩展）
@@ -415,6 +417,7 @@ URL 由模型给出，而模型可能是在别人写的网页里读到它的。�
 
 - `/goal <description>` 命令启动目标模式
 - 注入 prompt_guidelines 告诉 LLM 使用 `goal_update` 和 `goal_complete` 工具
+- 两个工具在会话有了第一个目标时才注册（`/goal <description>`，或打开会话时恢复了没有完成的目标），以前每个会话都有（已定，用到时才带，用户，2026-12-26）。实现时的选择：目标完成后工具留到会话关闭：拿掉它们会改变请求的开头，提供方就要不用缓存重读整段对话，比两个工具贵。在会话中途第一次用 `/goal` 时，同样的重读会发生一次
 - `goal_update(step_index, description, status, details)` — 报告步骤进度。`step_index` 从 0 开始，与状态清单方括号里的编号一致（`⬜ [0] 设计`）；省略则追加新步骤，此时 `description` 必填。索引不存在、或新步骤没有 `description` 时，`GoalState.update_step` 抛 `ValueError`（消息里写明现有步骤的编号范围），工具调用以错误结果返回给模型，状态不变（审计 P7-11：原先会追加一个 `Unnamed step` 并报告成功；状态清单又从 1 开始编号，正好诱导模型传错）
 - `goal_complete(summary)` — 标记目标完成
 - `on("turn_end")`：所有步骤都是 done、模型却没有调用 `goal_complete` 时，发一条提醒（`send_message`，会引出下一轮）。**最多提醒 2 次**（`MAX_COMPLETION_REMINDERS`），之后不再提醒；某个 `turn_end` 上步骤不再全部 done、或用 `/goal` 重新开始，计数清零；对已完成的步骤再做 `goal_update` 不清零（否则会话会在「更新—提醒」里循环）。原实现每轮都提醒：harness 与 CLI 默认都没有回合上限（`max_turns` 为 `None`），无视提醒的模型会一直被提醒到用户中断；审计复现时配了 `max_turns = 12`，打满 12 次 LLM 调用后以 error 收场

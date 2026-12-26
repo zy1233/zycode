@@ -39,10 +39,11 @@ use crate::net::{Net, NetError, Reply, Route, SystemNet, host_text};
 
 pub const NAME: &str = "fetch_url";
 pub const PROMPT_SNIPPET: &str = "Fetch and read the contents of a URL";
-pub const PROMPT_GUIDELINES: [&str; 2] = [
-    "Use fetch_url to read the full content of a web page when you have a specific URL.",
-    "Combine with web_search: search first, then fetch relevant URLs for details.",
-];
+pub const PROMPT_GUIDELINES: [&str; 1] =
+    ["Use fetch_url to read the full content of a web page when you have a specific URL."];
+/// The second guideline, only in a session that has `web_search`.
+pub const WITH_SEARCH_GUIDELINE: &str =
+    "Combine with web_search: search first, then fetch relevant URLs for details.";
 
 /// The bounds of one call (`MAX_BODY_BYTES`, `MAX_REDIRECTS`, `TOTAL_TIMEOUT_S`).
 #[derive(Debug, Clone, Copy)]

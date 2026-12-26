@@ -18,6 +18,16 @@ class _SearchProvider(Protocol):
     async def search(self, query: str, max_results: int) -> list[SearchResult]: ...
 
 
+# The answer of ``web_search``, and of ``/web_search``, when no provider is set up.
+NO_PROVIDER = (
+    "No search provider configured. Set one of these environment variables:\n"
+    "  BRAVE_API_KEY   — Brave Search API key\n"
+    "  TAVILY_API_KEY  — Tavily Search API key\n"
+    "  SEARXNG_URL     — SearXNG instance URL (e.g. http://localhost:8080)\n"
+    "  ATEVE_API_KEY   — Ateve Search API key"
+)
+
+
 class WebSearchParams(BaseModel):
     query: str = Field(description="The search query")
     provider: str | None = Field(
@@ -58,6 +68,12 @@ def _detect_provider() -> tuple[str, str]:
     return "", ""
 
 
+def search_configured() -> bool:
+    """Whether a search provider is set up. Without one, each call of ``web_search`` can only
+    answer ``NO_PROVIDER``, so a session that opens then does not offer the tool to the model."""
+    return bool(_detect_provider()[0])
+
+
 async def web_search_execute(
     tool_call_id: str,
     params: Any,
@@ -88,20 +104,7 @@ async def web_search_execute(
         provider_name, credential = _detect_provider()
 
     if not provider_name or not credential:
-        return AgentToolResult(
-            content=[
-                {
-                    "type": "text",
-                    "text": (
-                        "No search provider configured. Set one of these environment variables:\n"
-                        "  BRAVE_API_KEY   — Brave Search API key\n"
-                        "  TAVILY_API_KEY  — Tavily Search API key\n"
-                        "  SEARXNG_URL     — SearXNG instance URL (e.g. http://localhost:8080)\n"
-                        "  ATEVE_API_KEY   — Ateve Search API key"
-                    ),
-                }
-            ]
-        )
+        return AgentToolResult(content=[{"type": "text", "text": NO_PROVIDER}])
 
     provider: _SearchProvider
     try:

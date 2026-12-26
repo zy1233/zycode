@@ -9,7 +9,11 @@
 //! and that is not complete puts a reminder in the steer queue, at most
 //! [`MAX_COMPLETION_REMINDERS`] times until a step stops being done (`turn_end`). The texts are
 //! those of `pi_goal_x`.
+//!
+//! A request carries the two tools and their prompt lines only after the session had an active
+//! goal ([`Goal::offered`]): most sessions never use `/goal`.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use zycode_core::sync::LockExt as _;
 
@@ -29,8 +33,8 @@ pub const COMPLETE_NAME: &str = "goal_complete";
 pub const UPDATE_SNIPPET: &str =
     "Report progress on a goal step (mark as pending/in_progress/done/blocked)";
 pub const COMPLETE_SNIPPET: &str = "Mark the current goal as completed and provide a summary";
-/// The guidelines of `goal_update` (`GOAL_SYSTEM_GUIDELINES`). The tools are in every session,
-/// so no line says that goal mode is on.
+/// The guidelines of `goal_update` (`GOAL_SYSTEM_GUIDELINES`). The tools stay after a goal has
+/// ended ([`Goal::offered`]), so no line says that goal mode is on.
 pub const GUIDELINES: [&str; 3] = [
     "Goal mode starts only when the user runs /goal <description>. Call goal_update and goal_complete only while a goal is active.",
     "While a goal is active, break it into discrete, actionable steps and call goal_update after each step (status='blocked' with details when you hit a blocker).",
@@ -290,6 +294,7 @@ fn truthy(value: &Value) -> bool {
 pub struct Goal {
     state: Mutex<GoalState>,
     pending: Mutex<Vec<Value>>,
+    offered: AtomicBool,
 }
 
 impl Goal {
@@ -307,9 +312,18 @@ impl Goal {
             .filter(GoalState::active)
             .unwrap_or_default();
         Goal {
+            offered: AtomicBool::new(state.active()),
             state: Mutex::new(state),
             pending: Mutex::new(Vec::new()),
         }
+    }
+
+    /// Whether the requests of the session carry the two tools and their prompt lines: from its
+    /// first active goal, until the session closes. They stay when the goal ends. To take them
+    /// away would change the start of the request, and the provider would then read the whole
+    /// conversation again without its prompt cache, which costs more than the two tools.
+    pub fn offered(&self) -> bool {
+        self.offered.load(Ordering::SeqCst)
     }
 
     pub fn state(&self) -> GoalState {
@@ -337,6 +351,7 @@ impl Goal {
             };
         }
         state.start(description);
+        self.offered.store(true, Ordering::SeqCst);
         self.save(&state);
         format!(
             "🎯 Goal set: {description}\n\nI'll break this down into steps and track progress. Use the goal_update and goal_complete tools to manage the plan."
@@ -547,6 +562,7 @@ mod tests {
             goal.command("  "),
             "Usage: /goal <description> — Start goal-driven planning mode"
         );
+        assert!(!goal.offered(), "`/goal` with no text starts no goal");
         assert_eq!(
             text_of(&call(&tools[0], json!({"description": "a"})).unwrap()),
             "No active goal. Use /goal <description> to start one."
@@ -555,6 +571,7 @@ mod tests {
             goal.command("  Build X ")
                 .starts_with("🎯 Goal set: Build X\n\n")
         );
+        assert!(goal.offered());
         assert_eq!(goal.take_pending().len(), 1);
         let error = call(&tools[0], json!({"status": "done"})).unwrap_err();
         assert_eq!(error, "A new step needs a description.");
@@ -624,6 +641,7 @@ mod tests {
         let message = json!({"type": "message"}).as_object().unwrap().clone();
         let goal = Goal::restored(&[message, entry(active.clone())]);
         assert_eq!(goal.state().to_value(), active);
+        assert!(goal.offered());
         assert_eq!(
             goal.command(""),
             "Current goal status:\n\n## Current Goal: G\n\n  🔄 [0] s\n       d\n\nProgress: 0/1 steps completed"
@@ -641,6 +659,7 @@ mod tests {
                 .active()
         );
         let no_description = json!({"description": "G", "steps": [{"status": "done"}]});
-        assert!(!Goal::restored(&[entry(no_description)]).state().active());
+        let unread = Goal::restored(&[entry(no_description)]);
+        assert!(!unread.state().active() && !unread.offered());
     }
 }

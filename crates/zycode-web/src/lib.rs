@@ -18,7 +18,8 @@ use zycode_core::ToolRef;
 pub use fetch::FetchUrlTool;
 pub use search::WebSearchTool;
 
-/// The web tools, in the order `pi-python` registers them.
+/// The web tools, in the order `pi-python` registers them. A session with no search provider
+/// ([`search::configured`]) leaves `web_search` out.
 pub fn web_tools() -> Vec<ToolRef> {
     vec![
         Arc::new(WebSearchTool::new()) as ToolRef,

@@ -473,6 +473,9 @@ fn build_coding_prompt(cwd: &Path, tools: &[&str], options: &PromptOptions) -> S
             {
                 add(agents);
             }
+            if *name == zycode_web::fetch::NAME && has(zycode_web::search::NAME) {
+                add(zycode_web::fetch::WITH_SEARCH_GUIDELINE);
+            }
             if *name == crate::swarm::NAME && options.swarm_mode {
                 add(crate::swarm::MODE_GUIDELINE);
             }
@@ -669,6 +672,32 @@ mod tests {
              - Be concise in your responses\n"
         );
         assert!(prompt.contains(&expected), "{prompt}");
+    }
+
+    /// Without a search provider a session has only `fetch_url`: no line then names a tool that
+    /// the model does not have.
+    #[test]
+    fn without_web_search_no_line_names_it() {
+        let tools = ["read", "bash", "fetch_url"];
+        let prompt = build_system_prompt(Path::new("/w"), &tools, &PromptOptions::default());
+        assert!(
+            prompt.contains("- Use fetch_url to read the full content of a web page"),
+            "{prompt}"
+        );
+        assert!(!prompt.contains("web_search"), "{prompt}");
+    }
+
+    /// `pi-rust` has no `workflow` (plan section 5, RM-4), so what it says about `task` in each
+    /// request does not name one.
+    #[test]
+    fn the_task_tool_does_not_name_a_workflow() {
+        let tools = ["read", "bash", crate::task::NAME];
+        let prompt = build_system_prompt(Path::new("/w"), &tools, &PromptOptions::default());
+        assert!(
+            prompt.contains("Do not use it for one read or one search; do those yourself.\n"),
+            "{prompt}"
+        );
+        assert!(!prompt.contains("workflow"), "{prompt}");
     }
 
     /// The lines of `pi-goal-x` (its snippets and `GOAL_SYSTEM_GUIDELINES`), as `pi-python`

@@ -34,7 +34,8 @@ const ATEVE_USER_AGENT: &str = "ateve-zycode/0.1.0";
 const ATEVE_MAX_QUERY_CHARS: usize = 2000;
 const ATEVE_MAX_RESULTS_CAP: usize = 100;
 
-const NO_PROVIDER: &str = "No search provider configured. Set one of these environment variables:\n  BRAVE_API_KEY   — Brave Search API key\n  TAVILY_API_KEY  — Tavily Search API key\n  SEARXNG_URL     — SearXNG instance URL (e.g. http://localhost:8080)\n  ATEVE_API_KEY   — Ateve Search API key";
+/// The answer of `web_search`, and of `/web_search`, when no provider is set up.
+pub const NO_PROVIDER: &str = "No search provider configured. Set one of these environment variables:\n  BRAVE_API_KEY   — Brave Search API key\n  TAVILY_API_KEY  — Tavily Search API key\n  SEARXNG_URL     — SearXNG instance URL (e.g. http://localhost:8080)\n  ATEVE_API_KEY   — Ateve Search API key";
 
 /// Where the providers are. Tests point them at a local server.
 #[derive(Debug, Clone)]
@@ -128,6 +129,12 @@ pub fn detect_provider(vars: &[(String, String)]) -> Option<(Provider, String)> 
             .filter(|v| !v.is_empty())
             .map(|v| (p, v))
     })
+}
+
+/// Whether a search provider is set up. Without one, each call of `web_search` can only answer
+/// [`NO_PROVIDER`], so a session that opens then does not offer the tool to the model.
+pub fn configured() -> bool {
+    detect_provider(&process_vars()()).is_some()
 }
 
 /// One result, its fields as the provider gave them.

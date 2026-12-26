@@ -19,6 +19,9 @@ Set one of these environment variables:
 - `SEARXNG_URL` — SearXNG instance URL
 - `ATEVE_API_KEY` — Ateve Search API key; auto-detected if no earlier provider is configured, or select explicitly with `provider="ateve"`. This sends your query, result limit and API key to `https://api.ateve.ai/v1/search`.
 
+A session that opens with none of them has no `web_search` tool, and `/web_search` says which
+variables to set. After you add a key, start the agent again.
+
 ## Tools
 
 - **web_search** — Search the web for real-time information

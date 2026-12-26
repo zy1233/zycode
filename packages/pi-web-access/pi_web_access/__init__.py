@@ -11,6 +11,9 @@ Configuration (environment variables):
   - ``TAVILY_API_KEY`` — Tavily Search API key
   - ``SEARXNG_URL``    — SearXNG instance URL
   - ``ATEVE_API_KEY``  — Ateve Search API key
+
+A session that opens with none of them has no ``web_search`` tool: it could only say that no
+provider is set up, and each request would carry its definition. ``/web_search`` says it then.
 """
 
 from __future__ import annotations
@@ -24,10 +27,18 @@ if TYPE_CHECKING:
 def activate(pi: ExtensionAPI) -> None:
     """Extension entry point — called by the ExtensionLoader."""
     from pi_web_access.fetch_url import create_fetch_url_tool
-    from pi_web_access.web_search import create_web_search_tool
+    from pi_web_access.web_search import (
+        NO_PROVIDER,
+        create_web_search_tool,
+        search_configured,
+    )
 
-    pi.register_tool(create_web_search_tool())
-    pi.register_tool(create_fetch_url_tool())
+    # Looked at once: the tools of a session do not change by themselves (a stable prefix for
+    # the provider's prompt cache).
+    search = search_configured()
+    if search:
+        pi.register_tool(create_web_search_tool())
+    pi.register_tool(create_fetch_url_tool(web_search=search))
 
     # Passthrough: advertised for autocomplete but forwarded to LLM as a
     # regular prompt so the model invokes the web_search / fetch_url tool.
@@ -35,8 +46,8 @@ def activate(pi: ExtensionAPI) -> None:
     pi.register_command(
         "web_search",
         description="Search the web for real-time information",
-        handler=_noop,
-        passthrough=True,
+        handler=_noop if search else (lambda args: pi.send_message(NO_PROVIDER)),
+        passthrough=search,
     )
     pi.register_command(
         "fetch_url",
