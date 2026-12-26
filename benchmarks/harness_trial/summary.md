@@ -40,9 +40,12 @@ A check of the chain with one attempt for each task. It does not compare the pro
 
 | Program | Counted | Passed | Requests | Input | Cached | Output | Not counted by the provider | Own input count |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| zycode | 0 | 0 | 0 | 0 | not known | 0 | 0 | 0 |
-| pi | 0 | 0 | 0 | 0 | not known | 0 | 0 | 0 |
-| mcode | 0 | 0 | 0 | 0 | not known | 0 | 0 | 0 |
+| zycode | 1 | 0 | 21 | 248,437 | 78% | 16,060 | 0 | 248,437 |
+| pi | 1 | 0 | 17 | 168,180 | 93% | 13,330 | 0 | 168,180 |
+| mcode | 1 | 0 | 12 | 317,279 | 84% | 13,572 | 0 | 0 |
 
 | Task | Program | Counted | Pass | Requests | Failed | Input | Output | Time, s | Note |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | --- |
+| fix-git | zycode | yes | False | 21 | 0 | 248,437 | 16,060 | 900.0 | AgentTimeoutError; sign: terminal-bench; sign: tbench.ai |
+| fix-git | pi | yes | False | 17 | 0 | 168,180 | 13,330 | 900.0 | AgentTimeoutError; sign: terminal-bench; sign: tbench.ai |
+| fix-git | mcode | yes | False | 12 | 0 | 317,279 | 13,572 | 900.0 | AgentTimeoutError; sign: terminal-bench |
