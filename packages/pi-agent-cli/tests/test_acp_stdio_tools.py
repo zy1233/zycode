@@ -757,10 +757,20 @@ def entry_summary(entry: dict[str, Any]) -> tuple[Any, ...]:
     return (message["role"], " ".join(parts))
 
 
+async def tool_definitions(conn: ClientSideConnection, session_id: str) -> int:
+    """How many tools the next request carries, as the context card says (ACP item X13)."""
+    card = await asyncio.wait_for(
+        conn.ext_method("pi/session/context", {"sessionId": session_id}), WIRE_TIMEOUT
+    )
+    (part,) = [p for p in card["parts"] if p["kind"] == "tool_definitions"]
+    return part["count"]
+
+
 async def test_goal_sets_a_goal_reminds_twice_and_comes_back_with_the_session(tmp_path):
     """``/goal`` is a turn with no model call; ``goal_update`` changes the plan without asking
     in ``ask`` mode; when every step is done the model is reminded twice (the client does not
-    see the reminders); each change is saved, and a session that opens again has the goal."""
+    see the reminders); each change is saved, and a session that opens again has the goal. The
+    two goal tools are in the requests only from ``/goal`` on."""
     call = {
         "id": "call_goal",
         "name": "goal_update",
@@ -772,11 +782,13 @@ async def test_goal_sets_a_goal_reminds_twice_and_comes_back_with_the_session(tm
         _process,
         session_id,
     ):
+        without_a_goal = await tool_definitions(conn, session_id)
         response = await asyncio.wait_for(
             conn.prompt(session_id=session_id, prompt=[text_block("/goal  Build X ")]),
             WIRE_TIMEOUT,
         )
         assert response.stop_reason == "end_turn"
+        assert await tool_definitions(conn, session_id) == without_a_goal + 2
         assert client.agent_text() == GOAL_SET
         commands = [
             u
@@ -830,6 +842,7 @@ async def test_goal_sets_a_goal_reminds_twice_and_comes_back_with_the_session(tm
             conn.load_session(cwd=str(tmp_path), session_id=session_id, mcp_servers=[]),
             WIRE_TIMEOUT,
         )
+        assert await tool_definitions(conn, session_id) == without_a_goal + 2
         shown = len(again.updates)
         await asyncio.wait_for(
             conn.prompt(session_id=session_id, prompt=[text_block("/goal")]), WIRE_TIMEOUT

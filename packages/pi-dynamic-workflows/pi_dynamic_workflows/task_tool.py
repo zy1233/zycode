@@ -10,7 +10,8 @@ needs a trusted project.
 runs, the tool sends one short line for each of its tool calls as a partial result, which the
 ACP layer sends as standard ``tool_call_update`` content (section 5.5).
 
-The ``pi-rust`` port is ``crates/zycode-acp/src/task.rs``: keep its texts and limits the same.
+The ``pi-rust`` port is ``crates/zycode-acp/src/task.rs``: keep its texts and limits the same,
+but for the two places that name ``workflow``. ``pi-rust`` has no such tool, so it leaves them out.
 """
 
 from __future__ import annotations

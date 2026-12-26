@@ -244,12 +244,11 @@ async def test_workflow_subagents_stay_on_the_parent_provider_and_get_no_foreign
 
 
 @pytest.mark.asyncio
-async def test_goal_guidelines_do_not_claim_goal_mode_before_a_goal_is_started(tmp_path: Path):
-    """Rendering extension guidelines (P7-04) puts pi-goal-x's text into every session.
+async def test_goal_guidelines_come_with_a_goal_and_do_not_claim_goal_mode(tmp_path: Path):
+    """The text of pi-goal-x (P7-04) is in the system prompt only once ``/goal`` was run.
 
-    The goal tools are always registered, so that text must hold when no goal is active:
-    it may explain how to use the tools once ``/goal`` was run, never assert a mode
-    nobody started.
+    The goal tools stay when the goal ends, so that text must hold when no goal is active:
+    it may explain how to use the tools, never assert that a goal is running.
     """
     pytest.importorskip("pi_goal_x")
     captured: list[Any] = []
@@ -260,7 +259,10 @@ async def test_goal_guidelines_do_not_claim_goal_mode_before_a_goal_is_started(t
 
     harness, _ = await _make_harness(tmp_path, stream_fn=capture)
     await harness.prompt("hi")
+    assert "goal_" not in captured[-1].system_prompt
 
+    await harness.prompt("/goal Ship it")
+    await harness.prompt("go")
     prompt = captured[-1].system_prompt
     assert "goal_update" in prompt  # the contribution is rendered ...
     assert "You are in goal-driven mode" not in prompt  # ... without claiming a mode

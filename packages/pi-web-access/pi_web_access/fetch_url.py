@@ -461,10 +461,18 @@ async def fetch_url_execute(
         return _text(f"Failed to fetch {params.url}: {e}")
 
 
-def create_fetch_url_tool() -> Any:
-    """Return a ToolDefinition for the fetch_url tool."""
+def create_fetch_url_tool(*, web_search: bool = True) -> Any:
+    """Return a ToolDefinition for the fetch_url tool. *web_search*: the session has that tool
+    too, so a guideline may name it."""
     from pi_agent_core.extensions.types import ToolDefinition
 
+    guidelines = [
+        "Use fetch_url to read the full content of a web page when you have a specific URL."
+    ]
+    if web_search:
+        guidelines.append(
+            "Combine with web_search: search first, then fetch relevant URLs for details."
+        )
     return ToolDefinition(
         name="fetch_url",
         description=(
@@ -475,9 +483,6 @@ def create_fetch_url_tool() -> Any:
         execute=fetch_url_execute,
         label="Fetch URL",
         prompt_snippet="Fetch and read the contents of a URL",
-        prompt_guidelines=[
-            "Use fetch_url to read the full content of a web page when you have a specific URL.",
-            "Combine with web_search: search first, then fetch relevant URLs for details.",
-        ],
+        prompt_guidelines=guidelines,
         annotations={"readOnlyHint": True, "openWorldHint": True},
     )

@@ -47,7 +47,9 @@ use crate::agents::{AgentDefinition, AgentDefinitions};
 
 pub const NAME: &str = "task";
 pub const SNIPPET: &str = "Give one self-contained job to a sub-agent and get its answer back";
-pub const GUIDELINE: &str = "The `task` tool gives one self-contained job to one sub-agent, which has its own context and the coding tools, and returns only its final answer. Use it when the job needs many reads or searches whose output you do not need to keep (for example 'find every place that writes the session file and list them'). The sub-agent does not see this conversation: put every fact it needs in `prompt`, and say what its answer must contain. Do not use it for one read or one search; do those yourself. For many jobs in parallel or in stages, the user can ask for a `workflow`.";
+/// `TASK_GUIDELINE` of `task_tool.py` without its last sentence, which names the tool `workflow`:
+/// `pi-rust` has no such tool.
+pub const GUIDELINE: &str = "The `task` tool gives one self-contained job to one sub-agent, which has its own context and the coding tools, and returns only its final answer. Use it when the job needs many reads or searches whose output you do not need to keep (for example 'find every place that writes the session file and list them'). The sub-agent does not see this conversation: put every fact it needs in `prompt`, and say what its answer must contain. Do not use it for one read or one search; do those yourself.";
 
 /// The system prompt of a sub-agent whose definition has none (the default of a harness).
 const DEFAULT_SUBAGENT_PROMPT: &str = "You are a helpful assistant.";
@@ -359,7 +361,7 @@ impl AgentTool for TaskTool {
                 "tier": {
                     "type": ["string", "null"],
                     "enum": ["small", "medium", "big", null],
-                    "description": "Cost tier of the sub-agent's model, as in `workflow`. Leave it out to use the tier or model of the definition, or else the session's model.",
+                    "description": "Cost tier of the sub-agent's model. Leave it out to use the tier or model of the definition, or else the session's model.",
                 },
                 "isolation": {
                     "type": "boolean",
