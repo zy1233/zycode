@@ -1,0 +1,199 @@
+"""``scripts/model_count_proxy.py``: one count of tokens for every agent program."""
+
+from __future__ import annotations
+
+import http.server
+import importlib.util
+import json
+import sys
+import threading
+import urllib.error
+import urllib.request
+from collections.abc import Callable
+from pathlib import Path
+from types import ModuleType, SimpleNamespace
+from typing import Any
+
+import pytest
+
+SCRIPT = Path(__file__).resolve().parents[1] / "model_count_proxy.py"
+USAGE = {
+    "prompt_tokens": 100,
+    "completion_tokens": 7,
+    "prompt_tokens_details": {"cached_tokens": 60},
+}
+
+
+@pytest.fixture
+def mod(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
+    spec = importlib.util.spec_from_file_location("model_count_proxy", SCRIPT)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, spec.name, module)  # dataclass reads the annotations there
+    spec.loader.exec_module(module)
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+    return module
+
+
+class Provider:
+    """The model's side. ``answers`` are (status, payload); a list payload is a stream."""
+
+    def __init__(self, answers: list[tuple[int, Any]]):
+        self.seen: list[tuple[dict[str, Any], str | None]] = []
+        provider = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *args: Any) -> None:
+                pass
+
+            def do_POST(self) -> None:
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                provider.seen.append((body, self.headers.get("Authorization")))
+                status, payload = answers[min(len(provider.seen), len(answers)) - 1]
+                stream = isinstance(payload, list)
+                kind = "text/event-stream" if stream else "application/json"
+                data = stream_of(payload) if stream else json.dumps(payload).encode()
+                self.send_response(status)
+                self.send_header("Content-Type", kind)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
+
+
+def stream_of(parts: list[dict[str, Any]]) -> bytes:
+    lines = [": a comment", *(f"data: {json.dumps(part)}" for part in parts), "data: [DONE]"]
+    return ("\n\n".join(lines) + "\n\n").encode()
+
+
+Start = Callable[..., tuple[Any, Provider, Callable[..., tuple[int, bytes]]]]
+
+
+@pytest.fixture
+def start(mod: ModuleType, tmp_path: Path):
+    """Give a proxy in front of a provider, and a function that sends one request."""
+    opened: list[Any] = []
+
+    def make(answers: list[tuple[int, Any]], **settings: Any):
+        provider = Provider(answers)
+        given = {"waits": (0.0,), "log": tmp_path / "log.jsonl", **settings}
+        proxy = mod.CountProxy(mod.Settings(upstream=provider.url, model="real", **given))
+        opened.extend((proxy.server, provider.server))
+        direct = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+        def send(run: str = "run-1", **body: Any) -> tuple[int, bytes]:
+            url = f"{proxy.url(run)}/chat/completions"
+            data = json.dumps({"model": "x", "messages": [], **body}).encode()
+            try:
+                with direct.open(urllib.request.Request(url, data), timeout=20) as answer:
+                    return answer.status, answer.read()
+            except urllib.error.HTTPError as error:
+                return error.code, error.read()
+
+        return proxy, provider, send
+
+    yield make
+    for server in opened:
+        server.shutdown()
+        server.server_close()
+
+
+def test_every_program_gets_the_same_model_effort_and_limit(start: Start, monkeypatch):
+    _, provider, send = start([(200, {"usage": USAGE})])
+    send(max_tokens=16384, reasoning_effort="low", thinking={"type": "off"}, temperature=0.5)
+    send(max_completion_tokens=50)
+    monkeypatch.setenv("OPENROUTER_API_KEY", "secret")
+    send()
+    (first, no_key), (title, _), (_, key) = provider.seen
+    assert first == {
+        "model": "real",
+        "messages": [],
+        "temperature": 0.5,
+        "max_completion_tokens": 131_072,
+        "reasoning": {"effort": "max"},
+    }
+    assert title["max_completion_tokens"] == 50
+    assert (no_key, key) == (None, "Bearer secret")
+
+
+def test_a_stream_goes_through_unchanged_and_is_counted(start: Start, tmp_path):
+    parts = [
+        {"provider": "P", "choices": [{"delta": {"content": "hi"}, "finish_reason": None}]},
+        {"choices": [{"delta": {}, "finish_reason": "stop"}], "usage": USAGE},
+    ]
+    proxy, provider, send = start([(200, parts)])
+    assert send(stream=True, tools=[{}]) == (200, stream_of(parts))
+    assert provider.seen[0][0]["stream_options"] == {"include_usage": True}
+    proxy.close()
+    saved = json.loads((tmp_path / "log.jsonl").read_text(encoding="utf-8"))
+    wanted = {"run": "run-1", "tools": 1, "input": 100, "cached": 60, "output": 7, "finish": "stop"}
+    assert wanted.items() <= saved.items()
+    assert "hi" not in json.dumps(saved)
+
+
+def test_a_short_failure_is_tried_again_and_each_try_is_counted(mod, start: Start):
+    proxy, _, send = start([(429, {"error": "busy"}), (200, {"usage": USAGE})])
+    assert send()[0] == 200
+    assert (proxy.sent, mod.total(proxy.records)["tries"]) == (2, 2)
+    assert mod.total(proxy.records)["failed"] == 0
+
+
+def test_a_lasting_failure_reaches_the_program_without_the_account(start: Start):
+    proxy, provider, send = start([(503, {"error": "down", "user_id": "user_2abcdefghijk"})])
+    status, text = send()
+    assert (status, len(provider.seen)) == (503, 2)
+    assert b"down" in text and b"2abcdefghijk" not in text
+    assert proxy.stopped is None
+
+
+def test_a_refused_request_is_not_tried_again(start: Start):
+    _, provider, send = start([(400, {"error": "too long"})])
+    assert (send()[0], len(provider.seen)) == (400, 1)
+
+
+@pytest.mark.parametrize(
+    ("answer", "settings", "reason"),
+    [
+        ((429, {"error": "Rate limit exceeded: free-models-per-day"}), {}, "daily limit"),
+        ((200, {"usage": USAGE}), {"budget": 1}, "budget of 1"),
+        ((200, {"usage": {**USAGE, "cost": 0.01}}), {"free": True}, "cost money"),
+    ],
+)
+def test_the_test_stops_before_it_uses_or_costs_more(start: Start, answer, settings, reason):
+    proxy, provider, send = start([answer], **settings)
+    send()
+    status, text = send()
+    assert (status, len(provider.seen)) == (429, 1)
+    assert reason in proxy.stopped and reason.encode() in text
+    assert proxy.records[-1]["stopped"] == proxy.stopped
+
+
+def test_no_more_than_the_limit_in_a_minute(mod, start: Start, monkeypatch):
+    proxy, _, _ = start([(200, {})], per_minute=2)
+    clock = SimpleNamespace(now=100.0)
+
+    def sleep(seconds: float) -> None:
+        clock.now += seconds
+
+    monkeypatch.setattr(mod, "time", SimpleNamespace(monotonic=lambda: clock.now, sleep=sleep))
+    times = []
+    for _ in range(5):
+        assert proxy.admit()
+        times.append(clock.now)
+        clock.now += 1
+    assert times == [100, 101, 160, 161, 220]
+
+
+def test_the_sum_says_what_it_does_not_know(mod):
+    rows = [
+        {"tries": 1, "status": 200, "input": 10, "cached": None, "output": 1},
+        {"tries": 1, "status": 200},
+        {"tries": 3, "status": 503},
+    ]
+    result = mod.total(rows)
+    assert (result["cached"], result["not_counted"], result["failed"]) == (None, 1, 1)
+    assert (result["input"], result["requests"], result["tries"]) == (10, 3, 5)
