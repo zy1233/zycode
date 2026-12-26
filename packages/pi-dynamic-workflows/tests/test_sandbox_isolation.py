@@ -427,10 +427,13 @@ class TestTheKernelHoldsWithoutTheHook:
         assert "Too many open files" in out.result
 
     async def test_a_script_that_never_stops_computing_is_stopped_at_the_cpu_limit(self) -> None:
+        # The start of the process counts too: with 1 s, a slow computer reached the limit before
+        # the script ran, and the error was SandboxUnavailable.
+        limits = SandboxLimits(cpu_seconds=5, wall_seconds=60)
         started = time.monotonic()
 
         with pytest.raises(SandboxCrashed, match="ended unexpectedly"):
-            await run(SPIN, limits=SandboxLimits(cpu_seconds=1, wall_seconds=60))
+            await run(SPIN, limits=limits)
 
         assert time.monotonic() - started < 40  # Windows checks job CPU time only now and then
 
