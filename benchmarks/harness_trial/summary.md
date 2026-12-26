@@ -40,9 +40,9 @@ A check of the chain with one attempt for each task. It does not compare the pro
 
 | Program | Counted | Passed | Requests | Input | Cached | Output | Not counted by the provider | Own input count |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| zycode | 3 | 0 | 33 | 311,769 | 78% | 23,242 | 0 | 311,769 |
-| pi | 3 | 2 | 37 | 327,260 | 90% | 29,012 | 0 | 327,260 |
-| mcode | 3 | 1 | 31 | 782,086 | 85% | 38,539 | 0 | 0 |
+| zycode | 4 | 0 | 79 | 1,117,856 | 79% | 35,943 | 0 | 1,090,974 |
+| pi | 4 | 2 | 77 | 1,053,935 | 86% | 43,525 | 0 | 1,053,935 |
+| mcode | 4 | 1 | 86 | 2,340,655 | 84% | 50,412 | 0 | 0 |
 
 | Task | Program | Counted | Pass | Requests | Failed | Input | Output | Time, s | Note |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | --- |
@@ -55,3 +55,6 @@ A check of the chain with one attempt for each task. It does not compare the pro
 | constraints-scheduling | zycode | yes | False | 2 | 0 | 8,831 | 5,252 | 1200.0 | AgentTimeoutError; sign: terminal-bench |
 | constraints-scheduling | pi | yes | True | 11 | 0 | 109,741 | 12,183 | 549.6 | sign: terminal-bench |
 | constraints-scheduling | mcode | yes | True | 10 | 0 | 277,675 | 16,582 | 950.1 | sign: terminal-bench |
+| fix-code-vulnerability | zycode | yes | False | 46 | 0 | 806,087 | 12,701 | 900.0 | AgentTimeoutError |
+| fix-code-vulnerability | pi | yes | False | 40 | 0 | 726,675 | 14,513 | 900.0 | AgentTimeoutError; sign: terminal-bench; sign: harborframework |
+| fix-code-vulnerability | mcode | yes | False | 55 | 0 | 1,558,569 | 11,873 | 900.0 | AgentTimeoutError |
