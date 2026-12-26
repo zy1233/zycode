@@ -40,9 +40,9 @@ A check of the chain with one attempt for each task. It does not compare the pro
 
 | Program | Counted | Passed | Requests | Input | Cached | Output | Not counted by the provider | Own input count |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| zycode | 2 | 0 | 31 | 302,938 | 79% | 17,990 | 0 | 302,938 |
-| pi | 2 | 1 | 26 | 217,519 | 90% | 16,829 | 0 | 217,519 |
-| mcode | 2 | 0 | 21 | 504,411 | 81% | 21,957 | 0 | 0 |
+| zycode | 3 | 0 | 33 | 311,769 | 78% | 23,242 | 0 | 311,769 |
+| pi | 3 | 2 | 37 | 327,260 | 90% | 29,012 | 0 | 327,260 |
+| mcode | 3 | 1 | 31 | 782,086 | 85% | 38,539 | 0 | 0 |
 
 | Task | Program | Counted | Pass | Requests | Failed | Input | Output | Time, s | Note |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | --- |
@@ -52,3 +52,6 @@ A check of the chain with one attempt for each task. It does not compare the pro
 | log-summary-date-ranges | zycode | yes | False | 10 | 0 | 54,501 | 1,930 | 149.2 |  |
 | log-summary-date-ranges | pi | yes | True | 9 | 0 | 49,339 | 3,499 | 188.3 |  |
 | log-summary-date-ranges | mcode | yes | False | 9 | 0 | 187,132 | 8,385 | 900.0 | AgentTimeoutError |
+| constraints-scheduling | zycode | yes | False | 2 | 0 | 8,831 | 5,252 | 1200.0 | AgentTimeoutError; sign: terminal-bench |
+| constraints-scheduling | pi | yes | True | 11 | 0 | 109,741 | 12,183 | 549.6 | sign: terminal-bench |
+| constraints-scheduling | mcode | yes | True | 10 | 0 | 277,675 | 16,582 | 950.1 | sign: terminal-bench |

@@ -208,6 +208,96 @@
    },
    "signs": [],
    "whole_seconds": 944.7
+  },
+  {
+   "run": "constraints-scheduling--zycode--20261226-160644",
+   "task": "constraints-scheduling",
+   "program": "zycode",
+   "version": "1.10.0",
+   "counted": true,
+   "passed": false,
+   "error": "AgentTimeoutError",
+   "error_text": "Agent execution timed out after 1200.0 seconds",
+   "stopped": null,
+   "agent_seconds": 1200.0,
+   "setup_seconds": 11.6,
+   "requests": 2,
+   "tries": 2,
+   "input": 8831,
+   "cached": 3712,
+   "output": 5252,
+   "not_counted": 0,
+   "failed": 0,
+   "cost": 0,
+   "own_count": {
+    "input": 8831,
+    "cached": 3712,
+    "output": 5252
+   },
+   "signs": [
+    "terminal-bench"
+   ],
+   "whole_seconds": 1243.4
+  },
+  {
+   "run": "constraints-scheduling--pi--20261226-160644",
+   "task": "constraints-scheduling",
+   "program": "pi",
+   "version": "1.12.0",
+   "counted": true,
+   "passed": true,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 549.6,
+   "setup_seconds": 25.5,
+   "requests": 11,
+   "tries": 11,
+   "input": 109741,
+   "cached": 100352,
+   "output": 12183,
+   "not_counted": 0,
+   "failed": 0,
+   "cost": 0,
+   "own_count": {
+    "input": 109741,
+    "cached": 100352,
+    "output": 12183
+   },
+   "signs": [
+    "terminal-bench"
+   ],
+   "whole_seconds": 602.6
+  },
+  {
+   "run": "constraints-scheduling--mcode--20261226-160644",
+   "task": "constraints-scheduling",
+   "program": "mcode",
+   "version": "0.9.2",
+   "counted": true,
+   "passed": true,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 950.1,
+   "setup_seconds": 22.4,
+   "requests": 10,
+   "tries": 10,
+   "input": 277675,
+   "cached": 258688,
+   "output": 16582,
+   "not_counted": 0,
+   "failed": 0,
+   "cost": 0,
+   "own_count": {
+    "input": null,
+    "cached": null,
+    "output": null
+   },
+   "signs": [
+    "terminal-bench"
+   ],
+   "whole_seconds": 999.9
   }
  ]
 }
