@@ -9,7 +9,8 @@ It speaks ``/chat/completions`` and does four things:
   FrontierHarness Arena;
 * it writes one JSON line for each request: tokens, cached tokens, status, time. The first part
   of the path names the run (``http://HOST:PORT/RUN/v1``), so each request belongs to one run.
-  Texts of the conversation are not saved;
+  Texts of the conversation are not saved. ``settle`` gives the lines of a run after its last
+  request has ended: a program that is stopped at its time limit leaves one behind;
 * it keeps to the limits of the provider: no more than ``per_minute`` requests in 60 seconds, no
   more than ``budget`` in all, and it tries again after a short failure, the same for all
   programs. Every try counts against both limits, because the provider counts it too;
@@ -22,6 +23,7 @@ variable is not set (an environment that adds the key to outgoing requests by it
 
 from __future__ import annotations
 
+import contextlib
 import http.client
 import http.server
 import json
@@ -117,6 +119,8 @@ class CountProxy:
         self.sent = 0
         self._times: deque[float] = deque()
         self._lock = threading.Lock()
+        self._open: list[dict[str, Any]] = []  # requests whose answer has not ended
+        self._ended = threading.Condition(self._lock)
         settings.log.parent.mkdir(parents=True, exist_ok=True)
         proxy = self
 
@@ -142,6 +146,19 @@ class CountProxy:
         self.server.shutdown()
         self.server.server_close()
 
+    def settle(self, run: str, limit: float) -> list[dict[str, Any]]:
+        """The records of a run, once no request of it is open, or after ``limit`` seconds.
+
+        A request that is open even then has no status and no tokens in its record.
+        """
+
+        def closed() -> bool:
+            return all(r["run"] != run for r in self._open)
+
+        with self._ended:
+            self._ended.wait_for(closed, limit)
+            return [dict(r) for r in (*self.records, *self._open) if r["run"] == run]
+
     # --- one request ---------------------------------------------------------------------
 
     def serve(self, handler: http.server.BaseHTTPRequestHandler) -> None:
@@ -160,6 +177,8 @@ class CountProxy:
             "characters": len(raw),
             "tries": 0,
         }
+        with self._lock:
+            self._open.append(record)
         try:
             self.forward(handler, prepared(body, self.settings), record)
         except (BrokenPipeError, ConnectionResetError):
@@ -243,17 +262,16 @@ class CountProxy:
         handler.close_connection = True
         if "event-stream" not in kind:
             data = answer.read()
-            handler.wfile.write(data)
             self.note(json.loads(data), record)
+            handler.wfile.write(data)
             return
+        # Count first, then pass on: the program may be gone, or may send its next request at once.
         for line in answer:
+            if line.startswith(b"data:") and b"[DONE]" not in line:
+                with contextlib.suppress(ValueError):
+                    self.note(json.loads(line[5:]), record)
             handler.wfile.write(line)
             handler.wfile.flush()
-            if line.startswith(b"data:") and b"[DONE]" not in line:
-                try:
-                    self.note(json.loads(line[5:]), record)
-                except ValueError:
-                    continue
 
     def note(self, part: dict[str, Any], record: dict[str, Any]) -> None:
         """Take the numbers from an answer, or from one part of a stream."""
@@ -280,10 +298,12 @@ class CountProxy:
         handler.wfile.write(data)
 
     def save(self, record: dict[str, Any]) -> None:
-        with self._lock:
-            self.records.append(record)
+        with self._ended:
             with self.settings.log.open("a", encoding="utf-8") as log:
                 log.write(json.dumps(record, ensure_ascii=False) + "\n")
+            self.records.append(record)
+            self._open = [r for r in self._open if r is not record]
+            self._ended.notify_all()
 
 
 def total(records: Iterator[dict[str, Any]] | list[dict[str, Any]]) -> dict[str, Any]:
@@ -296,8 +316,11 @@ def total(records: Iterator[dict[str, Any]] | list[dict[str, Any]]) -> dict[str,
         "input": sum(r.get("input") or 0 for r in rows),
         "cached": sum(known) if known else None,
         "output": sum(r.get("output") or 0 for r in rows),
-        # Finished requests whose tokens nobody told us: the sum is too low by these.
-        "not_counted": sum(1 for r in rows if r.get("status") == 200 and r.get("input") is None),
-        "failed": sum(1 for r in rows if r.get("status") != 200),
+        # Requests that the model began to answer, or still answers, and whose tokens nobody told
+        # us: the program was stopped before the end. The sum is too low by these.
+        "not_counted": sum(
+            1 for r in rows if r.get("status", 200) == 200 and r.get("input") is None
+        ),
+        "failed": sum(1 for r in rows if r.get("status", 200) != 200),
         "cost": round(sum(r.get("cost") or 0 for r in rows), 6),
     }

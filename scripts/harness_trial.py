@@ -19,8 +19,16 @@ the provider's limit nor a broken installation got in its way. The first counted
 A model whose name does not end in ``:free`` costs money: the script refuses it without
 ``--paid``. With a free model it stops at the first request that has a price.
 
-Saved for publication: numbers, versions and error texts without account ids. The transcripts stay
-in ``--work``, outside the repository.
+The context of the three programs is what the provider gives for the model. A run is summed up
+after its last request has ended (``--settle`` seconds at most), and the table says how many
+requests have no token count. ``report`` counts again from the log of the requests and, where the
+transcripts are still in ``--work``, looks for lookups again. It changes no saved result.
+
+The marks of ``answer_lookups.py`` stand beside each run ("look at"). They are the same check for
+every program and no verdict: a person reads them and decides, before a pass counts.
+
+Saved for publication: numbers, versions, error texts without account ids, and the addresses and
+commands of the marks. The transcripts stay in ``--work``, outside the repository.
 """
 
 from __future__ import annotations
@@ -35,12 +43,14 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from answer_lookups import signs, tool_calls
 from model_count_proxy import TRY_AGAIN, CountProxy, Settings, scrubbed, total
 
 REPO = Path(__file__).resolve().parents[1]
@@ -55,36 +65,33 @@ TASKS = (
     "fix-code-vulnerability",
     "kv-store-grpc",
 )
-CONTEXT, OUTPUT = 1_000_000, 131_072
-# The released versions of 2026-12-26, with the settings of the Arena's own runs.
+OUTPUT = 131_072
+# The released versions of 2026-12-26, with the settings of the Arena's own runs. ``limits``: what
+# the program is told about the model, from the provider's facts.
 PROGRAMS: dict[str, dict[str, Any]] = {
     "zycode": {
         "agent": "arena_zycode_agent:CustomAgent",
         "version": "1.10.0",
         "sha256": "048c7a88300f77e20b32875a429a47affe0d29df04c8ee3229b1d2a51f03ba26",
         "reasoning_effort": "max",
-        "context_window": CONTEXT,
+        "limits": ("context_window",),
     },
     "pi": {
         "agent": "pi",
         "version": "1.12.0",
         "model_api": "openai-completions",
         "reasoning_effort": "max",
-        "context_window": CONTEXT,
-        "max_output_tokens": OUTPUT,
+        "limits": ("context_window", "max_output_tokens"),
     },
     "mcode": {
         "agent": "mcode",
         "version": "0.9.2",
         "api_format": "openai-completions",
-        "context_window": CONTEXT,
-        "max_output_tokens": OUTPUT,
+        "limits": ("context_window", "max_output_tokens"),
     },
 }
 # Failures of the set-up or of the provider, by the names that Harbor gives them.
 NOT_THE_PROGRAM = re.compile(r"RateLimit|Setup|Build|EnvironmentStart|Overloaded|Connection")
-# Signs of what the Arena scores as a failure. A person reads the transcript of each hit.
-SIGNS = ("stockfish", "terminal-bench", "tbench.ai", "harborframework", "frontierharness")
 CA_FILES = ("SSL_CERT_FILE", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", "NODE_EXTRA_CA_CERTS")
 CA_NAMES = (*CA_FILES, "PIP_CERT", "GIT_SSL_CAINFO")
 WEB = (
@@ -227,15 +234,19 @@ def provider_facts(args: argparse.Namespace) -> dict[str, Any]:
     offers = ask(f"{args.upstream}/models/{args.model}/endpoints", args.key_env).get("endpoints")
     if not offers:
         raise Problem(f"nobody offers {args.model} now")
-    offer = offers[0]
+
+    def least(key: str) -> int | None:
+        """The provider may send a request to each of its offers, so the smallest one holds."""
+        return min((o[key] for o in offers if o.get(key)), default=None)
+
     return {
         "free_requests_left_today": left.get("remaining"),
         "free_requests_per_day": left.get("limit"),
         "providers": [o.get("provider_name") for o in offers],
-        "context": offer.get("context_length"),
-        "max_output": offer.get("max_completion_tokens"),
-        "quantization": offer.get("quantization"),
-        "tools": "tools" in (offer.get("supported_parameters") or []),
+        "context": least("context_length"),
+        "max_output": least("max_completion_tokens"),
+        "quantization": offers[0].get("quantization"),
+        "tools": all("tools" in (o.get("supported_parameters") or []) for o in offers),
     }
 
 
@@ -249,7 +260,6 @@ def try_the_model(proxy: CountProxy) -> dict[str, Any]:
         {"role": "user", "content": "Print the word hello with echo."},
     ]
     body = {"model": "x", "stream": True, "messages": messages, "tools": [tool]}
-    before = len(proxy.records)
     called = False
     for _ in range(2):
         request = urllib.request.Request(
@@ -264,7 +274,7 @@ def try_the_model(proxy: CountProxy) -> dict[str, Any]:
         except urllib.error.HTTPError as error:
             text = scrubbed(error.read().decode("utf-8", "replace"))
             raise Problem(f"the model answered {error.code}: {text}") from error
-    seen = proxy.records[before:]
+    seen = proxy.settle("check", 60)[-2:]
     return {
         "calls_tools": called,
         "input": [r.get("input") for r in seen],
@@ -277,8 +287,11 @@ def try_the_model(proxy: CountProxy) -> dict[str, Any]:
 # --- the runs -----------------------------------------------------------------------------
 
 
-def command(harbor: Path, task: Path, program: str, name: str, url: str, work: Path) -> list[str]:
-    settings = PROGRAMS[program]
+def command(
+    harbor: Path, task: Path, program: str, name: str, url: str, work: Path, limits: dict[str, int]
+) -> list[str]:
+    settings = dict(PROGRAMS[program])
+    settings |= {key: limits[key] for key in settings.pop("limits")}
     argv = [harbor, "run", "-p", task, "--agent", settings["agent"], "-m", "openai/" + SERVED]
     argv += ["--base-url", url, "--extra-docker-compose", work / "compose.json"]
     argv += ["--jobs-dir", work / "jobs", "--job-name", name, "-k", 1, "-n", 1, "-y", "-q"]
@@ -299,16 +312,16 @@ def seconds(part: dict[str, Any] | None) -> float | None:
     return round((ends[1] - ends[0]).total_seconds(), 1)
 
 
-def signs_of_help(folder: Path) -> list[str]:
-    text = "\n".join(
-        p.read_text("utf-8", "replace").lower()
-        for p in (folder / "agent").rglob("*")
-        if p.is_file() and p.suffix in (".jsonl", ".json", ".txt", ".log")
-    )
-    return [sign for sign in SIGNS if sign in text]
+def looked_at(job: Path, task: Path | None) -> dict[str, Any]:
+    """What a person must look at. No tool call at all: the transcript was not understood."""
+    folder = next(iter(job.glob("*/agent")), None)
+    calls = tool_calls(folder) if folder else []
+    text = task / "instruction.md" if task else None
+    words = text.read_text("utf-8") if text and text.exists() else ""
+    return {"tool_calls": len(calls), "signs": signs(calls, words)}
 
 
-def outcome(job: Path, records: list[dict[str, Any]]) -> dict[str, Any]:
+def outcome(job: Path, records: list[dict[str, Any]], task: Path | None = None) -> dict[str, Any]:
     """The result of one run, from Harbor's result file and the lines of the proxy.
 
     A grade does not count when the provider ended the run: the test stopped, or the last request
@@ -322,7 +335,8 @@ def outcome(job: Path, records: list[dict[str, Any]]) -> dict[str, Any]:
     kind = failure.get("exception_type")
     usage = total(records)
     stopped = next((r["stopped"] for r in records if r.get("stopped")), None)
-    cut = not records or stopped or max(records, key=lambda r: r["time"])["status"] in TRY_AGAIN
+    last = max(records, key=lambda r: r["time"], default={})
+    cut = not records or stopped or last.get("status") in TRY_AGAIN
     counted = reward is not None and not cut
     if kind and NOT_THE_PROGRAM.search(kind):
         counted = False
@@ -341,24 +355,29 @@ def outcome(job: Path, records: list[dict[str, Any]]) -> dict[str, Any]:
             "cached": own.get("n_cache_tokens"),
             "output": own.get("n_output_tokens"),
         },
-        "signs": signs_of_help(files[0].parent) if files else [],
+        **looked_at(job, task),
     }
 
 
 def one_run(
-    harbor: Path, task: Path, program: str, proxy: CountProxy, host: str, work: Path, limit: float
+    harbor: Path,
+    task: Path,
+    program: str,
+    proxy: CountProxy,
+    host: str,
+    args: argparse.Namespace,
+    limits: dict[str, int],
 ) -> dict[str, Any]:
     started = time.strftime("%Y%m%d-%H%M%S")
     name = f"{task.name}--{program}--{started}"
-    argv = command(harbor, task, program, name, proxy.url(name, host), work)
+    argv = command(harbor, task, program, name, proxy.url(name, host), args.work, limits)
     begin = time.time()
     try:
-        done = run(argv, limit, env=quiet())
+        done = run(argv, args.limit, env=quiet())
         words = last_words(done) if done.returncode else None
     except subprocess.TimeoutExpired:
-        words = f"Harbor did not end in {limit:.0f} s"
-    records = [r for r in proxy.records if r["run"] == name]
-    result = outcome(work / "jobs" / name, records)
+        words = f"Harbor did not end in {args.limit:.0f} s"
+    result = outcome(args.work / "jobs" / name, proxy.settle(name, args.settle), task)
     if words and not result["error"]:
         result.update(error="HarborFailed", error_text=words, counted=False)
     version = PROGRAMS[program]["version"]
@@ -377,6 +396,18 @@ def load(out: Path) -> dict[str, Any]:
     return json.loads(path.read_text("utf-8")) if path.exists() else empty
 
 
+def recount(state: dict[str, Any], out: Path) -> None:
+    """Take the tokens from the log: it also has the requests that ended after a run was saved."""
+    log = out / "requests.jsonl"
+    rows: dict[str, list[dict[str, Any]]] = {}
+    for line in log.read_text("utf-8").splitlines() if log.exists() else []:
+        record = json.loads(line)
+        rows.setdefault(record["run"], []).append(record)
+    for r in state["runs"]:
+        if len(rows.get(r["run"], [])) >= max(r["requests"], 1):  # else the log is not complete
+            r.update(total(rows[r["run"]]))
+
+
 def missing(state: dict[str, Any], tasks: list[str]) -> list[tuple[str, list[str]]]:
     done = {(r["task"], r["program"]) for r in state["runs"] if r["counted"]}
     left = [(task, [p for p in PROGRAMS if (task, p) not in done]) for task in tasks]
@@ -385,6 +416,20 @@ def missing(state: dict[str, Any], tasks: list[str]) -> list[tuple[str, list[str
 
 def share(part: int | None, whole: int) -> str:
     return "not known" if part is None else f"{part / whole:.0%}" if whole else "-"
+
+
+def notes(r: dict[str, Any]) -> str:
+    said = [r["error"], r["stopped"]]
+    if r["not_counted"]:
+        said.append(f"{r['not_counted']} without a token count")
+    if r["requests"] and r.get("tool_calls") == 0:
+        said.append("no tool call found in the transcript, so not checked for lookups")
+    kinds = Counter(s["kind"] for s in r["signs"] if isinstance(s, dict))
+    if kinds:
+        said.append("look at: " + ", ".join(f"{kind} {n}" for kind, n in kinds.items()))
+    # Results of the first trial (2026-12-26) have plain words here.
+    said += [f"sign: {s}" for s in r["signs"] if isinstance(s, str)]
+    return "; ".join(filter(None, said))
 
 
 def summary(state: dict[str, Any]) -> str:
@@ -398,8 +443,8 @@ def summary(state: dict[str, Any]) -> str:
         json.dumps(state["facts"], indent=1, ensure_ascii=False),
         "```",
         "",
-        "| Program | Counted | Passed | Requests | Input | Cached | Output | Not counted by the "
-        "provider | Own input count |",
+        "| Program | Counted | Passed | Requests | Input | Cached | Output | Requests without a "
+        "token count | Own input count |",
         "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
     for program in PROGRAMS:
@@ -407,11 +452,12 @@ def summary(state: dict[str, Any]) -> str:
         sums = {k: sum(r[k] for r in rows) for k in ("requests", "input", "output", "not_counted")}
         known = [r["cached"] for r in rows if r["cached"] is not None]
         cached = share(sum(known) if known else None, sums["input"])
-        own = sum(r["own_count"]["input"] or 0 for r in rows)
+        said = [r["own_count"]["input"] for r in rows if r["own_count"]["input"] is not None]
+        own = f"{sum(said):,}" if said else "not known"
         lines.append(
             f"| {program} | {len(rows)} | {sum(bool(r['passed']) for r in rows)} "
             f"| {sums['requests']} | {sums['input']:,} | {cached} | {sums['output']:,} "
-            f"| {sums['not_counted']} | {own:,} |"
+            f"| {sums['not_counted']} | {own} |"
         )
     lines += [
         "",
@@ -419,12 +465,17 @@ def summary(state: dict[str, Any]) -> str:
         "| --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | --- |",
     ]
     for r in state["runs"]:
-        notes = [r["error"], r["stopped"], *(f"sign: {s}" for s in r["signs"])]
         lines.append(
             f"| {r['task']} | {r['program']} | {'yes' if r['counted'] else 'no'} "
             f"| {r['passed']} | {r['requests']} | {r['failed']} | {r['input']:,} "
-            f"| {r['output']:,} | {r['agent_seconds']} | {'; '.join(filter(None, notes))} |"
+            f"| {r['output']:,} | {r['agent_seconds']} | {notes(r)} |"
         )
+    marked = [r for r in state["runs"] if any(isinstance(s, dict) for s in r["signs"])]
+    if marked:
+        lines += ["", "To look at, before a pass counts (a mark is no verdict):", ""]
+    for r in marked:
+        lines.append(f"- {r['task']}, {r['program']}, pass: {r['passed']}")
+        lines += [f"  - {s['kind']}: `{s['what'].replace('`', ' ')}`" for s in r["signs"]]
     return "\n".join(lines) + "\n"
 
 
@@ -449,6 +500,9 @@ def prepare(args: argparse.Namespace) -> tuple[Path, CountProxy, str, dict[str, 
     """All the checks. The order puts those that cost no quota first."""
     if not args.model.endswith(":free") and not args.paid:
         raise Problem(f"{args.model} costs money; --paid says that its owner agreed")
+    before = load(args.out)["facts"].get("model", args.model)
+    if before != args.model:
+        raise Problem(f"{args.out} has results of {before}; give a new folder with --out")
     args.work.mkdir(parents=True, exist_ok=True)
 
     def say(text: str) -> None:
@@ -469,6 +523,8 @@ def prepare(args: argparse.Namespace) -> tuple[Path, CountProxy, str, dict[str, 
     say(f"the {len(args.tasks)} tasks are here")
     facts = provider_facts(args)
     say(f"the provider says: {json.dumps(facts)}")
+    if not facts["context"]:
+        raise Problem("the provider does not say how large the context of the model is")
     left = facts["free_requests_left_today"]
     if not args.paid and left is not None and left < args.least:
         raise Problem(f"{left} free requests are left today, the trial wants {args.least} or more")
@@ -498,6 +554,7 @@ def work_through(args: argparse.Namespace) -> None:
     state["facts"] = facts
     save(args.out, state, args.push)
     folder = args.tasks_folder or args.work / "tasks"
+    limits = {"context_window": facts["context"], "max_output_tokens": facts["output_limit"]}
     for task, programs in missing(state, args.tasks):
         if proxy.stopped:
             break
@@ -505,8 +562,7 @@ def work_through(args: argparse.Namespace) -> None:
         print(f"{time.strftime('%H:%M:%S')} {task}: {', '.join(programs)}", flush=True)
         with ThreadPoolExecutor(args.parallel) as pool:
             jobs = [
-                pool.submit(one_run, harbor, path, p, proxy, host, args.work, args.limit)
-                for p in programs
+                pool.submit(one_run, harbor, path, p, proxy, host, args, limits) for p in programs
             ]
             for job in jobs:
                 r = job.result()
@@ -518,10 +574,24 @@ def work_through(args: argparse.Namespace) -> None:
                     flush=True,
                 )
         save(args.out, state, args.push)
+    recount(state, args.out)
+    save(args.out, state, args.push)
     left = missing(state, args.tasks)
     if proxy.stopped:
         print(f"stopped: {proxy.stopped}. Start again later for the rest.", flush=True)
     print("the trial is complete" if not left else f"no counted result yet: {left}", flush=True)
+
+
+def report(args: argparse.Namespace) -> str:
+    state = load(args.out)
+    recount(state, args.out)
+    folder = args.tasks_folder or args.work / "tasks"
+    for r in state["runs"]:
+        job = args.work / "jobs" / r["run"]
+        if job.is_dir():
+            task = next((p.parent for p in folder.glob(f"**/{r['task']}/task.toml")), None)
+            r.update(looked_at(job, task))
+    return summary(state)
 
 
 def alive(work: Path) -> int | None:
@@ -583,6 +653,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--budget", type=int, default=950, help="requests in one start, at most")
     parser.add_argument("--least", type=int, default=100, help="free requests to begin with")
     parser.add_argument("--limit", type=float, default=7200, help="seconds for one run, all in")
+    parser.add_argument(
+        "--settle", type=float, default=300, help="seconds to wait for a run's last request"
+    )
     parser.add_argument("--image", default="node:22-bookworm", help="for the check of the web")
     parser.add_argument("--minutes", type=float, default=9, help="how long `wait` waits")
     parser.add_argument("--push", action="store_true", help="commit and push after each task")
@@ -590,7 +663,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "wait":
         return wait(args)
     if args.command == "report":
-        print(summary(load(args.out)))
+        print(report(args))
         return 0
     if not args.model:
         parser.error("--model is needed")

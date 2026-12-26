@@ -9,7 +9,7 @@ import importlib.util
 import json
 import sys
 from pathlib import Path
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 from typing import Any
 
 import pytest
@@ -20,7 +20,8 @@ SCRIPT = Path(__file__).resolve().parents[1] / "harness_trial.py"
 @pytest.fixture
 def mod(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
     monkeypatch.setattr(sys, "path", [*sys.path])
-    monkeypatch.delitem(sys.modules, "model_count_proxy", raising=False)
+    for name in ("model_count_proxy", "answer_lookups"):
+        monkeypatch.delitem(sys.modules, name, raising=False)
     spec = importlib.util.spec_from_file_location("harness_trial", SCRIPT)
     assert spec and spec.loader
     module = importlib.util.module_from_spec(spec)
@@ -71,10 +72,19 @@ def test_a_run_counts_when_the_provider_did_not_end_it(
 
 def test_the_result_has_both_counts_and_the_signs_of_help(mod, tmp_path):
     job = _job(tmp_path, 1.0)
-    (job / "trial" / "agent" / "log.txt").write_text("apt install Stockfish", encoding="utf-8")
-    result = mod.outcome(job, [OK, OK])
+    call = {"name": "bash", "input": {"command": "curl 'https://grep.app/x?q=do+it+all+by+hand'"}}
+    (job / "trial" / "agent" / "log.jsonl").write_text(json.dumps(call), encoding="utf-8")
+    (tmp_path / "instruction.md").write_text("Do it all by hand.", encoding="utf-8")
+    result = mod.outcome(job, [OK, OK], tmp_path)
     assert (result["input"], result["own_count"]["input"]) == (200, 90)
-    assert result["signs"] == ["stockfish"]
+    assert [s["kind"] for s in result["signs"]] == ["search", "task text"]
+    assert mod.notes(result) == "look at: search 1, task text 1"
+
+
+def test_a_transcript_that_nobody_could_read_is_not_called_clean(mod, tmp_path):
+    result = mod.outcome(_job(tmp_path, 1.0), [OK])
+    assert result["signs"] == []
+    assert "not checked for lookups" in mod.notes(result)
 
 
 def test_only_runs_without_a_counted_result_run_again(mod):
@@ -100,9 +110,65 @@ def test_no_key_reaches_harbor_or_a_container(mod, monkeypatch, tmp_path):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "secret")
     assert "secret" not in mod.quiet().values()
     for program in mod.PROGRAMS:
-        argv = mod.command(Path("harbor"), Path("task"), program, "n", "http://h/n/v1", tmp_path)
+        argv = _command(mod, program, tmp_path)
         assert argv[argv.index("--base-url") + 1] == "http://h/n/v1"
         assert f"version={mod.PROGRAMS[program]['version']}" in argv
+
+
+def _command(mod, program: str, work: Path) -> list[str]:
+    limits = {"context_window": 262_144, "max_output_tokens": 65_536}
+    return mod.command(Path("harbor"), Path("task"), program, "n", "http://h/n/v1", work, limits)
+
+
+def test_every_program_gets_the_real_size_of_the_context(mod, monkeypatch, tmp_path):
+    for program in mod.PROGRAMS:
+        argv = _command(mod, program, tmp_path)
+        assert "context_window=262144" in argv
+        assert not [a for a in argv if a.startswith("limits=")]
+        assert ("max_output_tokens=65536" in argv) is (program != "zycode")
+    offers = [
+        {"context_length": 1_000_000, "max_completion_tokens": None, "supported_parameters": []},
+        {"context_length": 262_144, "max_completion_tokens": 9, "supported_parameters": ["tools"]},
+    ]
+    monkeypatch.setattr(mod, "ask", lambda url, key: {"endpoints": offers})
+    facts = mod.provider_facts(SimpleNamespace(upstream="u", key_env="K", model="m"))
+    assert (facts["context"], facts["max_output"], facts["tools"]) == (262_144, 9, False)
+
+
+def test_a_request_that_ends_late_is_counted_afterwards(mod, tmp_path):
+    late = {**OK, "run": "r1", "time": 2.0}
+    waiting = {"run": "r1", "time": 2.0, "tries": 1}
+    run = {
+        "run": "r1",
+        "task": "a",
+        "program": "pi",
+        **mod.outcome(_job(tmp_path, 1.0), [OK, waiting]),
+    }
+    other = {**run, "run": "r2"}
+    assert (run["counted"], run["requests"], run["input"], run["not_counted"]) == (True, 2, 100, 1)
+    assert "1 without a token count" in mod.notes(run)
+    lines = [{**OK, "run": "r1"}, late, {**OK, "run": "r2"}]
+    (tmp_path / "requests.jsonl").write_text("\n".join(map(json.dumps, lines)), encoding="utf-8")
+    mod.recount({"runs": [run, other]}, tmp_path)
+    assert (run["requests"], run["input"], run["not_counted"]) == (2, 200, 0)
+    assert (other["requests"], other["input"]) == (2, 100)  # one line is not in the log
+
+
+def test_results_of_two_models_do_not_mix(mod, monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(mod, "start_docker", lambda: pytest.fail("the check came too late"))
+    text = json.dumps({"facts": {"model": "one:free"}, "runs": []})
+    (tmp_path / "results.json").write_text(text, encoding="utf-8")
+    assert mod.main(["run", "--model", "two:free", "--out", str(tmp_path)]) == 1
+    assert "results of one:free" in capsys.readouterr().out
+
+
+def test_a_report_changes_no_saved_result(mod, tmp_path, capsys):
+    run = {"run": "r1", "task": "a", "program": "pi", **mod.outcome(_job(tmp_path, 1.0), [OK])}
+    text = json.dumps({"facts": {}, "runs": [{**run, "signs": ["tbench.ai"]}]})
+    (tmp_path / "results.json").write_text(text, encoding="utf-8")
+    assert mod.main(["report", "--out", str(tmp_path), "--work", str(tmp_path / "none")]) == 0
+    assert "sign: tbench.ai" in capsys.readouterr().out
+    assert (tmp_path / "results.json").read_text(encoding="utf-8") == text
 
 
 def test_containers_trust_what_this_computer_trusts(mod, monkeypatch, tmp_path):

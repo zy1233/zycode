@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import http.client
 import http.server
 import importlib.util
+import io
 import json
 import sys
 import threading
+import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable
@@ -93,6 +96,8 @@ def start(mod: ModuleType, tmp_path: Path):
                     return answer.status, answer.read()
             except urllib.error.HTTPError as error:
                 return error.code, error.read()
+            finally:
+                proxy.settle(run, 20)  # the line of the log follows the answer
 
         return proxy, provider, send
 
@@ -172,6 +177,72 @@ def test_the_test_stops_before_it_uses_or_costs_more(start: Start, answer, setti
     assert proxy.records[-1]["stopped"] == proxy.stopped
 
 
+@pytest.mark.parametrize("stream", [True, False])
+def test_the_tokens_are_counted_even_when_the_program_is_gone(start: Start, stream):
+    proxy, _, _ = start([], free=True)
+    part = {"usage": {**USAGE, "cost": 0.01}}
+
+    class Answer(io.BytesIO):
+        status = 200
+
+    def gone(*args: Any) -> None:
+        raise BrokenPipeError
+
+    handler = SimpleNamespace(
+        **dict.fromkeys(("send_response", "send_header", "end_headers"), lambda *args: None),
+        wfile=SimpleNamespace(write=gone),
+    )
+    answer = Answer(
+        f"data: {json.dumps(part)}\n\n".encode() if stream else json.dumps(part).encode()
+    )
+    answer.headers = {"Content-Type": "text/event-stream" if stream else "application/json"}
+    record: dict[str, Any] = {}
+    with pytest.raises(BrokenPipeError):
+        proxy.pass_on(handler, answer, record)
+    assert (record["input"], proxy.stopped) == (100, "a request to the free model cost money")
+
+
+def test_a_run_is_summed_up_after_its_last_request(mod, tmp_path):
+    """A program that is stopped at its time limit leaves a request behind."""
+    asked, go_on = threading.Event(), threading.Event()
+
+    class Slow(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *args: Any) -> None:
+            pass
+
+        def do_POST(self) -> None:
+            self.rfile.read(int(self.headers["Content-Length"]))
+            asked.set()
+            go_on.wait(20)
+            data = json.dumps({"usage": USAGE}).encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Slow)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    upstream = f"http://127.0.0.1:{server.server_address[1]}"
+    proxy = mod.CountProxy(mod.Settings(upstream=upstream, model="m", log=tmp_path / "log.jsonl"))
+    program = http.client.HTTPConnection("127.0.0.1", proxy.port)
+    try:
+        program.request("POST", "/run-1/v1/chat/completions", b"{}")
+        assert asked.wait(20)
+        begin = time.monotonic()
+        assert proxy.settle("other", 20) == []  # an open request of one run stops no other
+        assert mod.total(proxy.settle("run-1", 0))["not_counted"] == 1
+        go_on.set()
+        result = mod.total(proxy.settle("run-1", 20))
+        assert (result["requests"], result["input"], result["not_counted"]) == (1, 100, 0)
+        assert time.monotonic() - begin < 15  # no wait went on to its limit
+    finally:
+        go_on.set()
+        program.close()
+        proxy.close()
+        server.shutdown()
+        server.server_close()
+
+
 def test_no_more_than_the_limit_in_a_minute(mod, start: Start, monkeypatch):
     proxy, _, _ = start([(200, {})], per_minute=2)
     clock = SimpleNamespace(now=100.0)
@@ -192,8 +263,9 @@ def test_the_sum_says_what_it_does_not_know(mod):
     rows = [
         {"tries": 1, "status": 200, "input": 10, "cached": None, "output": 1},
         {"tries": 1, "status": 200},
+        {"tries": 1},  # still open
         {"tries": 3, "status": 503},
     ]
     result = mod.total(rows)
-    assert (result["cached"], result["not_counted"], result["failed"]) == (None, 1, 1)
-    assert (result["input"], result["requests"], result["tries"]) == (10, 3, 5)
+    assert (result["cached"], result["not_counted"], result["failed"]) == (None, 2, 1)
+    assert (result["input"], result["requests"], result["tries"]) == (10, 4, 6)
