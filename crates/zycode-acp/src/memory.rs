@@ -738,6 +738,11 @@ mod tests {
                 None => Ok(text("after").unwrap().to_string()),
             };
             assert_eq!(after, expected, "{}", case["name"]);
+            // An added note can be found again, to change or delete it.
+            if let (Some("add"), Ok(content)) = (text("op"), &after) {
+                let note = text("note").unwrap();
+                assert!(saved_notes(content).contains(&note), "{}", case["name"]);
+            }
         }
         for case in vectors["notes"].as_array().unwrap() {
             let expected = match case.get("error").and_then(Value::as_str) {
@@ -749,29 +754,6 @@ mod tests {
                 expected,
                 "{case}"
             );
-        }
-    }
-
-    /// The same pairs as in `test_memory.py`.
-    #[test]
-    fn a_code_block_that_is_never_closed_does_not_hold_the_section() {
-        for (before, after) in [
-            (
-                "# A\n\n```sh\nmake\n",
-                "# A\n\n```sh\nmake\n```\n\n## Remembered\n\n- n (2026-12-25)\n",
-            ),
-            (
-                "~~~~\n~~~\nx",
-                "~~~~\n~~~\nx\n~~~~\n\n## Remembered\n\n- n (2026-12-25)\n",
-            ),
-            (
-                "```\r\nx\r\n",
-                "```\r\nx\r\n```\r\n\r\n## Remembered\r\n\r\n- n (2026-12-25)\r\n",
-            ),
-        ] {
-            let with_note = add_note(before, "n", "2026-12-25").unwrap();
-            assert_eq!(with_note, after);
-            assert_eq!(saved_notes(&with_note), ["n"]);
         }
     }
 
