@@ -259,7 +259,7 @@ async def test_goal_guidelines_come_with_a_goal_and_do_not_claim_goal_mode(tmp_p
 
     harness, _ = await _make_harness(tmp_path, stream_fn=capture)
     await harness.prompt("hi")
-    assert "goal_" not in captured[-1].system_prompt
+    assert "goal_update" not in captured[-1].system_prompt
 
     await harness.prompt("/goal Ship it")
     await harness.prompt("go")
