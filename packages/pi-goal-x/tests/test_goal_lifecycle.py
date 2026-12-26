@@ -326,9 +326,11 @@ class ScriptedLlm:
     def __init__(self, *script: list[tuple[str, dict[str, Any]]]) -> None:
         self.script = list(script)
         self.calls: list[list[Any]] = []
+        self.offered: list[list[str]] = []
 
     async def __call__(self, model: Model, context: Any, options: Any = None) -> Any:
         self.calls.append(list(context.messages))
+        self.offered.append([tool.name for tool in context.tools or []])
         index = len(self.calls) - 1
         if index >= len(self.script):
             return await mock_text_stream(model, context, options)
@@ -395,6 +397,45 @@ async def goal_update_text(harness: AgentHarness, **arguments: Any) -> str:
     return result.content[0]["text"]
 
 
+GOAL_TOOLS = ["goal_update", "goal_complete"]
+
+
+class TestWhenTheModelHasTheTools:
+    """Each request carries what is registered, and most sessions never use ``/goal``."""
+
+    async def test_they_come_with_the_first_goal_and_stay_when_it_ends(self):
+        llm = ScriptedLlm()
+        harness, _ = await open_session(llm)
+        await harness.prompt("Hello")
+        await harness.prompt("/goal")  # the usage: no goal starts
+        await harness.prompt("Hello again")
+        assert llm.offered == [[], []]
+
+        await harness.prompt("/goal Ship it")
+        llm.script = [[], [], [("goal_complete", {"summary": "It works"})]]  # the third call
+        await harness.prompt("Go")
+        assert (await saved_goals(harness))[-1]["completed"] is True
+        # To take the tools away now would cost the provider's cache of the whole conversation.
+        await harness.prompt("What else?")
+        await harness.prompt("/goal Another one")
+        await harness.prompt("Go")
+        assert llm.offered == [[], [], GOAL_TOOLS, GOAL_TOOLS, GOAL_TOOLS]
+
+    async def test_a_session_that_opens_with_an_open_goal_has_them(self):
+        harness, storage = await open_session(ScriptedLlm())
+        await harness.prompt("/goal Ship it")
+
+        llm = ScriptedLlm([("goal_complete", {"summary": "It works"})])
+        later, _ = await open_session(llm, storage)
+        await later.prompt("Go")
+        assert llm.offered == [GOAL_TOOLS]
+
+        llm = ScriptedLlm()
+        last, _ = await open_session(llm, storage)
+        await last.prompt("Thanks")
+        assert llm.offered == [[]]  # the goal is complete
+
+
 class TestInARealSession:
     async def test_a_finished_goal_is_saved_as_finished_and_is_not_brought_back(self):
         llm = ScriptedLlm(
@@ -409,7 +450,8 @@ class TestInARealSession:
         assert (saved[-1]["completed"], saved[-1]["summary"]) == (True, "It works")
 
         later, _ = await open_session(ScriptedLlm(), storage)
-        assert "No active goal" in await goal_update_text(later, description="More")
+        reply = await later.prompt("/goal")
+        assert reply.content[0]["text"].startswith("Usage: /goal")  # not "Current goal status"
 
     async def test_a_goal_whose_steps_are_all_done_is_saved_with_them(self):
         llm = ScriptedLlm([("goal_update", {"description": "Write the code", "status": "done"})])

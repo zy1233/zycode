@@ -17,6 +17,9 @@ steps and track progress using `goal_update` and `goal_complete` tools.
 
 ## Behaviour worth knowing
 
+- **The tools come with the first goal.** A session that never uses `/goal` does not send the two
+  tools to the model. They stay until the session closes, also when the goal is complete, so that
+  the start of the request (the provider's prompt cache) does not change again.
 - **Saved when it changes.** `/goal`, `goal_update` and `goal_complete` each save the goal in the
   session (a custom `goal_state` entry), so a resumed session picks up the last state. A goal that
   was completed is not brought back.

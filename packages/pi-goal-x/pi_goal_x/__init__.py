@@ -7,6 +7,9 @@ Provides:
   - ``turn_end`` hook that reminds the agent to finish a goal whose steps are all done
   - ``session_start`` hook that restores goal state from session
 
+The two tools and their prompt lines are in the requests of a session only after it had an active
+goal: most sessions never use ``/goal``, and each request carries what is registered.
+
 Every change to the goal is saved in the session when it happens (``/goal``, ``goal_update``,
 ``goal_complete``), so the last saved state is the current one.
 
@@ -104,18 +107,38 @@ def _restore_goal_state(pi: ExtensionAPI, state: GoalState, event: Any) -> None:
 def activate(pi: ExtensionAPI) -> None:
     """Extension entry point — called by the ExtensionLoader."""
     state = GoalState()
+    offered = False
 
     def save() -> None:
         _save(pi, state)
 
-    pi.register_tool(create_goal_update_tool(state, on_change=save))
-    pi.register_tool(create_goal_complete_tool(state, on_change=save))
+    def offer_tools() -> None:
+        """Give the model the two tools when the session has its first active goal.
+
+        They stay when the goal ends. To take them away would change the start of the request,
+        and the provider would then read the whole conversation again without its prompt cache,
+        which costs more than the two tools.
+        """
+        nonlocal offered
+        if offered or not state.active:
+            return
+        offered = True
+        pi.register_tool(create_goal_update_tool(state, on_change=save))
+        pi.register_tool(create_goal_complete_tool(state, on_change=save))
+
+    def start(args: object) -> None:
+        _start_goal(pi, state, args if isinstance(args, str) else "")
+        offer_tools()
+
+    def restore(event: Any) -> None:
+        _restore_goal_state(pi, state, event)
+        offer_tools()
 
     pi.register_command(
         "goal",
         description="Start goal-driven planning mode: /goal <description>",
-        handler=lambda args: _start_goal(pi, state, args if isinstance(args, str) else ""),
+        handler=start,
     )
 
     pi.on("turn_end", lambda event: _check_goal_progress(pi, state, event))
-    pi.on("session_start", lambda event: _restore_goal_state(pi, state, event))
+    pi.on("session_start", restore)
