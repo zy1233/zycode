@@ -43,6 +43,7 @@ const ALL_SETTINGS_EXERCISED: &[&str] = &[
     "auto_dark_theme",
     "auto_light_theme",
     "render_mermaid",
+    "render_iui",
     "multiline_mode",
     "permission_mode",
     "default_model",
@@ -1829,6 +1830,7 @@ fn registry_kind_membership_through_pr_14() {
             "keep_text_selection",
             "permission_mode",
             "plan_mode",
+            "render_iui",
             "render_mermaid",
             "screen_mode",
             "scroll_mode",
@@ -1897,6 +1899,7 @@ fn enum_settings_membership_through_pr_14() {
             "keep_text_selection",
             "permission_mode",
             "plan_mode",
+            "render_iui",
             "render_mermaid",
             "screen_mode",
             "scroll_mode",
@@ -1930,6 +1933,8 @@ fn defaults_round_trip_through_registry() {
     pi_pager::appearance::cache::set_invert_scroll(false);
     // 3 = the registry default shown while the profile is in charge.
     pi_pager::appearance::cache::set_scroll_lines(3);
+    pi_pager::appearance::cache::set_render_mermaid(pi_pager::appearance::RenderMermaid::Auto);
+    pi_pager::appearance::cache::set_render_iui(pi_pager::appearance::RenderIui::Auto);
 
     // Hard-coded per-key expectations (independent of registry).
     let expected = |key: &str| -> SettingValue {
@@ -1949,6 +1954,7 @@ fn defaults_round_trip_through_registry() {
             "auto_dark_theme" => SettingValue::Enum("zypinight"),
             "auto_light_theme" => SettingValue::Enum("zypiday"),
             "render_mermaid" => SettingValue::Enum("auto"),
+            "render_iui" => SettingValue::Enum("auto"),
             "multiline_mode" => SettingValue::Bool(false),
             "permission_mode" => SettingValue::Enum("ask"),
             "default_model" => SettingValue::String(String::new()),
@@ -5239,6 +5245,32 @@ fn mouse_click_on_render_mermaid_indicator_opens_picker_in_one_click() {
         SettingsModalMode::PickingEnum { key, .. } => assert_eq!(*key, "render_mermaid"),
         _ => panic!("value click on render_mermaid must enter PickingEnum"),
     }
+}
+
+/// Enter on the `render_iui` row enters PickingEnum, and Down + Enter commits
+/// `Action::SetRenderIui(RenderIui::On)`.
+#[test]
+fn render_iui_picker_enter_dispatches_set_commit() {
+    use pi_pager::appearance::RenderIui;
+
+    pi_pager::appearance::cache::set_render_iui(RenderIui::Auto);
+    let mut s = make_state();
+    navigate_to(&mut s, "render_iui");
+    let open = handle_settings_key(&mut s, &press(KeyCode::Enter));
+    assert!(matches!(open, SettingsKeyOutcome::Changed), "got {open:?}");
+    match &s.mode() {
+        SettingsModalMode::PickingEnum { key, .. } => assert_eq!(*key, "render_iui"),
+        other => panic!("expected PickingEnum for render_iui, got {other:?}"),
+    }
+    let _ = handle_settings_key(&mut s, &press(KeyCode::Down));
+    let outcome = handle_settings_key(&mut s, &press(KeyCode::Enter));
+    match outcome {
+        SettingsKeyOutcome::Action(Action::SetRenderIui(kind)) => {
+            assert_eq!(kind, RenderIui::On);
+        }
+        other => panic!("expected Action::SetRenderIui(On), got {other:?}"),
+    }
+    assert!(matches!(s.mode(), SettingsModalMode::Browse));
 }
 
 // ---------------------------------------------------------------------------

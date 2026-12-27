@@ -3251,6 +3251,105 @@ describe.skipIf(!chrome || !built)("webview: P1 images, insertMention, saveAll, 
     expect((out.afterQuote as { quoteText: string }).quoteText).toContain("Extra line inside the blockquote.");
   });
 
+  it("inserts changed values and block errors into the input box without sending (Section 8.4)", () => {
+    const validMd = [
+      "Here is the dough calculator.",
+      "",
+      "```iui",
+      "const [n, setN] = useState(7)",
+      'const [tab, setTab] = useState("Before")',
+      '<Card title="Dough">',
+      '  <Slider label="Bagels" value={n} min={1} max={24} onChange={setN} />',
+      '  <Tabs value={tab} options={["Before", "After"]} onChange={setTab} />',
+      '  <Button label="Reset" onClick={() => { setN(7); setTab("Before"); }} />',
+      "</Card>",
+      "```",
+    ].join("\n");
+    const brokenMd = ["Broken view:", "", "```iui", "<Text>{count}</Text>", "```"].join("\n");
+
+    const out = run(`${state}
+      state({});
+      host({ type: "agentText", messageId: "m1", text: ${lit(validMd)} });
+      host({ type: "turnEnd" });
+      const block = document.querySelector(".iui-block");
+      const useBtn = block.querySelector(".iui-use-values");
+      const askBtn = block.querySelector(".iui-ask-fix");
+      const inputEl = document.getElementById("chat-input");
+      const initialUseHidden = useBtn ? useBtn.hidden : "missing";
+      const initialAskHidden = askBtn ? askBtn.hidden : "missing";
+
+      const slider = block.querySelector(".iui-slider input[type=range]");
+      slider.value = "12";
+      slider.dispatchEvent(new Event("input", { bubbles: true }));
+      const afterSliderUseHidden = useBtn ? useBtn.hidden : "missing";
+      const useLabel = useBtn ? useBtn.textContent : "";
+
+      const sendsBefore = window.__posted.filter((m) => m.type === "send").length;
+      if (useBtn) useBtn.click();
+      const inputAfterUse = inputEl.value;
+      const focusedAfterUse = document.activeElement === inputEl;
+      const sendsAfterUse = window.__posted.filter((m) => m.type === "send").length;
+
+      inputEl.value = "Existing draft";
+      inputEl.dispatchEvent(new Event("input", { bubbles: true }));
+      if (useBtn) useBtn.click();
+      const inputAfterAppend = inputEl.value;
+
+      const resetBtn = Array.from(block.querySelectorAll("button")).find((b) => b.textContent === "Reset");
+      if (resetBtn) resetBtn.click();
+      const afterResetUseHidden = useBtn ? useBtn.hidden : "missing";
+
+      host({ type: "agentText", messageId: "m2", text: ${lit(brokenMd)} });
+      host({ type: "turnEnd" });
+      const brokenBlock = document.querySelectorAll(".iui-block")[1];
+      const brokenUseBtn = brokenBlock.querySelector(".iui-use-values");
+      const brokenAskBtn = brokenBlock.querySelector(".iui-ask-fix");
+      inputEl.value = "";
+      inputEl.dispatchEvent(new Event("input", { bubbles: true }));
+      if (brokenAskBtn) brokenAskBtn.click();
+      const inputAfterAsk = inputEl.value;
+      const focusedAfterAsk = document.activeElement === inputEl;
+      const sendsAfterAsk = window.__posted.filter((m) => m.type === "send").length;
+
+      window.__result = {
+        initialUseHidden,
+        initialAskHidden,
+        afterSliderUseHidden,
+        useLabel,
+        inputAfterUse,
+        focusedAfterUse,
+        sendsBefore,
+        sendsAfterUse,
+        inputAfterAppend,
+        afterResetUseHidden,
+        brokenUseHidden: brokenUseBtn ? brokenUseBtn.hidden : "missing",
+        brokenAskHidden: brokenAskBtn ? brokenAskBtn.hidden : "missing",
+        brokenAskLabel: brokenAskBtn ? brokenAskBtn.textContent : "",
+        inputAfterAsk,
+        focusedAfterAsk,
+        sendsAfterAsk,
+      };`);
+    expect(out).toMatchObject({
+      ok: true,
+      initialUseHidden: true,
+      initialAskHidden: true,
+      afterSliderUseHidden: false,
+      useLabel: "Use these values",
+      inputAfterUse: "Bagels = 12",
+      focusedAfterUse: true,
+      sendsBefore: 0,
+      sendsAfterUse: 0,
+      inputAfterAppend: "Existing draft\nBagels = 12",
+      afterResetUseHidden: true,
+      brokenUseHidden: true,
+      brokenAskHidden: false,
+      brokenAskLabel: "Ask for a fix",
+      focusedAfterAsk: true,
+      sendsAfterAsk: 0,
+    });
+    expect(String(out.inputAfterAsk)).toContain('This view cannot be drawn: unknown name "count"');
+  });
+
   it("shows the page of an MCP tool in a frame, and hears only the agent's page", () => {
     const url = `http://127.0.0.1:4001/${"a".repeat(64)}/`;
     const out = run(`${state}

@@ -2,6 +2,7 @@ import {
   cleanup,
   computed,
   effect,
+  type InputRef,
   linkedSignal,
   List,
   type ListRef,
@@ -26,6 +27,11 @@ import { ChatSwarmPanel } from "./ChatSwarmPanel";
 import type { ContextCardView } from "./contextBreakdown";
 import { currentLocaleTag, stateLabel, t } from "./i18n";
 import { AppIcon } from "./icons";
+import {
+  IntelligentUiBlock,
+  IUI_EXTENSIONS,
+  IUI_INFLIGHT_MESSAGE_KEY,
+} from "./IntelligentUiView";
 import { McpAppView } from "./McpAppView";
 import { callsWithPage } from "./mcpApps";
 import { MENU_POPUP_ENDING, MENU_POPUP_STARTING } from "./menuStyles";
@@ -59,8 +65,13 @@ function firstLinePreview(markdown: string, maxLen = 78): string {
 }
 
 function extractFirstFencedCode(markdown: string): string | null {
-  const match = /```[a-zA-Z0-9_-]*\r?\n([\s\S]*?)```/.exec(markdown);
-  return match && match[1].trim() ? match[1].replace(/\n$/, "") : null;
+  const re = /```([a-zA-Z0-9_-]*)\r?\n([\s\S]*?)```/g;
+  let match: RegExpExecArray | null;
+  while ((match = re.exec(markdown)) !== null) {
+    if (match[1].trim() === "iui") continue;
+    if (match[2].trim()) return match[2].replace(/\n$/, "");
+  }
+  return null;
 }
 
 /** Wraps content in a fence longer than any backtick run inside `content`. */
@@ -598,6 +609,9 @@ export function ChatWorkspace(props: { store: AdeStore }) {
   const attachments = signal<PromptAttachment[]>([]);
   const fileSuggestions = signal<string[]>([]);
   const copiedMsgId = signal<string | null>(null);
+  const copiedFullMsgId = signal<string | null>(null);
+  let composerRef: InputRef | null = null;
+  let wasInFlight = false;
   const anchorsOpen = linkedSignal<boolean>(() => {
     void store.activeSessionId();
     return false;
@@ -792,12 +806,17 @@ export function ChatWorkspace(props: { store: AdeStore }) {
 
     if (sessionId !== lastSessionId) {
       lastSessionId = sessionId;
+      wasInFlight = Boolean(live);
       followTail = true;
-    } else if (
-      messages.length > lastCommittedCount &&
-      messages[messages.length - 1]?.role === "user"
-    ) {
-      followTail = true;
+    } else {
+      const lastMsg = messages[messages.length - 1];
+      if (wasInFlight && !live && lastMsg && lastMsg.role === "assistant") {
+        store.iui.promoteInFlight(sessionId, lastMsg.id);
+      }
+      wasInFlight = Boolean(live);
+      if (messages.length > lastCommittedCount && lastMsg?.role === "user") {
+        followTail = true;
+      }
     }
     lastCommittedCount = messages.length;
 
@@ -919,6 +938,48 @@ export function ChatWorkspace(props: { store: AdeStore }) {
     if (ok) {
       copiedMsgId.set(msgId);
     }
+  };
+
+  const copyMessage = async (msgId: string, markdown: string) => {
+    const text = store.iui.snapshotMarkdown(store.activeSessionId(), msgId, markdown);
+    const ok = await store.copyTextToClipboard(text);
+    if (ok) {
+      copiedFullMsgId.set(msgId);
+    }
+  };
+
+  const insertLineIntoComposer = (line: string) => {
+    const cur = draft();
+    const next = cur.trim().length === 0 ? line : `${cur.replace(/\n+$/, "")}\n${line}`;
+    handleDraftChange(next);
+    composerRef?.focus();
+  };
+
+  const renderAssistantIui = (
+    messageKey: string,
+    markdown: () => string,
+    messageClosed: boolean,
+  ) => {
+    return (node: Parameters<typeof store.iui.resolveCustomBlock>[2]) => {
+      if (node.name !== "iui") {
+        return <Text>{node.text ?? ""}</Text>;
+      }
+      const sid = store.activeSessionId();
+      const { ordinal, source, closed } = store.iui.resolveCustomBlock(
+        markdown(),
+        messageClosed,
+        node,
+      );
+      const entry = store.iui.sync(sid, messageKey, ordinal, source, closed);
+      return (
+        <IntelligentUiBlock
+          store={store.iui}
+          entry={entry}
+          testIDPrefix={`chat-iui-${messageKey}-${ordinal}`}
+          onInsertIntoInput={insertLineIntoComposer}
+        />
+      );
+    };
   };
 
   const contextMeterText = () => {
@@ -1615,6 +1676,19 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                     markdown={inFlight()?.text || "..."}
                     selectable
                     options={{ streaming: true }}
+                    extensions={IUI_EXTENSIONS}
+                    renderCustom={renderAssistantIui(
+                      IUI_INFLIGHT_MESSAGE_KEY,
+                      () => inFlight()?.text || "",
+                      false,
+                    )}
+                    copyMarkdownText={() =>
+                      store.iui.snapshotMarkdown(
+                        store.activeSessionId(),
+                        IUI_INFLIGHT_MESSAGE_KEY,
+                        inFlight()?.text || "",
+                      )
+                    }
                     streamingCaret={<View class="ml-1 h-4 w-2 rounded-sm bg-primary" />}
                     typography="reading"
                     class="w-full min-w-0 text-foreground"
@@ -1707,30 +1781,63 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                           </View>
                         ) : null}
                       </View>
-                      {item().role === "assistant" && firstCode() ? (
-                        <Button
-                          testID={`chat-copy-code-${item().id}`}
-                          accessibilityLabel={
-                            copiedMsgId() === item().id ? t("chat.copiedCode") : t("chat.copyCode")
-                          }
-                          tooltip={
-                            <AppTooltip
-                              label={
-                                copiedMsgId() === item().id
-                                  ? t("chat.copiedCode")
-                                  : t("chat.copyCode")
+                      {item().role === "assistant" ? (
+                        <View class="shrink-0 flex-row items-center gap-1">
+                          {firstCode() ? (
+                            <Button
+                              testID={`chat-copy-code-${item().id}`}
+                              accessibilityLabel={
+                                copiedMsgId() === item().id ? t("chat.copiedCode") : t("chat.copyCode")
+                              }
+                              tooltip={
+                                <AppTooltip
+                                  label={
+                                    copiedMsgId() === item().id
+                                      ? t("chat.copiedCode")
+                                      : t("chat.copyCode")
+                                  }
+                                />
+                              }
+                              onPress={() => void copyCode(item().id, firstCode()!)}
+                              class="shrink-0 min-h-6 min-w-6 items-center justify-center rounded border border-border bg-background px-1.5 py-0.5 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+                            >
+                              <AppIcon
+                                name={copiedMsgId() === item().id ? "check" : "copy"}
+                                size={12}
+                                class={copiedMsgId() === item().id ? "tint-ok" : "tint-muted-foreground"}
+                              />
+                            </Button>
+                          ) : null}
+                          <Button
+                            testID={`chat-copy-msg-${item().id}`}
+                            accessibilityLabel={
+                              copiedFullMsgId() === item().id
+                                ? t("chat.copiedMessage")
+                                : t("chat.copyMessage")
+                            }
+                            tooltip={
+                              <AppTooltip
+                                label={
+                                  copiedFullMsgId() === item().id
+                                    ? t("chat.copiedMessage")
+                                    : t("chat.copyMessage")
+                                }
+                              />
+                            }
+                            onPress={() => void copyMessage(item().id, item().text)}
+                            class="shrink-0 min-h-6 min-w-6 items-center justify-center rounded border border-border bg-background px-1.5 py-0.5 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+                          >
+                            <AppIcon
+                              name={copiedFullMsgId() === item().id ? "check" : "file-text"}
+                              size={12}
+                              class={
+                                copiedFullMsgId() === item().id
+                                  ? "tint-ok"
+                                  : "tint-muted-foreground"
                               }
                             />
-                          }
-                          onPress={() => void copyCode(item().id, firstCode()!)}
-                          class="shrink-0 min-h-6 min-w-6 items-center justify-center rounded border border-border bg-background px-1.5 py-0.5 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
-                        >
-                          <AppIcon
-                            name={copiedMsgId() === item().id ? "check" : "copy"}
-                            size={12}
-                            class={copiedMsgId() === item().id ? "tint-ok" : "tint-muted-foreground"}
-                          />
-                        </Button>
+                          </Button>
+                        </View>
                       ) : null}
                     </View>
                     {Boolean(item().thinking) ? (
@@ -1775,6 +1882,22 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                       testID={`chat-msg-text-${item().id}`}
                       markdown={item().text}
                       selectable
+                      extensions={item().role === "assistant" ? IUI_EXTENSIONS : undefined}
+                      renderCustom={
+                        item().role === "assistant"
+                          ? renderAssistantIui(item().id, () => item().text, true)
+                          : undefined
+                      }
+                      copyMarkdownText={
+                        item().role === "assistant"
+                          ? () =>
+                              store.iui.snapshotMarkdown(
+                                store.activeSessionId(),
+                                item().id,
+                                item().text,
+                              )
+                          : undefined
+                      }
                       typography="reading"
                       class="w-full min-w-0 text-foreground"
                     />
@@ -1968,6 +2091,9 @@ export function ChatWorkspace(props: { store: AdeStore }) {
             ) : null}
 
             <ThemedInput
+              ref={(node) => {
+                composerRef = node;
+              }}
               testID="chat-composer"
               accessibilityLabel={t("chat.composerA11y")}
               multiline

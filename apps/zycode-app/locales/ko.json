@@ -333,6 +333,8 @@
     "steered": "조향됨",
     "copiedCode": "복사됨",
     "copyCode": "코드 복사",
+    "copiedMessage": "메시지 복사됨",
+    "copyMessage": "메시지 복사",
     "reasoningInline": "추론: %{text}",
     "reasoningHeader": "%{chevron} 추론 (%{count}자)",
     "toggleReasoningA11y": "어시스턴트 추론 전환",

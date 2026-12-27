@@ -2571,6 +2571,7 @@ function evalAstExpr(
 
 export class IntelligentUiRuntime {
   readonly state = new Map<string, IuiValue>();
+  private readonly initialState = new Map<string, IuiValue>();
   private readonly initialized = new Set<string>();
   private readonly setterToState = new Map<string, string>();
   private readonly actions = new Map<string, ActionAst>();
@@ -2605,6 +2606,7 @@ export class IntelligentUiRuntime {
         if (!this.initialized.has(decl.name)) {
           const val = evalAstExpr(decl.init, new Map(), budget);
           this.state.set(decl.name, val);
+          this.initialState.set(decl.name, val);
           this.initialized.add(decl.name);
         }
       }
@@ -2622,6 +2624,64 @@ export class IntelligentUiRuntime {
     this.applyAction(this.doc, this.state, action, coerceEventValue(eventValue));
     this.lastView = this.evaluateView(this.doc, this.state, true);
     return this.lastView;
+  }
+
+  /**
+   * Format state values that differ from their initial values for Section 8.4
+   * ("Use these values"), mapping a setter to a unique static `<Slider label="...">`
+   * when one exists, or falling back to the state variable name.
+   */
+  changedValuesSummary(): string | null {
+    if (!this.doc || this.doc.status === "error") return null;
+
+    const setterLabels = new Map<string, string | null>();
+    const visitEl = (el: ElementAst): void => {
+      if (el.tag === "Slider") {
+        const onChange = el.props.onChange;
+        const label = el.props.label;
+        if (
+          onChange?.k === "action" &&
+          onChange.action.k === "setter" &&
+          label?.k === "str"
+        ) {
+          const trimmed = label.v.trim();
+          if (trimmed.length > 0) {
+            const setter = onChange.action.setter;
+            if (!setterLabels.has(setter)) {
+              setterLabels.set(setter, trimmed);
+            } else if (setterLabels.get(setter) !== trimmed) {
+              setterLabels.set(setter, null);
+            }
+          }
+        }
+      }
+      for (const ch of el.children) {
+        if (ch.k === "el" || ch.k === "and") {
+          visitEl(ch.el);
+        } else if (ch.k === "tern") {
+          visitEl(ch.yes);
+          if (ch.no) visitEl(ch.no);
+        }
+      }
+    };
+    for (const el of this.doc.elements) visitEl(el);
+
+    const parts: string[] = [];
+    for (const decl of this.doc.decls) {
+      if (decl.k !== "state") continue;
+      if (!this.initialState.has(decl.name)) continue;
+      const cur = this.state.get(decl.name);
+      const init = this.initialState.get(decl.name);
+      if (cur === undefined || cur === NA || init === undefined) continue;
+      const same =
+        typeof cur === "number" && typeof init === "number"
+          ? Object.is(normalizeZero(cur), normalizeZero(init))
+          : cur === init;
+      if (same) continue;
+      const label = setterLabels.get(decl.setter) ?? decl.name;
+      parts.push(`${label} = ${formatIuiValue(cur)}`);
+    }
+    return parts.length > 0 ? parts.join(", ") : null;
   }
 
   snapshot(): string {

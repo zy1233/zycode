@@ -955,6 +955,7 @@ impl LineViewerState {
                     height: 1,
                 },
                 source: m.source.clone(),
+                is_iui: false,
             });
         }
         placements

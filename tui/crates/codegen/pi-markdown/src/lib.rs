@@ -142,12 +142,14 @@ pub(crate) fn render_markdown_ratatui_with_link_id(
     max_table_width: Option<usize>,
     link_id_start: u32,
     collapse_soft_breaks: bool,
+    render_iui: bool,
     open_code: Option<&mut open_code_highlighter::OpenCodeHighlighter>,
 ) -> (MarkdownRenderOutput, Option<Checkpoint>, u32) {
     let mut parsed = MarkdownParser::new(text, ms, buffers, syntect)
         .max_table_width(max_table_width)
         .link_id_start(link_id_start)
         .collapse_soft_breaks(collapse_soft_breaks)
+        .render_iui(render_iui)
         .open_code(open_code)
         .parse();
 

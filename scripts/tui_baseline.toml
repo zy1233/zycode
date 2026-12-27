@@ -189,7 +189,9 @@ package = "pi-pager-bin"
 # ChaCha20-Poly1305 and BLAKE2s only. These 12 are new: `zycode-remote`, `snow`,
 # `curve25519-dalek`, `chacha20poly1305`, `poly1305`, `universal-hash`, `aead`, `cipher`, `inout`,
 # `blake2`, `ctutils` and `cmov`. One local run on Linux, 825 on the same base without the change.
-x86_64-unknown-linux-gnu = 837
+# Then 838, raised on purpose (Intelligent UI §8.5): `pi-markdown` depends on the workspace-local
+# `pi-iui` crate (no new external dependencies; only `serde` and `serde_json`).
+x86_64-unknown-linux-gnu = 838
 
 [check]
 # Consumer build: everything that ships (`zypi`, the minimal pager).
@@ -474,6 +476,13 @@ package = "pi-home"
 targets = ["--lib", "--test", "home_dir_conformance"]
 reference_passed = 7
 min_passed = 7
+
+# Intelligent UI v1 parser, checker, evaluator, and snapshot (section 8.5): 6 conformance tests.
+[[test.suite]]
+package = "pi-iui"
+targets = ["--lib", "--test", "conformance"]
+reference_passed = 6
+min_passed = 6
 
 [release]
 profile = "release-dist"

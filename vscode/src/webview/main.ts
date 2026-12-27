@@ -1229,7 +1229,10 @@ function agentMessage(id: string): MessageEntry {
       frozenIuiCount: 0,
       closed: false,
       drawnClosed: false,
-      iuiStore: createIntelligentUiStore(() => syncMessageCopyText(created)),
+      iuiStore: createIntelligentUiStore(
+        () => syncMessageCopyText(created),
+        (line) => insertLineIntoComposer(line),
+      ),
       drawnThought: "",
       draw: throttle(() => drawText(created), DRAW_INTERVAL_MS, scheduler),
       drawThought: throttle(() => drawThoughtText(created), DRAW_INTERVAL_MS, scheduler),
@@ -2921,6 +2924,21 @@ document.addEventListener("mousedown", (event) => {
   if (target instanceof Node && composer.contains(target)) return;
   closePopover();
 });
+
+function insertLineIntoComposer(line: string): void {
+  const existing = input.value;
+  const next = existing.trim().length === 0 ? line : `${existing.replace(/\n+$/, "")}\n${line}`;
+  input.value = next;
+  input.setSelectionRange(next.length, next.length);
+  if (historyIndex >= 0) {
+    historyEdited = true;
+  }
+  syncAttachmentsWithInput();
+  syncSendButton();
+  saveStateThrottled.request();
+  updateTrigger();
+  input.focus();
+}
 
 input.addEventListener("input", () => {
   if (historyIndex >= 0) {

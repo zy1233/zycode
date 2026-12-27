@@ -333,6 +333,8 @@
     "steered": "Orientado",
     "copiedCode": "Copiado",
     "copyCode": "Copiar código",
+    "copiedMessage": "Mensaje copiado",
+    "copyMessage": "Copiar mensaje",
     "reasoningInline": "Razonamiento: %{text}",
     "reasoningHeader": "%{chevron} Razonamiento (%{count} caract.)",
     "toggleReasoningA11y": "Alternar razonamiento del asistente",

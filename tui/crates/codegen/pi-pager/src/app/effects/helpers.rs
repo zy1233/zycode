@@ -902,6 +902,14 @@ pub(crate) async fn persist_setting(
                 .await
                 .map_err(|e| e.to_string())
         }
+        "render_iui" => {
+            let SettingValue::Enum(s) = value else {
+                return Err(kind_mismatch("render_iui", "Enum", &value));
+            };
+            pi_shell::util::config::set_render_iui(s.to_string())
+                .await
+                .map_err(|e| e.to_string())
+        }
         "hunk_tracker_mode" => {
             let SettingValue::Enum(s) = value else {
                 return Err(kind_mismatch("hunk_tracker_mode", "Enum", &value));

@@ -190,6 +190,9 @@ enum ChangesetScope<'a> {
     Turn(&'a str),
 }
 
+/// Fallback line emitted by the Agents window in place of an `iui` fenced block (spec §8.6).
+const IUI_FALLBACK_LINE: &str = "Interactive view (open this chat in VS Code)";
+
 #[derive(Debug, Clone)]
 struct TurnTrack {
     id: String,
@@ -197,6 +200,7 @@ struct TurnTrack {
     markdown_part: Option<String>,
     reasoning_part: Option<String>,
     had_text: bool,
+    iui_filter: IuiMarkdownFilter,
     tools: HashMap<String, ToolTrack>,
     last_error: Option<String>,
 }
@@ -1019,21 +1023,24 @@ impl SessionProjection {
         out
     }
 
-    fn on_text(&mut self, delta: &str, _now: u64) -> Vec<Emitted> {
+    fn emit_filtered_text(&mut self, text: &str) -> Vec<Emitted> {
+        if text.is_empty() {
+            return Vec::new();
+        }
         let Some(turn) = self.turn.as_ref() else {
             return Vec::new();
         };
         let turn_id = turn.id.clone();
         let existing = turn.markdown_part.clone();
-        let out = match existing {
+        match existing {
             Some(part_id) => self.emit_chat(json!({
-                "type": "chat/delta", "turnId": turn_id, "partId": part_id, "content": delta,
+                "type": "chat/delta", "turnId": turn_id, "partId": part_id, "content": text,
             })),
             None => {
                 let part_id = self.next_part_id("md");
                 let out = self.emit_chat(json!({
                     "type": "chat/responsePart", "turnId": turn_id,
-                    "part": { "kind": "markdown", "id": part_id, "content": delta },
+                    "part": { "kind": "markdown", "id": part_id, "content": text },
                 }));
                 if let Some(t) = self.turn.as_mut() {
                     t.markdown_part = Some(part_id);
@@ -1041,11 +1048,26 @@ impl SessionProjection {
                 }
                 out
             }
-        };
-        if let Some(t) = self.turn.as_mut() {
-            t.had_text = true;
         }
-        out
+    }
+
+    fn flush_iui_filter(&mut self) -> Vec<Emitted> {
+        let flushed = match self.turn.as_mut() {
+            Some(t) => t.iui_filter.finish(),
+            None => return Vec::new(),
+        };
+        self.emit_filtered_text(&flushed)
+    }
+
+    fn on_text(&mut self, delta: &str, _now: u64) -> Vec<Emitted> {
+        let filtered = {
+            let Some(turn) = self.turn.as_mut() else {
+                return Vec::new();
+            };
+            turn.had_text = true;
+            turn.iui_filter.push(delta)
+        };
+        self.emit_filtered_text(&filtered)
     }
 
     fn on_thinking(&mut self, delta: &str, now: u64) -> Vec<Emitted> {
@@ -1058,14 +1080,15 @@ impl SessionProjection {
                 "type": "chat/reasoning", "turnId": turn_id, "partId": part_id, "content": delta,
             })),
             None => {
+                let mut out = self.flush_iui_filter();
                 let part_id = self.next_part_id("rs");
-                let out = self.emit_chat(json!({
+                out.extend(self.emit_chat(json!({
                     "type": "chat/responsePart", "turnId": turn_id,
                     "part": {
                         "kind": "reasoning", "id": part_id, "content": delta,
                         "startedAt": iso_from_ms(now),
                     },
-                }));
+                })));
                 if let Some(t) = self.turn.as_mut() {
                     t.reasoning_part = Some(part_id);
                     t.markdown_part = None;
@@ -1082,12 +1105,17 @@ impl SessionProjection {
         tool_name: Option<&str>,
         raw_input: Option<&Value>,
     ) -> Vec<Emitted> {
-        let Some(turn) = self.turn.as_mut() else {
-            return Vec::new();
-        };
-        if turn.tools.contains_key(tool_call_id) {
+        if self
+            .turn
+            .as_ref()
+            .is_none_or(|t| t.tools.contains_key(tool_call_id))
+        {
             return Vec::new();
         }
+        let mut out = self.flush_iui_filter();
+        let Some(turn) = self.turn.as_mut() else {
+            return out;
+        };
         let turn_id = turn.id.clone();
         turn.markdown_part = None;
         turn.reasoning_part = None;
@@ -1142,7 +1170,8 @@ impl SessionProjection {
         {
             start["_meta"] = json!({ "subagentDescription": description });
         }
-        self.emit_chat(start)
+        out.extend(self.emit_chat(start));
+        out
     }
 
     /// The tool runs without a question: mark it ready (running) once.
@@ -2003,8 +2032,9 @@ impl SessionProjection {
     }
 
     fn on_turn_finished(&mut self, stop_reason: &str, now: u64) -> Vec<Emitted> {
+        let mut out = self.flush_iui_filter();
         let Some(turn) = self.turn.take() else {
-            return Vec::new();
+            return out;
         };
         let duration = now.saturating_sub(turn.started_ms);
         let action = match stop_reason {
@@ -2022,7 +2052,7 @@ impl SessionProjection {
             }),
             _ => json!({ "type": "chat/turnComplete", "turnId": turn.id, "duration": duration }),
         };
-        let mut out = self.emit_chat(action);
+        out.extend(self.emit_chat(action));
         // Steering messages that the turn did not use: a stopped turn drops them; after any
         // other end they wait, and the next turn starts with them (`next_queued_turn`).
         if stop_reason == "cancelled" {
@@ -2189,10 +2219,188 @@ impl TurnTrack {
             markdown_part: None,
             reasoning_part: None,
             had_text: false,
+            iui_filter: IuiMarkdownFilter::default(),
             tools: HashMap::new(),
             last_error: None,
         }
     }
+}
+
+#[derive(Debug, Clone, Default)]
+enum IuiFilterMode {
+    #[default]
+    Normal,
+    InIuiFence {
+        fence_char: char,
+        fence_len: usize,
+    },
+    InOtherFence {
+        fence_char: char,
+        fence_len: usize,
+    },
+}
+
+/// Incremental Markdown filter for the Agents window (spec §8.6).
+/// Holds back at most one line (and zero characters on ordinary prose lines once
+/// the first non-whitespace, non-`>` byte cannot start a CommonMark fence) until
+/// it knows whether the line opens an `iui` fence.
+#[derive(Debug, Clone, Default)]
+struct IuiMarkdownFilter {
+    mode: IuiFilterMode,
+    line_buf: String,
+    passthrough_line: bool,
+}
+
+impl IuiMarkdownFilter {
+    fn push(&mut self, chunk: &str) -> String {
+        let mut out = String::new();
+        for ch in chunk.chars() {
+            if self.passthrough_line {
+                out.push(ch);
+                if ch == '\n' {
+                    self.passthrough_line = false;
+                }
+                continue;
+            }
+            if ch == '\n' {
+                let line = std::mem::take(&mut self.line_buf);
+                self.finish_line(&line, "\n", &mut out);
+                continue;
+            }
+            self.line_buf.push(ch);
+            match self.mode {
+                IuiFilterMode::Normal => {
+                    let rest = strip_fence_prefix(&self.line_buf);
+                    if !rest.is_empty() {
+                        let first = rest.as_bytes()[0];
+                        if (first != b'`' && first != b'~')
+                            || (self.line_buf.len() > 256
+                                && parse_opening_fence(rest)
+                                    .is_none_or(|(_, _, lang)| lang != "iui"))
+                        {
+                            out.push_str(&self.line_buf);
+                            self.line_buf.clear();
+                            self.passthrough_line = true;
+                        }
+                    }
+                }
+                IuiFilterMode::InOtherFence { fence_char, .. } => {
+                    let rest = strip_fence_prefix(&self.line_buf);
+                    if !rest.is_empty() && rest.as_bytes()[0] != fence_char as u8 {
+                        out.push_str(&self.line_buf);
+                        self.line_buf.clear();
+                        self.passthrough_line = true;
+                    }
+                }
+                IuiFilterMode::InIuiFence { .. } => {
+                    // Never emit body lines; cap pathological single-line buffer so memory stays bounded.
+                    if self.line_buf.len() > 4096 {
+                        self.line_buf.clear();
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    fn finish(&mut self) -> String {
+        let mut out = String::new();
+        self.passthrough_line = false;
+        let line = std::mem::take(&mut self.line_buf);
+        if !line.is_empty() {
+            self.finish_line(&line, "", &mut out);
+        }
+        self.mode = IuiFilterMode::Normal;
+        out
+    }
+
+    fn finish_line(&mut self, line: &str, eol: &str, out: &mut String) {
+        let (content, cr) = match line.strip_suffix('\r') {
+            Some(stripped) => (stripped, "\r"),
+            None => (line, ""),
+        };
+        let prefix_len = content.len() - strip_fence_prefix(content).len();
+        let prefix = &content[..prefix_len];
+        let rest = &content[prefix_len..];
+
+        match self.mode {
+            IuiFilterMode::Normal => {
+                if let Some((fence_char, fence_len, lang)) = parse_opening_fence(rest) {
+                    if lang == "iui" {
+                        self.mode = IuiFilterMode::InIuiFence {
+                            fence_char,
+                            fence_len,
+                        };
+                        out.push_str(prefix);
+                        out.push_str(IUI_FALLBACK_LINE);
+                        out.push_str(cr);
+                        out.push_str(eol);
+                        return;
+                    }
+                    self.mode = IuiFilterMode::InOtherFence {
+                        fence_char,
+                        fence_len,
+                    };
+                }
+                out.push_str(line);
+                out.push_str(eol);
+            }
+            IuiFilterMode::InIuiFence {
+                fence_char,
+                fence_len,
+            } => {
+                if is_closing_fence(rest, fence_char, fence_len) {
+                    self.mode = IuiFilterMode::Normal;
+                }
+            }
+            IuiFilterMode::InOtherFence {
+                fence_char,
+                fence_len,
+            } => {
+                if is_closing_fence(rest, fence_char, fence_len) {
+                    self.mode = IuiFilterMode::Normal;
+                }
+                out.push_str(line);
+                out.push_str(eol);
+            }
+        }
+    }
+}
+
+fn strip_fence_prefix(s: &str) -> &str {
+    s.trim_start_matches([' ', '\t', '>'])
+}
+
+fn parse_opening_fence(rest: &str) -> Option<(char, usize, &str)> {
+    let first = rest.as_bytes().first().copied()?;
+    if first != b'`' && first != b'~' {
+        return None;
+    }
+    let fence_len = rest.bytes().take_while(|&b| b == first).count();
+    if fence_len < 3 {
+        return None;
+    }
+    let after = &rest[fence_len..];
+    if first == b'`' && after.contains('`') {
+        return None;
+    }
+    let lang = after.split_whitespace().next().unwrap_or("");
+    Some((first as char, fence_len, lang))
+}
+
+fn is_closing_fence(rest: &str, fence_char: char, fence_len: usize) -> bool {
+    let count = rest.chars().take_while(|&c| c == fence_char).count();
+    if count < fence_len {
+        return false;
+    }
+    rest[count..].chars().all(|c| c == ' ' || c == '\t')
+}
+
+fn filter_iui_markdown(markdown: &str) -> String {
+    let mut filter = IuiMarkdownFilter::default();
+    let mut out = filter.push(markdown);
+    out.push_str(&filter.finish());
+    out
 }
 
 /// The daemon decision string for a client's answer (`zycode/approval/respond`).
@@ -2373,7 +2581,11 @@ fn completed_turn_json(user: &CommittedMessage, answers: &[CommittedMessage]) ->
             parts.push(json!({ "kind": "reasoning", "id": format!("{}-rs-{i}", user.id), "content": thinking }));
         }
         if !a.text.is_empty() {
-            parts.push(json!({ "kind": "markdown", "id": format!("{}-md-{i}", user.id), "content": a.text }));
+            parts.push(json!({
+                "kind": "markdown",
+                "id": format!("{}-md-{i}", user.id),
+                "content": filter_iui_markdown(&a.text),
+            }));
         }
     }
     let duration = answers
@@ -4163,6 +4375,115 @@ mod tests {
                 text: "hi".into(),
                 model: None
             }
+        );
+    }
+
+    fn turn_markdown(h: &Harness) -> String {
+        let parts =
+            h.p.chat
+                .active_turn
+                .as_ref()
+                .map(|t| t.response_parts.as_slice())
+                .or_else(|| h.p.chat.turns.last().map(|t| t.response_parts.as_slice()))
+                .expect("turn exists");
+        parts
+            .iter()
+            .filter_map(|part| match part {
+                ResponsePart::Markdown(m) => Some(m.content.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join("")
+    }
+
+    #[test]
+    fn streams_iui_fence_as_fallback_line_holding_at_most_one_line() {
+        let full = "Before.\n\n```iui\nconst [n, setN] = useState(3)\n<Card><Text>{n}</Text></Card>\n```\n\nAfter.";
+        let expected = "Before.\n\nInteractive view (open this chat in VS Code)\n\nAfter.";
+
+        // Stream 1 byte/char at a time to test incremental buffering.
+        let mut h = Harness::new(snapshot(json!({})));
+        h.event(committed("u1", "user", "Sizing please"));
+
+        let mut saw_prose_before_newline = false;
+        for ch in full.chars() {
+            let mut s = String::new();
+            s.push(ch);
+            h.event(json!({ "type": "text_delta", "delta": s }));
+            if ch == 'r' && !saw_prose_before_newline && turn_markdown(&h).starts_with("Befor") {
+                saw_prose_before_newline = true;
+            }
+        }
+        assert!(
+            saw_prose_before_newline,
+            "normal prose line must stream without waiting for newline"
+        );
+        h.event(json!({ "type": "turn_finished", "stop_reason": "end_turn" }));
+        assert_eq!(turn_markdown(&h), expected);
+
+        // Committed history (from_snapshot) produces the exact same Markdown.
+        let rebuilt = SessionProjection::from_snapshot(
+            &snapshot(json!({
+                "committed_messages": [
+                    { "id": "u1", "role": "user", "text": "Sizing please", "timestamp_ms": T0 },
+                    { "id": "a1", "role": "assistant", "text": full, "timestamp_ms": T0 + 10 },
+                ],
+            })),
+            None,
+            T0 + 10,
+        );
+        let md: String = rebuilt
+            .chat
+            .turns
+            .last()
+            .unwrap()
+            .response_parts
+            .iter()
+            .filter_map(|part| match part {
+                ResponsePart::Markdown(m) => Some(m.content.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join("");
+        assert_eq!(md, expected);
+    }
+
+    #[test]
+    fn keeps_nested_iui_in_outer_fence_and_other_fences_and_user_messages() {
+        let mut h = Harness::new(snapshot(json!({})));
+        let user_msg = "```iui\n<Card><Text>user</Text></Card>\n```";
+        h.event(committed("u1", "user", user_msg));
+        let assistant = concat!(
+            "````md\n```iui\n<Text>example</Text>\n```\n````\n",
+            "```iui2\n<Text>v2</Text>\n```\n",
+            "```intelligent-ui\n<Text>old</Text>\n```\n",
+            "> ```iui\n> <Text>quoted</Text>\n> ```\n",
+        );
+        h.event(json!({ "type": "text_delta", "delta": assistant }));
+        h.event(json!({ "type": "turn_finished", "stop_reason": "end_turn" }));
+        assert_eq!(h.p.chat.turns.last().unwrap().message.text, user_msg);
+        assert_eq!(
+            turn_markdown(&h),
+            concat!(
+                "````md\n```iui\n<Text>example</Text>\n```\n````\n",
+                "```iui2\n<Text>v2</Text>\n```\n",
+                "```intelligent-ui\n<Text>old</Text>\n```\n",
+                "> Interactive view (open this chat in VS Code)\n",
+            )
+        );
+    }
+
+    #[test]
+    fn stopped_turn_with_unclosed_iui_fence_emits_only_fallback_line() {
+        let mut h = Harness::new(snapshot(json!({})));
+        h.event(committed("u1", "user", "go"));
+        for chunk in ["Intro\n", "```i", "ui\nconst x = 1\n<Card><Tex"] {
+            h.event(json!({ "type": "text_delta", "delta": chunk }));
+        }
+        h.event(json!({ "type": "turn_finished", "stop_reason": "end_turn" }));
+        assert_eq!(
+            turn_markdown(&h),
+            "Intro\nInteractive view (open this chat in VS Code)\n"
         );
     }
 }
