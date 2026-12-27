@@ -7,6 +7,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.11.0] - 2026-12-27
+
+This is a minor release. You can work with the sessions of another computer (`zypi attach --remote`). The agent can keep a note for later sessions after you agree. The desktop app runs the Rust agent `pi-rust` by default. This release also closes a way in which a session could run commands with no question in a folder that you do not trust.
+
+### Highlights
+
+- **Security: a folder without trust does not get `always-approve`.** With `permission = "always-approve"` in `agent.toml`, a session that the daemon opened with no permission mode ran each command with no question, also in a folder that you do not trust. 1.10.0 has this problem. Now such a session asks, and a line in the chat says why.
+- **`zypi attach --remote`, off by default.** Pair two computers one time, then work with the sessions of the other computer over Tailscale, WireGuard or your local network. The connection is encrypted. When the network goes away, the session goes on and `zypi` connects again. **There was no independent security audit.** Guide: [`docs/REMOTE-ACCESS.md`](https://github.com/zy1233/zycode/blob/main/docs/REMOTE-ACCESS.md).
+- **Notes for later sessions.** `/remember <text>` writes a note to `AGENTS.md`, and the agent can propose one. It writes nothing before you say yes. With `[memory] search_sessions = true`, the agent can also search your earlier sessions of the same project (off by default).
+- **The desktop app runs on `pi-rust`.** See "Before you update" if you use workflows, code mode, computer use or Python extensions.
+- **MCP Apps, off by default.** The desktop app and VS Code can show the page that an MCP server has for a tool. Guide: [`docs/MCP-APPS.md`](https://github.com/zy1233/zycode/blob/main/docs/MCP-APPS.md).
+- **Interactive views, off by default.** With `[intelligent_ui] enabled = true`, the agent can put a small view with sliders and tabs in an answer. VS Code and the desktop app draw it, and `zypi` shows it as text.
+- **Smaller requests.** The tools of `/goal` and `web_search` go to the model only when you can use them. For a session with neither, the system prompt and the tools are 13% (`pi-python`) and 19% (`pi-rust`) smaller.
+- **Easier to read text** in the desktop app and the VS Code chat, and **Ateve** as a search provider.
+
+### Before you update
+
+- **Update `zypi`, the desktop app and the VS Code extension together.** They can share one `zycode-daemon`. `zypi attach` does not replace a daemon that runs: stop the old one first with `zycode-agent daemon stop`.
+- **Desktop app:** `pi-rust` has no `workflow`, no `codemode`, no computer use and no Python extensions. If you need them, set `engine = "python"` in `[agent]` of `agent.toml`. Your chats open in both engines.
+- **`web_search` needs a key when the session opens:** `BRAVE_API_KEY`, `TAVILY_API_KEY`, `SEARXNG_URL` or `ATEVE_API_KEY`. Without one, the model does not have the tool.
+- **A session that a remote client opens** does not take `always-approve` from `agent.toml`, unless `[daemon] remote_always_approve` is on. It asks.
+
+### Not verified
+
+- **Remote access** between two real computers, in a real Tailscale network, and on macOS and Windows. The tests used two networks on one Linux machine.
+- **The new features with a real model:** interactive views, `/remember`, and the search in earlier sessions. The tests use scripted models.
+- **The new features on a real screen:** the views and the notes in VS Code and the desktop app, and the pages of MCP Apps on macOS and Windows.
+- **The update of the desktop app from 1.10.0 to this release.**
+
+The VS Code extension 1.30.0 bundles agent 1.10.0. The extension 1.32.0 bundles agent 1.11.0; it is published after this release, when the agent archives exist (`docs/RELEASING.md`, step 4).
+
+The sections below have the technical details of each change.
+
 ### Added
 
 - **Ateve Search provider for `web_search` (`pi-web-access` and `zycode-web`)**: `web_search` now supports `provider="ateve"` and auto-detects `ATEVE_API_KEY` after `BRAVE_API_KEY`, `TAVILY_API_KEY`, and `SEARXNG_URL` in both the Python and Rust engines. **Tests:** `packages/pi-web-access/tests/test_ateve.py`, `crates/zycode-web/src/search/tests.rs`, and shared conformance vectors in `tests/conformance/web_access/vectors.json` (`test_web_access_conformance.py` and `crates/zycode-web/tests/conformance.rs`).

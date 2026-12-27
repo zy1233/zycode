@@ -1,8 +1,8 @@
 # Changelog
 
-## Unreleased
+## 1.32.0 (unreleased)
 
-For the first release that bundles an agent after 1.10.0. The version in `package.json` changes in that release.
+Stable release. It follows 1.30.0 and bundles agent 1.11.0 and `zycode-daemon` 1.11.0 (1.30.0 had 1.10.0 of both), and for the first time `pi-rust` 1.11.0. The workflow pins the agent of the release `v1.11.0` when it packages (`docs/RELEASING.md`, step 4). A user of 1.30.0 gets it as an update.
 
 ### New
 
@@ -12,6 +12,7 @@ For the first release that bundles an agent after 1.10.0. The version in `packag
 
 ### Changed
 
+- **Bundles `zycode-agent` 1.11.0, `zycode-daemon` 1.11.0 and `pi-rust` 1.11.0** for `linux-x64`, `linux-arm64`, `darwin-arm64`, `darwin-x64`, and `win32-x64` (was 1.10.0, with no `pi-rust`). In a folder without trust, a session of the Agents window does not take `always-approve` from `agent.toml` any more: it asks. The full list of agent and daemon changes is in the [CHANGELOG of the repository](https://github.com/zy1233/zycode/blob/main/CHANGELOG.md).
 - **Easier to read text in the chat**: (1) small text has two sizes, 12px and 11px at the 13px of VS Code, in place of 11 sizes from 9.75px to 12.35px. Both follow the font size of VS Code, and a small text in a small text does not get smaller again. (2) In a wide view, running text is at most 65 characters of the font wide (about 40 Chinese characters). Code, tables and interactive views use the whole width. (3) A heading breaks into lines of similar length, and a finished paragraph does not end in a line with one word. An answer that still grows does not look ahead in its last two blocks, so its lines do not jump. (4) Inter Medium and Inter SemiBold ship with the extension. Before, medium text looked regular and semibold text looked bold. **Tests:** `test/chat-css.test.ts`, `test/packaging.test.ts` and 3 in `test/webview.test.ts` (headless Chrome). **Not verified:** VS Code itself, macOS and Windows.
 
 ### Fixed
