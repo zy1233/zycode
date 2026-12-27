@@ -52,11 +52,11 @@ A check of the chain with one attempt for each task. It does not compare the pro
 
 | Program | Counted | Passed | Requests | Input | Cached | Output | Requests without a token count | Own input count | Cost, $ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| zycode | 6 | 6 | 107 | 2,262,497 | 95% | 95,194 | 0 | 2,262,497 | 0.0456 |
-| pi | 6 | 6 | 115 | 2,427,221 | 91% | 88,041 | 0 | 2,427,221 | 0.0497 |
-| mcode | 6 | 6 | 114 | 4,281,500 | 95% | 142,187 | 0 | not known | 0.0730 |
+| zycode | 7 | 7 | 114 | 2,313,841 | 95% | 97,549 | 0 | 2,313,841 | 0.0470 |
+| pi | 7 | 7 | 128 | 2,586,020 | 91% | 93,475 | 0 | 2,586,020 | 0.0534 |
+| mcode | 7 | 7 | 121 | 4,414,170 | 95% | 144,754 | 0 | not known | 0.0746 |
 
-Spent in all: $0.1685 of $2.5, with the checks and the runs that do not count.
+Spent in all: $0.1752 of $2.5, with the checks and the runs that do not count.
 
 | Task | Program | Counted | Pass | Requests | Failed | Input | Output | Cost, $ | Time, s | Note |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -78,6 +78,9 @@ Spent in all: $0.1685 of $2.5, with the checks and the runs that do not count.
 | fix-code-vulnerability | zycode | yes | True | 28 | 0 | 425,518 | 9,476 | 0.0055 | 53.4 |  |
 | fix-code-vulnerability | pi | yes | True | 12 | 0 | 122,854 | 2,498 | 0.0021 | 17.6 |  |
 | fix-code-vulnerability | mcode | yes | True | 14 | 0 | 367,572 | 6,683 | 0.0045 | 44.7 |  |
+| fix-git | zycode | yes | True | 7 | 0 | 51,344 | 2,355 | 0.0014 | 13.6 |  |
+| fix-git | pi | yes | True | 13 | 0 | 158,799 | 5,434 | 0.0037 | 25.0 |  |
+| fix-git | mcode | yes | True | 7 | 0 | 132,670 | 2,567 | 0.0016 | 26.6 |  |
 
 To look at, before a pass counts (a mark is no verdict):
 
