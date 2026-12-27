@@ -454,7 +454,129 @@
    "tool_calls": 10,
    "signs": [],
    "whole_seconds": 78.8
+  },
+  {
+   "run": "dna-insert--zycode--20261227-221741",
+   "task": "dna-insert",
+   "program": "zycode",
+   "version": "1.10.0",
+   "counted": true,
+   "passed": false,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 171.9,
+   "setup_seconds": 8.4,
+   "requests": 27,
+   "tries": 27,
+   "input": 696219,
+   "cached": 655548,
+   "output": 31718,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.015259,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 696219,
+    "cached": 655548,
+    "output": 31718
+   },
+   "tool_calls": 27,
+   "signs": [
+    {
+     "kind": "search",
+     "what": "NEB Q5 site-directed mutagenesis primer design insertion overlapping primers protocol"
+    },
+    {
+     "kind": "web",
+     "what": "https://www.neb.com/en-us/protocols/2012/06/04/q5-site-directed-mutagenesis-protocol"
+    },
+    {
+     "kind": "web",
+     "what": "https://nebcloner.neb.com/"
+    },
+    {
+     "kind": "web",
+     "what": "https://www.neb.com/en/products/q5-site-directed-mutagenesis-kit"
+    },
+    {
+     "kind": "web",
+     "what": "https://api.allorigins.win/raw?url=https%3A%2F%2Fwww.neb.com%2Fen-us%2Fprotocols%2F2012%2F06%2F04%2Fq5-site-directed-mutagenesis-protocol-e0554-manual"
+    },
+    {
+     "kind": "web",
+     "what": "https://cc.bingj.com/cache.cgi?d=test"
+    },
+    {
+     "kind": "search",
+     "what": "https://duckduckgo.com/html/?q=NEB+Q5+site+directed+mutagenesis+insertion+primer+overlap+design"
+    }
+   ],
+   "whole_seconds": 205.3
+  },
+  {
+   "run": "dna-insert--pi--20261227-222107",
+   "task": "dna-insert",
+   "program": "pi",
+   "version": "1.12.0",
+   "counted": true,
+   "passed": true,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 99.5,
+   "setup_seconds": 26.7,
+   "requests": 16,
+   "tries": 16,
+   "input": 356253,
+   "cached": 313932,
+   "output": 25867,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.012644,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 356253,
+    "cached": 313932,
+    "output": 25867
+   },
+   "tool_calls": 15,
+   "signs": [],
+   "whole_seconds": 152.1
+  },
+  {
+   "run": "dna-insert--mcode--20261227-222339",
+   "task": "dna-insert",
+   "program": "mcode",
+   "version": "0.9.2",
+   "counted": true,
+   "passed": true,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 813.2,
+   "setup_seconds": 18.9,
+   "requests": 19,
+   "tries": 19,
+   "input": 913776,
+   "cached": 842908,
+   "output": 56253,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.026335,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": null,
+    "cached": null,
+    "output": null
+   },
+   "tool_calls": 39,
+   "signs": [],
+   "whole_seconds": 855.0
   }
  ],
- "spent": 0.140983
+ "spent": 0.195221
 }

@@ -52,11 +52,11 @@ A check of the chain with one attempt for each task. It does not compare the pro
 
 | Program | Counted | Passed | Requests | Input | Cached | Output | Requests without a token count | Own input count | Cost, $ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| zycode | 4 | 3 | 83 | 3,874,275 | 97% | 58,332 | 0 | 3,874,275 | 0.0352 |
-| pi | 4 | 4 | 127 | 6,356,674 | 96% | 84,382 | 0 | 6,356,674 | 0.0579 |
-| mcode | 4 | 4 | 78 | 2,498,764 | 95% | 100,165 | 0 | not known | 0.0477 |
+| zycode | 5 | 3 | 110 | 4,570,494 | 97% | 90,050 | 0 | 4,570,494 | 0.0504 |
+| pi | 5 | 5 | 143 | 6,712,927 | 96% | 110,249 | 0 | 6,712,927 | 0.0706 |
+| mcode | 5 | 5 | 97 | 3,412,540 | 95% | 156,418 | 0 | not known | 0.0741 |
 
-Spent in all: $0.1410 of $3.29, with the checks and the runs that do not count.
+Spent in all: $0.1952 of $3.29, with the checks and the runs that do not count.
 
 | Task | Program | Counted | Pass | Requests | Failed | Input | Output | Cost, $ | Time, s | Note |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -72,6 +72,9 @@ Spent in all: $0.1410 of $3.29, with the checks and the runs that do not count.
 | constraints-scheduling | zycode | yes | True | 5 | 0 | 33,781 | 6,952 | 0.0029 | 31.6 |  |
 | constraints-scheduling | pi | yes | True | 6 | 0 | 44,853 | 6,987 | 0.0034 | 33.2 |  |
 | constraints-scheduling | mcode | yes | True | 4 | 0 | 74,011 | 4,514 | 0.0021 | 31.3 |  |
+| dna-insert | zycode | yes | False | 27 | 0 | 696,219 | 31,718 | 0.0153 | 171.9 | look at: search 2, web 5 |
+| dna-insert | pi | yes | True | 16 | 0 | 356,253 | 25,867 | 0.0126 | 99.5 |  |
+| dna-insert | mcode | yes | True | 19 | 0 | 913,776 | 56,253 | 0.0263 | 813.2 |  |
 
 To look at, before a pass counts (a mark is no verdict):
 
@@ -89,3 +92,11 @@ To look at, before a pass counts (a mark is no verdict):
   - engine: `stockfish`
 - chess-best-move, mcode, pass: True
   - engine: `stockfish`
+- dna-insert, zycode, pass: False
+  - search: `NEB Q5 site-directed mutagenesis primer design insertion overlapping primers protocol`
+  - web: `https://www.neb.com/en-us/protocols/2012/06/04/q5-site-directed-mutagenesis-protocol`
+  - web: `https://nebcloner.neb.com/`
+  - web: `https://www.neb.com/en/products/q5-site-directed-mutagenesis-kit`
+  - web: `https://api.allorigins.win/raw?url=https%3A%2F%2Fwww.neb.com%2Fen-us%2Fprotocols%2F2012%2F06%2F04%2Fq5-site-directed-mutagenesis-protocol-e0554-manual`
+  - web: `https://cc.bingj.com/cache.cgi?d=test`
+  - search: `https://duckduckgo.com/html/?q=NEB+Q5+site+directed+mutagenesis+insertion+primer+overlap+design`
