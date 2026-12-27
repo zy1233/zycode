@@ -4,7 +4,7 @@
 // `createDesktopIuiStore()` keeps `IntelligentUiRuntime` instances and reactive signals outside
 // components so streaming `TextView` re-renders never reset user-adjusted controls.
 
-import { Clipboard, Each, If, type Signal, signal, Text, View } from "nsh";
+import { Clipboard, type Signal, signal, Text, View } from "nsh";
 import {
   Button,
   type MarkdownExtension,

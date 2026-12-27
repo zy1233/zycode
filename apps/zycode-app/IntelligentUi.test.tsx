@@ -123,14 +123,15 @@ describe("Intelligent UI (Desktop app)", () => {
     await app.waitUntil(() => !app.shows("id:valid-iui-0-use-values"), { timeout: 5000 });
 
     // A drag goes on after its first step: the slider is not built again while its value changes.
-    // It starts in the middle of the track (about 12 of 1 to 24) and ends near its right end.
+    // The label names the thumb. One step of the pointer is less than one step of the value, so a
+    // drag that ends after the first change stops at 8.
     const flour = () => {
       const text = app.texts().find((t) => /^\d+ g$/.test(t));
       return Number.parseInt(text ?? "", 10) / 122;
     };
     expect(flour()).toBe(7);
-    await app.drag("id:valid-iui-0-slider-0.1-input", { x: 300, y: 0 });
-    await app.waitUntil(() => flour() >= 18, { timeout: 5000 });
+    await app.drag("label:Bagels", { x: 300, y: 0 });
+    await app.waitUntil(() => flour() >= 14, { timeout: 5000 });
     await app.press("label:Reset");
     await app.waitUntil(() => flour() === 7, { timeout: 5000 });
 

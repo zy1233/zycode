@@ -409,6 +409,12 @@ enum InternalErr {
     Parse(IuiError),
 }
 
+impl From<Box<InternalErr>> for InternalErr {
+    fn from(error: Box<InternalErr>) -> Self {
+        *error
+    }
+}
+
 fn parse_err(code: &str, message: impl Into<String>, line: usize) -> InternalErr {
     InternalErr::Parse(IuiError {
         code: code.to_string(),
@@ -3133,12 +3139,14 @@ impl BlockParser {
         }
     }
 
+    // The error is in a box: this function calls itself once for each operator of an expression,
+    // and in a debug build each `?` keeps room for the error in the frame.
     fn check_expr(
         &self,
         expr: &Expr,
         locals: &HashSet<&str>,
         must_be_constant: bool,
-    ) -> Result<StaticKind, InternalErr> {
+    ) -> Result<StaticKind, Box<InternalErr>> {
         match expr {
             Expr::Num(_, _) => Ok(StaticKind::Number),
             Expr::Str(_, _) => Ok(StaticKind::String),
@@ -3146,28 +3154,28 @@ impl BlockParser {
             Expr::Null(_) => Ok(StaticKind::Null),
             Expr::Id(name, line) => {
                 if must_be_constant {
-                    return Err(parse_err(
+                    return Err(Box::new(parse_err(
                         "not-constant",
                         format!("initial state cannot reference \"{name}\""),
                         *line,
-                    ));
+                    )));
                 }
                 if locals.contains(name.as_str()) {
                     return Ok(StaticKind::Any);
                 }
                 let Some(entry) = self.scope.get(name) else {
-                    return Err(parse_err(
+                    return Err(Box::new(parse_err(
                         "unknown-name",
                         format!("unknown name \"{name}\""),
                         *line,
-                    ));
+                    )));
                 };
                 if entry.kind == ScopeKind::Setter {
-                    return Err(parse_err(
+                    return Err(Box::new(parse_err(
                         "unknown-name",
                         format!("unknown name \"{name}\""),
                         *line,
-                    ));
+                    )));
                 }
                 Ok(entry.ty)
             }
@@ -3275,23 +3283,7 @@ fn eval_expr(expr: &Expr, env: &HashMap<String, Val>, budget: &mut EvalBudget) -
         Expr::Arr(items, _) => Val::List(Arc::new(
             items.iter().map(|i| eval_expr(i, env, budget)).collect(),
         )),
-        Expr::Tpl(quasis, exprs, _) => {
-            let mut out = quasis.first().cloned().unwrap_or_default();
-            if char_len(&out) > MAX_TEXT_CHARS {
-                return Val::Na;
-            }
-            for (idx, e) in exprs.iter().enumerate() {
-                let piece = eval_expr(e, env, budget).format_value();
-                out.push_str(&piece);
-                if let Some(q) = quasis.get(idx + 1) {
-                    out.push_str(q);
-                }
-                if char_len(&out) > MAX_TEXT_CHARS {
-                    return Val::Na;
-                }
-            }
-            Val::Str(out)
-        }
+        Expr::Tpl(quasis, exprs, _) => template_value(quasis, exprs, env, budget),
         Expr::Unary(op, arg, _) => {
             let v = eval_expr(arg, env, budget);
             if matches!(v, Val::Na) {
@@ -3345,72 +3337,7 @@ fn eval_expr(expr: &Expr, env: &HashMap<String, Val>, budget: &mut EvalBudget) -
             if matches!(l, Val::Na) || matches!(r, Val::Na) {
                 return Val::Na;
             }
-            match *op {
-                "===" => Val::Bool(l.strict_eq(&r)),
-                "!==" => Val::Bool(!l.strict_eq(&r)),
-                "<" | "<=" | ">" | ">=" => match (l, r) {
-                    (Val::Num(a), Val::Num(b)) => Val::Bool(match *op {
-                        "<" => a < b,
-                        "<=" => a <= b,
-                        ">" => a > b,
-                        _ => a >= b,
-                    }),
-                    (Val::Str(a), Val::Str(b)) => Val::Bool(match *op {
-                        "<" => a < b,
-                        "<=" => a <= b,
-                        ">" => a > b,
-                        _ => a >= b,
-                    }),
-                    _ => Val::Na,
-                },
-                "+" => match (l, r) {
-                    (Val::Str(ls), rs) => {
-                        let combined = format!("{ls}{}", rs.format_value());
-                        if char_len(&combined) > MAX_TEXT_CHARS {
-                            Val::Na
-                        } else {
-                            Val::Str(combined)
-                        }
-                    }
-                    (ls, Val::Str(rs)) => {
-                        let combined = format!("{}{rs}", ls.format_value());
-                        if char_len(&combined) > MAX_TEXT_CHARS {
-                            Val::Na
-                        } else {
-                            Val::Str(combined)
-                        }
-                    }
-                    (Val::Num(a), Val::Num(b)) => {
-                        let res = a + b;
-                        if res.is_finite() {
-                            Val::Num(normalize_zero(res))
-                        } else {
-                            Val::Na
-                        }
-                    }
-                    _ => Val::Na,
-                },
-                "-" | "*" | "/" | "%" => {
-                    let (Val::Num(a), Val::Num(b)) = (l, r) else {
-                        return Val::Na;
-                    };
-                    if (*op == "/" || *op == "%") && b == 0.0 {
-                        return Val::Na;
-                    }
-                    let res = match *op {
-                        "-" => a - b,
-                        "*" => a * b,
-                        "/" => a / b,
-                        _ => a % b,
-                    };
-                    if res.is_finite() {
-                        Val::Num(normalize_zero(res))
-                    } else {
-                        Val::Na
-                    }
-                }
-                _ => Val::Na,
-            }
+            apply_binary(op, l, r)
         }
         Expr::Tern(cond, yes, no, _) => {
             if eval_expr(cond, env, budget).is_truthy() {
@@ -3422,22 +3349,7 @@ fn eval_expr(expr: &Expr, env: &HashMap<String, Val>, budget: &mut EvalBudget) -
         Expr::Index(obj, idx, _) => {
             let o = eval_expr(obj, env, budget);
             let i = eval_expr(idx, env, budget);
-            let Val::Num(idx_f) = i else {
-                return Val::Na;
-            };
-            if !idx_f.is_finite() || idx_f.fract() != 0.0 || idx_f < 0.0 {
-                return Val::Na;
-            }
-            let ix = idx_f as usize;
-            match o {
-                Val::List(items) => items.get(ix).cloned().unwrap_or(Val::Na),
-                Val::Str(s) => s
-                    .encode_utf16()
-                    .nth(ix)
-                    .map(|unit| Val::Str(String::from_utf16_lossy(&[unit])))
-                    .unwrap_or(Val::Na),
-                _ => Val::Na,
-            }
+            index_value(o, i)
         }
         Expr::Len(obj, _) => match eval_expr(obj, env, budget) {
             Val::List(items) => Val::Num(items.len() as f64),
@@ -3452,16 +3364,7 @@ fn eval_expr(expr: &Expr, env: &HashMap<String, Val>, budget: &mut EvalBudget) -
                 Some(d_expr) => eval_expr(d_expr, env, budget),
                 None => Val::Num(0.0),
             };
-            let Val::Num(df) = d_val else {
-                return Val::Na;
-            };
-            if !df.is_finite() || df.fract() != 0.0 || !(0.0..=20.0).contains(&df) {
-                return Val::Na;
-            }
-            match format_iui_to_fixed(n, df as u32) {
-                Some(s) => Val::Str(s),
-                None => Val::Na,
-            }
+            fixed_value(n, d_val)
         }
         Expr::ToLocale(obj, _) => {
             let Val::Num(n) = eval_expr(obj, env, budget) else {
@@ -3480,25 +3383,73 @@ fn eval_expr(expr: &Expr, env: &HashMap<String, Val>, budget: &mut EvalBudget) -
                 };
                 vals.push(v);
             }
-            if vals.is_empty() {
+            math_value(mfn, vals)
+        }
+    }
+}
+
+// The parts of `eval_expr` that do not go down the tree. They are functions of their own (and not
+// inlined), because `eval_expr` calls itself once for each operator: its frame must stay small.
+
+#[inline(never)]
+fn apply_binary(op: &str, l: Val, r: Val) -> Val {
+    match op {
+        "===" => Val::Bool(l.strict_eq(&r)),
+        "!==" => Val::Bool(!l.strict_eq(&r)),
+        "<" | "<=" | ">" | ">=" => match (l, r) {
+            (Val::Num(a), Val::Num(b)) => Val::Bool(match op {
+                "<" => a < b,
+                "<=" => a <= b,
+                ">" => a > b,
+                _ => a >= b,
+            }),
+            (Val::Str(a), Val::Str(b)) => Val::Bool(match op {
+                "<" => a < b,
+                "<=" => a <= b,
+                ">" => a > b,
+                _ => a >= b,
+            }),
+            _ => Val::Na,
+        },
+        "+" => match (l, r) {
+            (Val::Str(ls), rs) => {
+                let combined = format!("{ls}{}", rs.format_value());
+                if char_len(&combined) > MAX_TEXT_CHARS {
+                    Val::Na
+                } else {
+                    Val::Str(combined)
+                }
+            }
+            (ls, Val::Str(rs)) => {
+                let combined = format!("{}{rs}", ls.format_value());
+                if char_len(&combined) > MAX_TEXT_CHARS {
+                    Val::Na
+                } else {
+                    Val::Str(combined)
+                }
+            }
+            (Val::Num(a), Val::Num(b)) => {
+                let res = a + b;
+                if res.is_finite() {
+                    Val::Num(normalize_zero(res))
+                } else {
+                    Val::Na
+                }
+            }
+            _ => Val::Na,
+        },
+        "-" | "*" | "/" | "%" => {
+            let (Val::Num(a), Val::Num(b)) = (l, r) else {
+                return Val::Na;
+            };
+            if (op == "/" || op == "%") && b == 0.0 {
                 return Val::Na;
             }
-            let res = match mfn {
-                MathFn::Round => js_math_round(vals[0]),
-                MathFn::Floor => vals[0].floor(),
-                MathFn::Ceil => vals[0].ceil(),
-                MathFn::Abs => vals[0].abs(),
-                MathFn::Sqrt => vals[0].sqrt(),
-                MathFn::Pow => {
-                    if vals.len() < 2 {
-                        return Val::Na;
-                    }
-                    vals[0].powf(vals[1])
-                }
-                MathFn::Log2 => vals[0].log2(),
-                MathFn::Log10 => vals[0].log10(),
-                MathFn::Min => vals.into_iter().fold(f64::INFINITY, f64::min),
-                MathFn::Max => vals.into_iter().fold(f64::NEG_INFINITY, f64::max),
+            let res = match op {
+                "-" => a - b,
+                "*" => a * b,
+                "/" => a / b,
+                _ => a % b,
             };
             if res.is_finite() {
                 Val::Num(normalize_zero(res))
@@ -3506,7 +3457,95 @@ fn eval_expr(expr: &Expr, env: &HashMap<String, Val>, budget: &mut EvalBudget) -
                 Val::Na
             }
         }
+        _ => Val::Na,
     }
+}
+
+#[inline(never)]
+fn index_value(o: Val, i: Val) -> Val {
+    let Val::Num(idx_f) = i else {
+        return Val::Na;
+    };
+    if !idx_f.is_finite() || idx_f.fract() != 0.0 || idx_f < 0.0 {
+        return Val::Na;
+    }
+    let ix = idx_f as usize;
+    match o {
+        Val::List(items) => items.get(ix).cloned().unwrap_or(Val::Na),
+        Val::Str(s) => s
+            .encode_utf16()
+            .nth(ix)
+            .map(|unit| Val::Str(String::from_utf16_lossy(&[unit])))
+            .unwrap_or(Val::Na),
+        _ => Val::Na,
+    }
+}
+
+#[inline(never)]
+fn fixed_value(n: f64, digits: Val) -> Val {
+    let Val::Num(df) = digits else {
+        return Val::Na;
+    };
+    if !df.is_finite() || df.fract() != 0.0 || !(0.0..=20.0).contains(&df) {
+        return Val::Na;
+    }
+    match format_iui_to_fixed(n, df as u32) {
+        Some(s) => Val::Str(s),
+        None => Val::Na,
+    }
+}
+
+#[inline(never)]
+fn math_value(mfn: &MathFn, vals: Vec<f64>) -> Val {
+    if vals.is_empty() {
+        return Val::Na;
+    }
+    let res = match mfn {
+        MathFn::Round => js_math_round(vals[0]),
+        MathFn::Floor => vals[0].floor(),
+        MathFn::Ceil => vals[0].ceil(),
+        MathFn::Abs => vals[0].abs(),
+        MathFn::Sqrt => vals[0].sqrt(),
+        MathFn::Pow => {
+            if vals.len() < 2 {
+                return Val::Na;
+            }
+            vals[0].powf(vals[1])
+        }
+        MathFn::Log2 => vals[0].log2(),
+        MathFn::Log10 => vals[0].log10(),
+        MathFn::Min => vals.into_iter().fold(f64::INFINITY, f64::min),
+        MathFn::Max => vals.into_iter().fold(f64::NEG_INFINITY, f64::max),
+    };
+    if res.is_finite() {
+        Val::Num(normalize_zero(res))
+    } else {
+        Val::Na
+    }
+}
+
+#[inline(never)]
+fn template_value(
+    quasis: &[String],
+    exprs: &[Expr],
+    env: &HashMap<String, Val>,
+    budget: &mut EvalBudget,
+) -> Val {
+    let mut out = quasis.first().cloned().unwrap_or_default();
+    if char_len(&out) > MAX_TEXT_CHARS {
+        return Val::Na;
+    }
+    for (idx, e) in exprs.iter().enumerate() {
+        let piece = eval_expr(e, env, budget).format_value();
+        out.push_str(&piece);
+        if let Some(q) = quasis.get(idx + 1) {
+            out.push_str(q);
+        }
+        if char_len(&out) > MAX_TEXT_CHARS {
+            return Val::Na;
+        }
+    }
+    Val::Str(out)
 }
 
 #[derive(Debug, Clone)]
