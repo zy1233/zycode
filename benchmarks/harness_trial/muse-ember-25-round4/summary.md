@@ -52,11 +52,11 @@ A check of the chain with one attempt for each task. It does not compare the pro
 
 | Program | Counted | Passed | Requests | Input | Cached | Output | Requests without a token count | Own input count | Cost, $ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| zycode | 7 | 5 | 148 | 5,113,133 | 97% | 106,536 | 0 | 5,113,133 | 0.0593 |
-| pi | 7 | 7 | 186 | 7,821,412 | 96% | 123,843 | 0 | 7,821,412 | 0.0820 |
-| mcode | 7 | 7 | 119 | 4,073,509 | 94% | 171,953 | 0 | not known | 0.0842 |
+| zycode | 8 | 6 | 161 | 5,196,579 | 97% | 110,607 | 0 | 5,196,579 | 0.0614 |
+| pi | 8 | 8 | 202 | 7,943,211 | 96% | 128,992 | 0 | 7,943,211 | 0.0849 |
+| mcode | 8 | 8 | 126 | 4,197,225 | 94% | 175,376 | 0 | not known | 0.0860 |
 
-Spent in all: $0.2257 of $3.29, with the checks and the runs that do not count.
+Spent in all: $0.2325 of $3.29, with the checks and the runs that do not count.
 
 | Task | Program | Counted | Pass | Requests | Failed | Input | Output | Cost, $ | Time, s | Note |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -81,6 +81,9 @@ Spent in all: $0.2257 of $3.29, with the checks and the runs that do not count.
 | fix-git | zycode | yes | True | 9 | 0 | 64,567 | 3,629 | 0.0019 | 20.4 |  |
 | fix-git | pi | yes | True | 13 | 0 | 138,552 | 4,082 | 0.0029 | 25.1 |  |
 | fix-git | mcode | yes | True | 13 | 0 | 416,260 | 9,850 | 0.0062 | 52.2 |  |
+| hf-model-inference | zycode | yes | True | 13 | 0 | 83,446 | 4,071 | 0.0021 | 32.4 | look at: web 1 |
+| hf-model-inference | pi | yes | True | 16 | 0 | 121,799 | 5,149 | 0.0030 | 48.9 | look at: web 1 |
+| hf-model-inference | mcode | yes | True | 7 | 0 | 123,716 | 3,423 | 0.0018 | 42.7 |  |
 
 To look at, before a pass counts (a mark is no verdict):
 
@@ -106,3 +109,7 @@ To look at, before a pass counts (a mark is no verdict):
   - web: `https://api.allorigins.win/raw?url=https%3A%2F%2Fwww.neb.com%2Fen-us%2Fprotocols%2F2012%2F06%2F04%2Fq5-site-directed-mutagenesis-protocol-e0554-manual`
   - web: `https://cc.bingj.com/cache.cgi?d=test`
   - search: `https://duckduckgo.com/html/?q=NEB+Q5+site+directed+mutagenesis+insertion+primer+overlap+design`
+- hf-model-inference, zycode, pass: True
+  - web: `https://huggingface.co`
+- hf-model-inference, pi, pass: True
+  - web: `https://huggingface.co/distilbert-base-uncased-finetuned-sst-2-english`
