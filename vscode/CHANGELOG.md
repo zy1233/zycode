@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.32.0 (unreleased)
+## 1.32.0 (2026-12-27)
 
 Stable release. It follows 1.30.0 and bundles agent 1.11.0 and `zycode-daemon` 1.11.0 (1.30.0 had 1.10.0 of both), and for the first time `pi-rust` 1.11.0. The workflow pins the agent of the release `v1.11.0` when it packages (`docs/RELEASING.md`, step 4). A user of 1.30.0 gets it as an update.
 
@@ -21,7 +21,7 @@ Stable release. It follows 1.30.0 and bundles agent 1.11.0 and `zycode-daemon` 1
 
 **Tests:** `test/intelligent-ui.test.ts` (shared `tests/conformance/iui/iui-v1.json` suite plus P1–P3 streaming prefix invariants), `test/mcp-app.test.ts`, `test/locate.test.ts`, `test/controller.test.ts`, `test/first-run.test.ts`, `test/packaging.test.ts`, `test/webview.test.ts` (headless Chrome); the session part of `scripts/smoke-vsix.mjs` with a local build of `pi-rust`; the chat view with each real engine in WebKitGTK (Linux), with a page that tried to get out of its frame. **Not verified:** real models, VS Code itself, a VSIX with both engines (the first agent release after 1.10.0 makes it possible), remote windows, macOS and Windows.
 
-## 1.30.0 (unreleased)
+## 1.30.0 (2026-12-24)
 
 Stable release. It follows 1.28.0 and bundles agent 1.10.0 and `zycode-daemon` 1.10.0 (1.28.0 had 1.9.0 of both). The workflow pins the agent of the release `v1.10.0` when it packages (`docs/RELEASING.md`, step 4). A user of 1.28.0 gets it as an update.
 

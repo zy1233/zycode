@@ -1,6 +1,6 @@
 # A stream that sends nothing for a long time: investigation record
 
-Date: 2026-12-10. Status: built and tested, in a pull request (nothing is released). The agent change needs a release of the agent (1.5.0 is assumed, see section 7). The extension change needs a release of the extension.
+Date: 2026-12-10. Status: released. The agent change is in 1.5.0, and the extension change is in the extension 1.20.0 (both 2026-12-10).
 
 ## 1. Question
 

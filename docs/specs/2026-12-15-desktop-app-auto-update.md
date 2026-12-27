@@ -1,6 +1,6 @@
 # 桌面应用的自动升级（Windows、Linux 与 macOS）
 
-> **状态**（2026-12-15）：代码已写，没有发布。应用、daemon、CI 的代码和测试在本分支。用户已生成密钥，公钥已写进 `nsh.json` 的 `"updater"`，所以从包含这一改动的版本起，应用检查更新，CI 生成更新包。发布时还要有 GitHub secret `NSH_UPDATER_KEY`（§4.2）；没有它，那一版没有更新。  
+> **状态**（2026-12-27）：已在 1.7.0 发布（2026-12-18）。1.11.0 的 GitHub Release 有 `latest.json` 与 `latest.json.sig`；在真实电脑上从 1.10.0 升级到 1.11.0 还没有检查。用户已生成密钥，公钥已写进 `nsh.json` 的 `"updater"`，所以从 1.7.0 起，应用检查更新，CI 生成更新包。发布时还要有 GitHub secret `NSH_UPDATER_KEY`（§4.2）；没有它，那一版没有更新。  
 > **范围**：`apps/zycode-app`（桌面应用）和它带的 `zycode-daemon`、`zycode-agent`。不含 `zypi`、VS Code 插件和 `pi-rust`。  
 > **上级文档**：[路线图](2026-11-25-zycode-refactor-and-roadmap.md) Phase 1 正式交付第 4 项「分发与签名基建」，§7 D7。
 
