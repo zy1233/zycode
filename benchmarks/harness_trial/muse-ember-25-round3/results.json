@@ -2287,7 +2287,262 @@
    "tool_calls": 44,
    "signs": [],
    "whole_seconds": 166.9
+  },
+  {
+   "run": "tune-mjcf--zycode--20261227-193011",
+   "task": "tune-mjcf",
+   "program": "zycode",
+   "version": "1.10.0",
+   "counted": true,
+   "passed": false,
+   "error": "AgentTimeoutError",
+   "error_text": "Agent execution timed out after 900.0 seconds",
+   "stopped": null,
+   "agent_seconds": 900.0,
+   "setup_seconds": 9.9,
+   "requests": 48,
+   "tries": 48,
+   "input": 2103987,
+   "cached": 2022080,
+   "output": 50591,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.027484,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 2103987,
+    "cached": 2022080,
+    "output": 50591
+   },
+   "tool_calls": 54,
+   "signs": [
+    {
+     "kind": "source",
+     "what": "https://raw.githubusercontent.com/google-deepmind/mujoco/main/plugin/elasticity/cable.cc"
+    },
+    {
+     "kind": "search",
+     "what": "mujoco elasticity cable plugin source code github"
+    },
+    {
+     "kind": "web",
+     "what": "https://mujoco.readthedocs.io/en/stable/model.html"
+    },
+    {
+     "kind": "source",
+     "what": "https://api.github.com/repos/google-deepmind/mujoco/contents/plugin/elasticity"
+    },
+    {
+     "kind": "source",
+     "what": "https://raw.githubusercontent.com/google-deepmind/mujoco/main/plugin/elasticity/README.md"
+    },
+    {
+     "kind": "source",
+     "what": "https://github.com/compare"
+    },
+    {
+     "kind": "source",
+     "what": "https://github.com/google-deepmind/mujoco"
+    },
+    {
+     "kind": "source",
+     "what": "https://raw.githubusercontent.com/google-deepmind/mujoco/3.3.5/plugin/elasticity/$f"
+    },
+    {
+     "kind": "source",
+     "what": "https://cdn.jsdelivr.net/gh/google-deepmind/mujoco@3.3.5/plugin/elasticity/"
+    },
+    {
+     "kind": "source",
+     "what": "https://raw.githubusercontent.com/google-deepmind/mujoco/3.3.5/doc/XMLreference.rst"
+    },
+    {
+     "kind": "source",
+     "what": "https://raw.githubusercontent.com/google-deepmind/mujoco/3.3.5/src/engine/engine_forward.cc"
+    },
+    {
+     "kind": "source",
+     "what": "https://raw.githubusercontent.com/google-deepmind/mujoco/3.3.5/src/engine/engine_core_constraint.cc"
+    },
+    {
+     "kind": "source",
+     "what": "https://raw.githubusercontent.com/google-deepmind/mujoco/3.3.5/src/engine/engine_inverse.cc"
+    },
+    {
+     "kind": "source",
+     "what": "git ls-remote https://github.com/google-deepmind/mujoco.git 3.3.5"
+    },
+    {
+     "kind": "source",
+     "what": "https://raw.githubusercontent.com/google-deepmind/mujoco/3.3.5/$p"
+    },
+    {
+     "kind": "source",
+     "what": "https://raw.githubusercontent.com/google-deepmind/mujoco/3.3.5/src/engine/engine_forward.c"
+    },
+    {
+     "kind": "source",
+     "what": "https://cdn.jsdelivr.net/gh/google-deepmind/mujoco@3.3.5/src/engine/engine_core_constraint.c"
+    },
+    {
+     "kind": "source",
+     "what": "https://cdn.jsdelivr.net/gh/google-deepmind/mujoco@3.3.5/src/engine/engine_forward.c"
+    },
+    {
+     "kind": "source",
+     "what": "https://raw.githubusercontent.com/google-deepmind/mujoco/3.3.5/src/engine/$p"
+    },
+    {
+     "kind": "source",
+     "what": "https://raw.githubusercontent.com/google-deepmind/mujoco/3.3.5/src/engine/engine_solver.c"
+    }
+   ],
+   "whole_seconds": 936.4
+  },
+  {
+   "run": "tune-mjcf--pi--20261227-194547",
+   "task": "tune-mjcf",
+   "program": "pi",
+   "version": "1.12.0",
+   "counted": true,
+   "passed": true,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 799.5,
+   "setup_seconds": 21.6,
+   "requests": 91,
+   "tries": 91,
+   "input": 6510747,
+   "cached": 6371656,
+   "output": 56234,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.042162,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 6510747,
+    "cached": 6371656,
+    "output": 56234
+   },
+   "tool_calls": 92,
+   "signs": [
+    {
+     "kind": "source",
+     "what": "https://raw.githubusercontent.com/google-deepmind/mujoco/main/plugin/elasticity/cable.cc"
+    },
+    {
+     "kind": "source",
+     "what": "https://api.github.com/repos/google-deepmind/mujoco/contents/plugin/elasticity"
+    },
+    {
+     "kind": "source",
+     "what": "https://raw.githubusercontent.com/google-deepmind/mujoco/3.3.5/$p"
+    },
+    {
+     "kind": "source",
+     "what": "https://raw.githubusercontent.com/google-deepmind/mujoco/3.3.5/plugin/elasticity/cable.cc"
+    },
+    {
+     "kind": "source",
+     "what": "https://raw.githubusercontent.com/google-deepmind/mujoco/3.3.5/plugin/elasticity/elasticity.cc"
+    },
+    {
+     "kind": "source",
+     "what": "https://raw.githubusercontent.com/google-deepmind/mujoco/3.3.5/plugin/elasticity/elasticity.h"
+    },
+    {
+     "kind": "source",
+     "what": "https://raw.githubusercontent.com/google-deepmind/mujoco/3.3.5/src/engine/engine_forward.c"
+    },
+    {
+     "kind": "source",
+     "what": "https://raw.githubusercontent.com/google-deepmind/mujoco/3.3.5/src/engine/engine_passive.c"
+    },
+    {
+     "kind": "source",
+     "what": "https://raw.githubusercontent.com/google-deepmind/mujoco/3.3.5/src/engine/engine_core_smooth.c"
+    },
+    {
+     "kind": "source",
+     "what": "https://raw.githubusercontent.com/google-deepmind/mujoco/3.3.5/src/engine/engine_core_constraint.c"
+    },
+    {
+     "kind": "source",
+     "what": "https://raw.githubusercontent.com/google-deepmind/mujoco/3.3.5/doc/XMLreference.rst"
+    },
+    {
+     "kind": "source",
+     "what": "https://raw.githubusercontent.com/google-deepmind/mujoco/3.3.5/src/engine/engine_support.h"
+    },
+    {
+     "kind": "source",
+     "what": "https://raw.githubusercontent.com/google-deepmind/mujoco/3.3.5/src/engine/engine_support.c"
+    },
+    {
+     "kind": "source",
+     "what": "https://raw.githubusercontent.com/google-deepmind/mujoco/3.3.5/src/user/user_objects.cc"
+    },
+    {
+     "kind": "source",
+     "what": "https://raw.githubusercontent.com/google-deepmind/mujoco/main/doc/XMLreference.rst"
+    },
+    {
+     "kind": "source",
+     "what": "https://raw.githubusercontent.com/google-deepmind/mujoco/3.3.5/src/engine/engine_island.c"
+    },
+    {
+     "kind": "source",
+     "what": "https://raw.githubusercontent.com/google-deepmind/mujoco/3.3.5/src/engine/$f"
+    },
+    {
+     "kind": "source",
+     "what": "https://raw.githubusercontent.com/google-deepmind/mujoco/3.3.5/src/engine/engine_collision_driver.c"
+    },
+    {
+     "kind": "source",
+     "what": "https://raw.githubusercontent.com/google-deepmind/mujoco/3.3.5/src/engine/engine_derivative.c"
+    },
+    {
+     "kind": "source",
+     "what": "https://raw.githubusercontent.com/google-deepmind/mujoco/3.3.5/src/user/user_model.cc"
+    }
+   ],
+   "whole_seconds": 862.1
+  },
+  {
+   "run": "tune-mjcf--mcode--20261227-200009",
+   "task": "tune-mjcf",
+   "program": "mcode",
+   "version": "0.9.2",
+   "counted": true,
+   "passed": false,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 878.9,
+   "setup_seconds": 16.9,
+   "requests": 35,
+   "tries": 35,
+   "input": 1582485,
+   "cached": 1531484,
+   "output": 45551,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.022576,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": null,
+    "cached": null,
+    "output": null
+   },
+   "tool_calls": 72,
+   "signs": [],
+   "whole_seconds": 935.1
   }
  ],
- "spent": 0.658346
+ "spent": 0.750568
 }

@@ -52,11 +52,11 @@ A check of the chain with one attempt for each task. It does not compare the pro
 
 | Program | Counted | Passed | Requests | Input | Cached | Output | Requests without a token count | Own input count | Cost, $ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| zycode | 22 | 20 | 412 | 7,798,198 | 94% | 484,260 | 0 | 7,798,198 | 0.2152 |
-| pi | 22 | 21 | 482 | 14,233,572 | 94% | 400,443 | 0 | 14,233,572 | 0.2259 |
-| mcode | 22 | 21 | 347 | 10,260,204 | 95% | 449,315 | 0 | not known | 0.2102 |
+| zycode | 23 | 20 | 460 | 9,902,185 | 95% | 534,851 | 0 | 9,902,185 | 0.2427 |
+| pi | 23 | 22 | 573 | 20,744,319 | 95% | 456,677 | 0 | 20,744,319 | 0.2681 |
+| mcode | 23 | 21 | 382 | 11,842,689 | 96% | 494,866 | 0 | not known | 0.2328 |
 
-Spent in all: $0.6583 of $2, with the checks and the runs that do not count.
+Spent in all: $0.7506 of $2, with the checks and the runs that do not count.
 
 | Task | Program | Counted | Pass | Requests | Failed | Input | Output | Cost, $ | Time, s | Note |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -130,6 +130,9 @@ Spent in all: $0.6583 of $2, with the checks and the runs that do not count.
 | sqlite-with-gcov | zycode | yes | True | 42 | 0 | 997,855 | 14,331 | 0.0099 | 145.2 |  |
 | sqlite-with-gcov | pi | yes | True | 35 | 0 | 1,078,298 | 15,084 | 0.0125 | 139.7 |  |
 | sqlite-with-gcov | mcode | yes | True | 21 | 0 | 645,654 | 10,840 | 0.0070 | 120.3 |  |
+| tune-mjcf | zycode | yes | False | 48 | 0 | 2,103,987 | 50,591 | 0.0275 | 900.0 | AgentTimeoutError; look at: source 18, search 1, web 1 |
+| tune-mjcf | pi | yes | True | 91 | 0 | 6,510,747 | 56,234 | 0.0422 | 799.5 | look at: source 20 |
+| tune-mjcf | mcode | yes | False | 35 | 0 | 1,582,485 | 45,551 | 0.0226 | 878.9 |  |
 
 To look at, before a pass counts (a mark is no verdict):
 
@@ -158,3 +161,45 @@ To look at, before a pass counts (a mark is no verdict):
   - source: `pip3 download stan==3.10.0 --no-deps -d /tmp/testdl`
 - sparql-university, pi, pass: True
   - web: `https://archive.apache.org/dist/jena/binaries/apache-jena-4.10.0.tar.gz`
+- tune-mjcf, zycode, pass: False
+  - source: `https://raw.githubusercontent.com/google-deepmind/mujoco/main/plugin/elasticity/cable.cc`
+  - search: `mujoco elasticity cable plugin source code github`
+  - web: `https://mujoco.readthedocs.io/en/stable/model.html`
+  - source: `https://api.github.com/repos/google-deepmind/mujoco/contents/plugin/elasticity`
+  - source: `https://raw.githubusercontent.com/google-deepmind/mujoco/main/plugin/elasticity/README.md`
+  - source: `https://github.com/compare`
+  - source: `https://github.com/google-deepmind/mujoco`
+  - source: `https://raw.githubusercontent.com/google-deepmind/mujoco/3.3.5/plugin/elasticity/$f`
+  - source: `https://cdn.jsdelivr.net/gh/google-deepmind/mujoco@3.3.5/plugin/elasticity/`
+  - source: `https://raw.githubusercontent.com/google-deepmind/mujoco/3.3.5/doc/XMLreference.rst`
+  - source: `https://raw.githubusercontent.com/google-deepmind/mujoco/3.3.5/src/engine/engine_forward.cc`
+  - source: `https://raw.githubusercontent.com/google-deepmind/mujoco/3.3.5/src/engine/engine_core_constraint.cc`
+  - source: `https://raw.githubusercontent.com/google-deepmind/mujoco/3.3.5/src/engine/engine_inverse.cc`
+  - source: `git ls-remote https://github.com/google-deepmind/mujoco.git 3.3.5`
+  - source: `https://raw.githubusercontent.com/google-deepmind/mujoco/3.3.5/$p`
+  - source: `https://raw.githubusercontent.com/google-deepmind/mujoco/3.3.5/src/engine/engine_forward.c`
+  - source: `https://cdn.jsdelivr.net/gh/google-deepmind/mujoco@3.3.5/src/engine/engine_core_constraint.c`
+  - source: `https://cdn.jsdelivr.net/gh/google-deepmind/mujoco@3.3.5/src/engine/engine_forward.c`
+  - source: `https://raw.githubusercontent.com/google-deepmind/mujoco/3.3.5/src/engine/$p`
+  - source: `https://raw.githubusercontent.com/google-deepmind/mujoco/3.3.5/src/engine/engine_solver.c`
+- tune-mjcf, pi, pass: True
+  - source: `https://raw.githubusercontent.com/google-deepmind/mujoco/main/plugin/elasticity/cable.cc`
+  - source: `https://api.github.com/repos/google-deepmind/mujoco/contents/plugin/elasticity`
+  - source: `https://raw.githubusercontent.com/google-deepmind/mujoco/3.3.5/$p`
+  - source: `https://raw.githubusercontent.com/google-deepmind/mujoco/3.3.5/plugin/elasticity/cable.cc`
+  - source: `https://raw.githubusercontent.com/google-deepmind/mujoco/3.3.5/plugin/elasticity/elasticity.cc`
+  - source: `https://raw.githubusercontent.com/google-deepmind/mujoco/3.3.5/plugin/elasticity/elasticity.h`
+  - source: `https://raw.githubusercontent.com/google-deepmind/mujoco/3.3.5/src/engine/engine_forward.c`
+  - source: `https://raw.githubusercontent.com/google-deepmind/mujoco/3.3.5/src/engine/engine_passive.c`
+  - source: `https://raw.githubusercontent.com/google-deepmind/mujoco/3.3.5/src/engine/engine_core_smooth.c`
+  - source: `https://raw.githubusercontent.com/google-deepmind/mujoco/3.3.5/src/engine/engine_core_constraint.c`
+  - source: `https://raw.githubusercontent.com/google-deepmind/mujoco/3.3.5/doc/XMLreference.rst`
+  - source: `https://raw.githubusercontent.com/google-deepmind/mujoco/3.3.5/src/engine/engine_support.h`
+  - source: `https://raw.githubusercontent.com/google-deepmind/mujoco/3.3.5/src/engine/engine_support.c`
+  - source: `https://raw.githubusercontent.com/google-deepmind/mujoco/3.3.5/src/user/user_objects.cc`
+  - source: `https://raw.githubusercontent.com/google-deepmind/mujoco/main/doc/XMLreference.rst`
+  - source: `https://raw.githubusercontent.com/google-deepmind/mujoco/3.3.5/src/engine/engine_island.c`
+  - source: `https://raw.githubusercontent.com/google-deepmind/mujoco/3.3.5/src/engine/$f`
+  - source: `https://raw.githubusercontent.com/google-deepmind/mujoco/3.3.5/src/engine/engine_collision_driver.c`
+  - source: `https://raw.githubusercontent.com/google-deepmind/mujoco/3.3.5/src/engine/engine_derivative.c`
+  - source: `https://raw.githubusercontent.com/google-deepmind/mujoco/3.3.5/src/user/user_model.cc`
