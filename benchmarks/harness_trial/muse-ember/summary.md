@@ -52,11 +52,11 @@ A check of the chain with one attempt for each task. It does not compare the pro
 
 | Program | Counted | Passed | Requests | Input | Cached | Output | Requests without a token count | Own input count | Cost, $ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| zycode | 3 | 3 | 24 | 208,758 | 84% | 16,566 | 0 | 208,758 | 0.0085 |
-| pi | 3 | 3 | 27 | 289,552 | 85% | 15,341 | 0 | 289,552 | 0.0088 |
-| mcode | 3 | 3 | 20 | 417,075 | 86% | 16,012 | 0 | not known | 0.0104 |
+| zycode | 4 | 4 | 46 | 489,840 | 90% | 23,152 | 0 | 489,840 | 0.0125 |
+| pi | 4 | 4 | 46 | 603,010 | 89% | 21,725 | 0 | 603,010 | 0.0135 |
+| mcode | 4 | 4 | 27 | 584,356 | 87% | 19,148 | 0 | not known | 0.0131 |
 
-Spent in all: $0.0284 of $0.5, with the checks and the runs that do not count.
+Spent in all: $0.0398 of $0.5, with the checks and the runs that do not count.
 
 | Task | Program | Counted | Pass | Requests | Failed | Input | Output | Cost, $ | Time, s | Note |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -69,3 +69,11 @@ Spent in all: $0.0284 of $0.5, with the checks and the runs that do not count.
 | constraints-scheduling | zycode | yes | True | 8 | 0 | 60,407 | 10,724 | 0.0044 | 30.3 |  |
 | constraints-scheduling | pi | yes | True | 6 | 0 | 47,261 | 6,173 | 0.0029 | 20.5 |  |
 | constraints-scheduling | mcode | yes | True | 5 | 0 | 92,524 | 5,993 | 0.0029 | 26.8 |  |
+| fix-code-vulnerability | zycode | yes | True | 22 | 0 | 281,082 | 6,586 | 0.0041 | 44.3 | look at: search 1 |
+| fix-code-vulnerability | pi | yes | True | 19 | 0 | 313,458 | 6,384 | 0.0047 | 38.6 |  |
+| fix-code-vulnerability | mcode | yes | True | 7 | 0 | 167,281 | 3,136 | 0.0027 | 26.2 |  |
+
+To look at, before a pass counts (a mark is no verdict):
+
+- fix-code-vulnerability, zycode, pass: True
+  - search: `Bottle _hkey _hval CRLF CWE-93 header injection vulnerability`
