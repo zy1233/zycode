@@ -52,11 +52,11 @@ A check of the chain with one attempt for each task. It does not compare the pro
 
 | Program | Counted | Passed | Requests | Input | Cached | Output | Requests without a token count | Own input count | Cost, $ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| zycode | 3 | 3 | 65 | 1,803,476 | 95% | 68,786 | 0 | 1,803,476 | 0.0336 |
-| pi | 3 | 3 | 138 | 6,502,699 | 96% | 82,045 | 0 | 6,502,699 | 0.0577 |
-| mcode | 3 | 3 | 51 | 1,403,905 | 95% | 51,502 | 0 | not known | 0.0252 |
+| zycode | 4 | 4 | 70 | 1,837,415 | 95% | 74,340 | 0 | 1,837,415 | 0.0360 |
+| pi | 4 | 4 | 143 | 6,535,512 | 96% | 87,030 | 0 | 6,535,512 | 0.0602 |
+| mcode | 4 | 4 | 56 | 1,495,833 | 95% | 56,837 | 0 | not known | 0.0275 |
 
-Spent in all: $0.1170 of $2.13, with the checks and the runs that do not count.
+Spent in all: $0.1242 of $2.13, with the checks and the runs that do not count.
 
 | Task | Program | Counted | Pass | Requests | Failed | Input | Output | Cost, $ | Time, s | Note |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -69,6 +69,9 @@ Spent in all: $0.1170 of $2.13, with the checks and the runs that do not count.
 | code-from-image | zycode | yes | True | 4 | 0 | 20,136 | 1,253 | 0.0007 | 8.1 |  |
 | code-from-image | pi | yes | True | 24 | 0 | 590,487 | 18,174 | 0.0112 | 126.2 |  |
 | code-from-image | mcode | yes | True | 12 | 0 | 238,015 | 5,452 | 0.0030 | 151.8 |  |
+| constraints-scheduling | zycode | yes | True | 5 | 0 | 33,939 | 5,554 | 0.0024 | 18.0 |  |
+| constraints-scheduling | pi | yes | True | 5 | 0 | 32,813 | 4,985 | 0.0025 | 17.5 |  |
+| constraints-scheduling | mcode | yes | True | 5 | 0 | 91,928 | 5,335 | 0.0024 | 29.9 |  |
 
 To look at, before a pass counts (a mark is no verdict):
 
