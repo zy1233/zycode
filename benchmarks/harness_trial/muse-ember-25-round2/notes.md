@@ -52,7 +52,8 @@ zycode 的 `tune-mjcf` 也到了 900 秒超时，但写出的模型文件符合�
 - 与第 1 轮相同：4 核、15 GB 内存，`--parallel 1`，模型 `meta/muse-ember-1.1`，只用 Meta。
 - 最慢的几次：caffe-cifar-10 zycode 1698 秒、large-scale-text-editing pi 1200 秒（超时）、
   rstan-to-pystan mcode 1164 秒、caffe-cifar-10 mcode 902 秒、tune-mjcf zycode 和 mcode 各 900 秒（超时）。
-- mcode 不报告自己的 token 数，所以它的计数只有代理这一个来源。
+- Harbor 记录的 mcode token 数是空的，所以它的计数只有代理这一个来源。mcode 本身有报告 token 数
+  （`turn.completed.usage`），是 Harbor 的适配器没有解析到，见 `../muse-ember-25-findings.md` 第二节。
 - mcode 的工具调用数（1263）是 zycode（605）的两倍多，但请求数三家接近。
 - 原始记录没有提交。
 
