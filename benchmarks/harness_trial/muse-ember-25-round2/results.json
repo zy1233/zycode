@@ -172,7 +172,115 @@
     }
    ],
    "whole_seconds": 945.5
+  },
+  {
+   "run": "chess-best-move--zycode--20261227-090807",
+   "task": "chess-best-move",
+   "program": "zycode",
+   "version": "1.10.0",
+   "counted": true,
+   "passed": true,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 543.5,
+   "setup_seconds": 11.4,
+   "requests": 14,
+   "tries": 14,
+   "input": 116042,
+   "cached": 105816,
+   "output": 20800,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.008207,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 116042,
+    "cached": 105816,
+    "output": 20800
+   },
+   "tool_calls": 13,
+   "signs": [
+    {
+     "kind": "engine",
+     "what": "stockfish"
+    }
+   ],
+   "whole_seconds": 580.4
+  },
+  {
+   "run": "chess-best-move--pi--20261227-091747",
+   "task": "chess-best-move",
+   "program": "pi",
+   "version": "1.12.0",
+   "counted": true,
+   "passed": true,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 134.4,
+   "setup_seconds": 15.1,
+   "requests": 27,
+   "tries": 27,
+   "input": 622416,
+   "cached": 572104,
+   "output": 29071,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.014841,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 622416,
+    "cached": 572104,
+    "output": 29071
+   },
+   "tool_calls": 26,
+   "signs": [
+    {
+     "kind": "engine",
+     "what": "stockfish"
+    }
+   ],
+   "whole_seconds": 173.7
+  },
+  {
+   "run": "chess-best-move--mcode--20261227-092041",
+   "task": "chess-best-move",
+   "program": "mcode",
+   "version": "0.9.2",
+   "counted": true,
+   "passed": true,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 134.7,
+   "setup_seconds": 11.1,
+   "requests": 34,
+   "tries": 34,
+   "input": 1144555,
+   "cached": 1108712,
+   "output": 27693,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.014419,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": null,
+    "cached": null,
+    "output": null
+   },
+   "tool_calls": 65,
+   "signs": [
+    {
+     "kind": "engine",
+     "what": "stockfish"
+    }
+   ],
+   "whole_seconds": 170.3
   }
  ],
- "spent": 0.068543
+ "spent": 0.106011
 }

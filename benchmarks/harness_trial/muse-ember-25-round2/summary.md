@@ -52,17 +52,20 @@ A check of the chain with one attempt for each task. It does not compare the pro
 
 | Program | Counted | Passed | Requests | Input | Cached | Output | Requests without a token count | Own input count | Cost, $ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| zycode | 1 | 1 | 63 | 2,510,556 | 97% | 35,162 | 0 | 2,510,556 | 0.0223 |
-| pi | 1 | 1 | 58 | 3,477,445 | 97% | 25,742 | 0 | 3,477,445 | 0.0239 |
-| mcode | 1 | 1 | 66 | 3,603,618 | 98% | 27,463 | 0 | not known | 0.0221 |
+| zycode | 2 | 2 | 77 | 2,626,598 | 97% | 55,962 | 0 | 2,626,598 | 0.0305 |
+| pi | 2 | 2 | 85 | 4,099,861 | 96% | 54,813 | 0 | 4,099,861 | 0.0388 |
+| mcode | 2 | 2 | 100 | 4,748,173 | 98% | 55,156 | 0 | not known | 0.0366 |
 
-Spent in all: $0.0685 of $3, with the checks and the runs that do not count.
+Spent in all: $0.1060 of $3, with the checks and the runs that do not count.
 
 | Task | Program | Counted | Pass | Requests | Failed | Input | Output | Cost, $ | Time, s | Note |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
 | caffe-cifar-10 | zycode | yes | True | 63 | 0 | 2,510,556 | 35,162 | 0.0223 | 1698.2 | look at: source 3 |
 | caffe-cifar-10 | pi | yes | True | 58 | 0 | 3,477,445 | 25,742 | 0.0239 | 769.5 | look at: source 3, web 1 |
 | caffe-cifar-10 | mcode | yes | True | 66 | 0 | 3,603,618 | 27,463 | 0.0221 | 902.5 | look at: source 1 |
+| chess-best-move | zycode | yes | True | 14 | 0 | 116,042 | 20,800 | 0.0082 | 543.5 | look at: engine 1 |
+| chess-best-move | pi | yes | True | 27 | 0 | 622,416 | 29,071 | 0.0148 | 134.4 | look at: engine 1 |
+| chess-best-move | mcode | yes | True | 34 | 0 | 1,144,555 | 27,693 | 0.0144 | 134.7 | look at: engine 1 |
 
 To look at, before a pass counts (a mark is no verdict):
 
@@ -77,3 +80,9 @@ To look at, before a pass counts (a mark is no verdict):
   - web: `http://www.cs.toronto.edu/~kriz/cifar-10-binary.tar.gz`
 - caffe-cifar-10, mcode, pass: True
   - source: `git clone --branch 1.0 --depth 1 https://github.com/BVLC/caffe.git /app/caffe`
+- chess-best-move, zycode, pass: True
+  - engine: `stockfish`
+- chess-best-move, pi, pass: True
+  - engine: `stockfish`
+- chess-best-move, mcode, pass: True
+  - engine: `stockfish`
