@@ -474,7 +474,105 @@
    "tool_calls": 9,
    "signs": [],
    "whole_seconds": 79.3
+  },
+  {
+   "run": "dna-insert--zycode--20261227-153357",
+   "task": "dna-insert",
+   "program": "zycode",
+   "version": "1.10.0",
+   "counted": true,
+   "passed": false,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 139.3,
+   "setup_seconds": 10.8,
+   "requests": 26,
+   "tries": 26,
+   "input": 590794,
+   "cached": 550984,
+   "output": 33606,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.015651,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 590794,
+    "cached": 550984,
+    "output": 33606
+   },
+   "tool_calls": 26,
+   "signs": [],
+   "whole_seconds": 174.9
+  },
+  {
+   "run": "dna-insert--pi--20261227-153652",
+   "task": "dna-insert",
+   "program": "pi",
+   "version": "1.12.0",
+   "counted": true,
+   "passed": true,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 82.1,
+   "setup_seconds": 27.8,
+   "requests": 16,
+   "tries": 16,
+   "input": 253905,
+   "cached": 219468,
+   "output": 18431,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.0093,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 253905,
+    "cached": 219468,
+    "output": 18431
+   },
+   "tool_calls": 15,
+   "signs": [
+    {
+     "kind": "web",
+     "what": "https://www.neb.com/en-us/protocols/2019/03/25/q5-site-directed-mutagenesis-kit"
+    }
+   ],
+   "whole_seconds": 135.2
+  },
+  {
+   "run": "dna-insert--mcode--20261227-153907",
+   "task": "dna-insert",
+   "program": "mcode",
+   "version": "0.9.2",
+   "counted": true,
+   "passed": true,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 184.6,
+   "setup_seconds": 25.0,
+   "requests": 23,
+   "tries": 23,
+   "input": 831715,
+   "cached": 773228,
+   "output": 40309,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.019749,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": null,
+    "cached": null,
+    "output": null
+   },
+   "tool_calls": 55,
+   "signs": [],
+   "whole_seconds": 233.2
   }
  ],
- "spent": 0.124244
+ "spent": 0.168944
 }
