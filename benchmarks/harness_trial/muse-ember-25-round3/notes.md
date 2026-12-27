@@ -9,3 +9,13 @@
 
 有效的是 26 次运行：前 8 题三家各 1 次，加上 `kv-store-grpc` 的 zycode 和 pi。其余的题没有跑。
 错误文本里的密钥编号已换成 `REMOVED`；除此之外没有改动数据。
+
+## 2026-12-27 16:20 UTC：作废并续跑
+
+用户把 OpenRouter 密钥的每周限额从 $2 提高到 $5（`limit: 5`、`limit_remaining: 2.9996`），所以不等重置就续跑。
+上面 4 次无效运行已在 `results.json` 里改成 `"counted": false`，并写上 `stopped`，脚本会重跑它们。
+`requests.jsonl` 没有改，所以已经花掉的 $0.2034 仍算在本轮花费里。
+`log-summary-date-ranges` 本来就没有结果，不用改。
+
+续跑用同一个模型、服务商、版本、题目和参数（`--parallel 1`）。脚本已更新到 6199a4c7：
+服务商因限额拒绝密钥时（401、402、带 "limit exceeded" 的 403）会停下来，被切断的运行不再算作"未通过"。
