@@ -160,7 +160,115 @@
     }
    ],
    "whole_seconds": 480.9
+  },
+  {
+   "run": "chess-best-move--zycode--20261227-214150",
+   "task": "chess-best-move",
+   "program": "zycode",
+   "version": "1.10.0",
+   "counted": true,
+   "passed": false,
+   "error": "AgentTimeoutError",
+   "error_text": "Agent execution timed out after 900.0 seconds",
+   "stopped": null,
+   "agent_seconds": 900.0,
+   "setup_seconds": 10.1,
+   "requests": 5,
+   "tries": 6,
+   "input": 22663,
+   "cached": 20676,
+   "output": 10778,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.003953,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 22663,
+    "cached": 20676,
+    "output": 10778
+   },
+   "tool_calls": 5,
+   "signs": [
+    {
+     "kind": "engine",
+     "what": "stockfish"
+    }
+   ],
+   "whole_seconds": 934.2
+  },
+  {
+   "run": "chess-best-move--pi--20261227-215724",
+   "task": "chess-best-move",
+   "program": "pi",
+   "version": "1.12.0",
+   "counted": true,
+   "passed": true,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 180.6,
+   "setup_seconds": 16.2,
+   "requests": 25,
+   "tries": 25,
+   "input": 641838,
+   "cached": 591968,
+   "output": 25888,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.013736,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 641838,
+    "cached": 591968,
+    "output": 25888
+   },
+   "tool_calls": 24,
+   "signs": [
+    {
+     "kind": "engine",
+     "what": "stockfish"
+    }
+   ],
+   "whole_seconds": 223.8
+  },
+  {
+   "run": "chess-best-move--mcode--20261227-220108",
+   "task": "chess-best-move",
+   "program": "mcode",
+   "version": "0.9.2",
+   "counted": true,
+   "passed": true,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 202.8,
+   "setup_seconds": 13.8,
+   "requests": 13,
+   "tries": 13,
+   "input": 326568,
+   "cached": 305380,
+   "output": 38387,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.015529,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": null,
+    "cached": null,
+    "output": null
+   },
+   "tool_calls": 27,
+   "signs": [
+    {
+     "kind": "engine",
+     "what": "stockfish"
+    }
+   ],
+   "whole_seconds": 240.8
   }
  ],
- "spent": 0.071235
+ "spent": 0.104453
 }
