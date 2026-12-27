@@ -54,9 +54,9 @@ A check of the chain with one attempt for each task. It does not compare the pro
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | zycode | 9 | 8 | 136 | 2,710,575 | 94% | 130,514 | 0 | 2,710,575 | 0.0619 |
 | pi | 9 | 9 | 213 | 7,190,858 | 95% | 120,614 | 0 | 7,190,858 | 0.0790 |
-| mcode | 8 | 8 | 106 | 2,919,553 | 94% | 110,551 | 0 | not known | 0.0557 |
+| mcode | 9 | 8 | 123 | 3,306,324 | 95% | 120,241 | 0 | not known | 0.0608 |
 
-Spent in all: $0.2036 of $2, with the checks and the runs that do not count.
+Spent in all: $0.2087 of $2, with the checks and the runs that do not count.
 
 | Task | Program | Counted | Pass | Requests | Failed | Input | Output | Cost, $ | Time, s | Note |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -90,6 +90,7 @@ Spent in all: $0.2036 of $2, with the checks and the runs that do not count.
 | large-scale-text-editing | zycode | no | False | 1 | 1 | 0 | 0 | 0.0000 | 0.6 | NonZeroAgentExitCodeError; the provider refused the key (403): weekly limit; no tool call found in the transcript, so not checked for lookups |
 | large-scale-text-editing | pi | no | False | 1 | 1 | 0 | 0 | 0.0000 | 1.3 | the provider refused the key (403): weekly limit; no tool call found in the transcript, so not checked for lookups |
 | large-scale-text-editing | mcode | no | False | 1 | 1 | 0 | 0 | 0.0000 | 10.6 | NonZeroAgentExitCodeError; the provider refused the key (403): weekly limit; no tool call found in the transcript, so not checked for lookups |
+| kv-store-grpc | mcode | yes | False | 17 | 0 | 386,771 | 9,690 | 0.0051 | 76.4 |  |
 
 To look at, before a pass counts (a mark is no verdict):
 

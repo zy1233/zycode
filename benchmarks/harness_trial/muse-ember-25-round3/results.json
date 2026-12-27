@@ -1037,7 +1037,38 @@
    "tool_calls": 0,
    "signs": [],
    "whole_seconds": 49.3
+  },
+  {
+   "run": "kv-store-grpc--mcode--20261227-161704",
+   "task": "kv-store-grpc",
+   "program": "mcode",
+   "version": "0.9.2",
+   "counted": true,
+   "passed": false,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 76.4,
+   "setup_seconds": 17.0,
+   "requests": 17,
+   "tries": 17,
+   "input": 386771,
+   "cached": 373172,
+   "output": 9690,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.00509,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": null,
+    "cached": null,
+    "output": null
+   },
+   "tool_calls": 41,
+   "signs": [],
+   "whole_seconds": 115.0
   }
  ],
- "spent": 0.203606
+ "spent": 0.208696
 }
