@@ -30,12 +30,12 @@ A check of the chain with one attempt for each task. It does not compare the pro
    6068
   ],
   "cached": [
-   0,
+   6004,
    6004
   ],
   "seconds": [
-   1.8,
-   2.5
+   2.9,
+   0.9
   ],
   "provider": "Meta"
  },
@@ -43,7 +43,7 @@ A check of the chain with one attempt for each task. It does not compare the pro
  "effort": "max",
  "output_limit": 131072,
  "one_provider": true,
- "max_cost": 2.13,
+ "max_cost": 2.0,
  "harbor": "0.31.0",
  "tasks": "frontier-harness-eval/frontier-harness-eval-lite@v1.0.0",
  "budget": 8000
@@ -52,11 +52,11 @@ A check of the chain with one attempt for each task. It does not compare the pro
 
 | Program | Counted | Passed | Requests | Input | Cached | Output | Requests without a token count | Own input count | Cost, $ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| zycode | 10 | 8 | 137 | 2,710,575 | 94% | 130,514 | 0 | 2,710,575 | 0.0619 |
-| pi | 10 | 9 | 214 | 7,190,858 | 95% | 120,614 | 0 | 7,190,858 | 0.0790 |
-| mcode | 10 | 9 | 124 | 3,277,872 | 95% | 123,622 | 0 | not known | 0.0620 |
+| zycode | 9 | 8 | 136 | 2,710,575 | 94% | 130,514 | 0 | 2,710,575 | 0.0619 |
+| pi | 9 | 9 | 213 | 7,190,858 | 95% | 120,614 | 0 | 7,190,858 | 0.0790 |
+| mcode | 8 | 8 | 106 | 2,919,553 | 94% | 110,551 | 0 | not known | 0.0557 |
 
-Spent in all: $0.2034 of $2.13, with the checks and the runs that do not count.
+Spent in all: $0.2036 of $2, with the checks and the runs that do not count.
 
 | Task | Program | Counted | Pass | Requests | Failed | Input | Output | Cost, $ | Time, s | Note |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -86,10 +86,10 @@ Spent in all: $0.2034 of $2.13, with the checks and the runs that do not count.
 | hf-model-inference | mcode | yes | True | 8 | 0 | 136,474 | 2,668 | 0.0015 | 46.8 |  |
 | kv-store-grpc | zycode | yes | True | 13 | 0 | 89,872 | 13,254 | 0.0054 | 60.2 |  |
 | kv-store-grpc | pi | yes | True | 21 | 0 | 173,601 | 5,770 | 0.0034 | 54.4 |  |
-| kv-store-grpc | mcode | yes | True | 17 | 1 | 358,319 | 13,071 | 0.0063 | 85.8 | NonZeroAgentExitCodeError |
-| large-scale-text-editing | zycode | yes | False | 1 | 1 | 0 | 0 | 0.0000 | 0.6 | NonZeroAgentExitCodeError; no tool call found in the transcript, so not checked for lookups |
-| large-scale-text-editing | pi | yes | False | 1 | 1 | 0 | 0 | 0.0000 | 1.3 | no tool call found in the transcript, so not checked for lookups |
-| large-scale-text-editing | mcode | yes | False | 1 | 1 | 0 | 0 | 0.0000 | 10.6 | NonZeroAgentExitCodeError; no tool call found in the transcript, so not checked for lookups |
+| kv-store-grpc | mcode | no | True | 17 | 1 | 358,319 | 13,071 | 0.0063 | 85.8 | NonZeroAgentExitCodeError; the provider refused the key (403): weekly limit |
+| large-scale-text-editing | zycode | no | False | 1 | 1 | 0 | 0 | 0.0000 | 0.6 | NonZeroAgentExitCodeError; the provider refused the key (403): weekly limit; no tool call found in the transcript, so not checked for lookups |
+| large-scale-text-editing | pi | no | False | 1 | 1 | 0 | 0 | 0.0000 | 1.3 | the provider refused the key (403): weekly limit; no tool call found in the transcript, so not checked for lookups |
+| large-scale-text-editing | mcode | no | False | 1 | 1 | 0 | 0 | 0.0000 | 10.6 | NonZeroAgentExitCodeError; the provider refused the key (403): weekly limit; no tool call found in the transcript, so not checked for lookups |
 
 To look at, before a pass counts (a mark is no verdict):
 

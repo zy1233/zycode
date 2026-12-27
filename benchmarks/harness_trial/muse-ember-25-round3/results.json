@@ -26,12 +26,12 @@
     6068
    ],
    "cached": [
-    0,
+    6004,
     6004
    ],
    "seconds": [
-    1.8,
-    2.5
+    2.9,
+    0.9
    ],
    "provider": "Meta"
   },
@@ -39,7 +39,7 @@
   "effort": "max",
   "output_limit": 131072,
   "one_provider": true,
-  "max_cost": 2.13,
+  "max_cost": 2.0,
   "harbor": "0.31.0",
   "tasks": "frontier-harness-eval/frontier-harness-eval-lite@v1.0.0",
   "budget": 8000
@@ -1039,5 +1039,5 @@
    "whole_seconds": 49.3
   }
  ],
- "spent": 0.203441
+ "spent": 0.203606
 }
