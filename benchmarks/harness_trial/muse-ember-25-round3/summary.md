@@ -52,9 +52,9 @@ A check of the chain with one attempt for each task. It does not compare the pro
 
 | Program | Counted | Passed | Requests | Input | Cached | Output | Requests without a token count | Own input count | Cost, $ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| zycode | 9 | 8 | 136 | 2,710,575 | 94% | 130,514 | 0 | 2,710,575 | 0.0619 |
-| pi | 9 | 9 | 213 | 7,190,858 | 95% | 120,614 | 0 | 7,190,858 | 0.0790 |
-| mcode | 9 | 9 | 123 | 3,277,872 | 95% | 123,622 | 0 | not known | 0.0620 |
+| zycode | 10 | 8 | 137 | 2,710,575 | 94% | 130,514 | 0 | 2,710,575 | 0.0619 |
+| pi | 10 | 9 | 214 | 7,190,858 | 95% | 120,614 | 0 | 7,190,858 | 0.0790 |
+| mcode | 10 | 9 | 124 | 3,277,872 | 95% | 123,622 | 0 | not known | 0.0620 |
 
 Spent in all: $0.2034 of $2.13, with the checks and the runs that do not count.
 
@@ -87,6 +87,9 @@ Spent in all: $0.2034 of $2.13, with the checks and the runs that do not count.
 | kv-store-grpc | zycode | yes | True | 13 | 0 | 89,872 | 13,254 | 0.0054 | 60.2 |  |
 | kv-store-grpc | pi | yes | True | 21 | 0 | 173,601 | 5,770 | 0.0034 | 54.4 |  |
 | kv-store-grpc | mcode | yes | True | 17 | 1 | 358,319 | 13,071 | 0.0063 | 85.8 | NonZeroAgentExitCodeError |
+| large-scale-text-editing | zycode | yes | False | 1 | 1 | 0 | 0 | 0.0000 | 0.6 | NonZeroAgentExitCodeError; no tool call found in the transcript, so not checked for lookups |
+| large-scale-text-editing | pi | yes | False | 1 | 1 | 0 | 0 | 0.0000 | 1.3 | no tool call found in the transcript, so not checked for lookups |
+| large-scale-text-editing | mcode | yes | False | 1 | 1 | 0 | 0 | 0.0000 | 10.6 | NonZeroAgentExitCodeError; no tool call found in the transcript, so not checked for lookups |
 
 To look at, before a pass counts (a mark is no verdict):
 
