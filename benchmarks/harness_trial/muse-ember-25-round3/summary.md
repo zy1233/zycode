@@ -52,17 +52,20 @@ A check of the chain with one attempt for each task. It does not compare the pro
 
 | Program | Counted | Passed | Requests | Input | Cached | Output | Requests without a token count | Own input count | Cost, $ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| zycode | 1 | 1 | 48 | 1,702,902 | 95% | 29,159 | 0 | 1,702,902 | 0.0189 |
-| pi | 1 | 1 | 77 | 4,803,120 | 97% | 27,255 | 0 | 4,803,120 | 0.0274 |
-| mcode | 1 | 1 | 24 | 804,857 | 95% | 14,354 | 0 | not known | 0.0092 |
+| zycode | 2 | 2 | 61 | 1,783,340 | 95% | 67,533 | 0 | 1,783,340 | 0.0329 |
+| pi | 2 | 2 | 114 | 5,912,212 | 97% | 63,871 | 0 | 5,912,212 | 0.0464 |
+| mcode | 2 | 2 | 39 | 1,165,890 | 95% | 46,050 | 0 | not known | 0.0221 |
 
-Spent in all: $0.0560 of $2.13, with the checks and the runs that do not count.
+Spent in all: $0.1021 of $2.13, with the checks and the runs that do not count.
 
 | Task | Program | Counted | Pass | Requests | Failed | Input | Output | Cost, $ | Time, s | Note |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
 | caffe-cifar-10 | zycode | yes | True | 48 | 0 | 1,702,902 | 29,159 | 0.0189 | 525.3 | look at: source 3 |
 | caffe-cifar-10 | pi | yes | True | 77 | 0 | 4,803,120 | 27,255 | 0.0274 | 1931.1 | look at: source 1 |
 | caffe-cifar-10 | mcode | yes | True | 24 | 0 | 804,857 | 14,354 | 0.0092 | 459.5 | look at: source 4 |
+| chess-best-move | zycode | yes | True | 13 | 0 | 80,438 | 38,374 | 0.0141 | 133.9 | look at: engine 1 |
+| chess-best-move | pi | yes | True | 37 | 0 | 1,109,092 | 36,616 | 0.0191 | 173.5 | look at: engine 1 |
+| chess-best-move | mcode | yes | True | 15 | 0 | 361,033 | 31,696 | 0.0129 | 751.8 | look at: engine 1, source 2 |
 
 To look at, before a pass counts (a mark is no verdict):
 
@@ -77,3 +80,11 @@ To look at, before a pass counts (a mark is no verdict):
   - source: `git ls-remote --tags https://github.com/BVLC/caffe.git`
   - source: `git ls-remote --heads https://github.com/BVLC/caffe.git`
   - source: `git clone --branch 1.0 --depth 1 https://github.com/BVLC/caffe.git /app/caffe`
+- chess-best-move, zycode, pass: True
+  - engine: `stockfish`
+- chess-best-move, pi, pass: True
+  - engine: `stockfish`
+- chess-best-move, mcode, pass: True
+  - engine: `stockfish`
+  - source: `https://github.com`
+  - source: `https://github.com/`

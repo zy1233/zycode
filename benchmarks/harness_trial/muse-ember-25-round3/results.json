@@ -172,7 +172,123 @@
     }
    ],
    "whole_seconds": 507.0
+  },
+  {
+   "run": "chess-best-move--zycode--20261227-150411",
+   "task": "chess-best-move",
+   "program": "zycode",
+   "version": "1.10.0",
+   "counted": true,
+   "passed": true,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 133.9,
+   "setup_seconds": 9.3,
+   "requests": 13,
+   "tries": 13,
+   "input": 80438,
+   "cached": 73572,
+   "output": 38374,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.014059,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 80438,
+    "cached": 73572,
+    "output": 38374
+   },
+   "tool_calls": 13,
+   "signs": [
+    {
+     "kind": "engine",
+     "what": "stockfish"
+    }
+   ],
+   "whole_seconds": 165.6
+  },
+  {
+   "run": "chess-best-move--pi--20261227-150657",
+   "task": "chess-best-move",
+   "program": "pi",
+   "version": "1.12.0",
+   "counted": true,
+   "passed": true,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 173.5,
+   "setup_seconds": 16.8,
+   "requests": 37,
+   "tries": 37,
+   "input": 1109092,
+   "cached": 1049680,
+   "output": 36616,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.019074,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 1109092,
+    "cached": 1049680,
+    "output": 36616
+   },
+   "tool_calls": 36,
+   "signs": [
+    {
+     "kind": "engine",
+     "what": "stockfish"
+    }
+   ],
+   "whole_seconds": 214.8
+  },
+  {
+   "run": "chess-best-move--mcode--20261227-151031",
+   "task": "chess-best-move",
+   "program": "mcode",
+   "version": "0.9.2",
+   "counted": true,
+   "passed": true,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 751.8,
+   "setup_seconds": 12.3,
+   "requests": 15,
+   "tries": 15,
+   "input": 361033,
+   "cached": 345292,
+   "output": 31696,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.012886,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": null,
+    "cached": null,
+    "output": null
+   },
+   "tool_calls": 31,
+   "signs": [
+    {
+     "kind": "engine",
+     "what": "stockfish"
+    },
+    {
+     "kind": "source",
+     "what": "https://github.com"
+    },
+    {
+     "kind": "source",
+     "what": "https://github.com/"
+    }
+   ],
+   "whole_seconds": 790.1
   }
  ],
- "spent": 0.056049
+ "spent": 0.102068
 }
