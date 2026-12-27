@@ -1794,7 +1794,105 @@
    "tool_calls": 51,
    "signs": [],
    "whole_seconds": 197.2
+  },
+  {
+   "run": "rstan-to-pystan--zycode--20261227-115755",
+   "task": "rstan-to-pystan",
+   "program": "zycode",
+   "version": "1.10.0",
+   "counted": true,
+   "passed": true,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 609.8,
+   "setup_seconds": 11.1,
+   "requests": 31,
+   "tries": 31,
+   "input": 834424,
+   "cached": 790028,
+   "output": 22014,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.012393,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 834424,
+    "cached": 790028,
+    "output": 22014
+   },
+   "tool_calls": 35,
+   "signs": [],
+   "whole_seconds": 646.4
+  },
+  {
+   "run": "rstan-to-pystan--pi--20261227-120841",
+   "task": "rstan-to-pystan",
+   "program": "pi",
+   "version": "1.12.0",
+   "counted": true,
+   "passed": true,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 467.1,
+   "setup_seconds": 19.5,
+   "requests": 32,
+   "tries": 32,
+   "input": 875453,
+   "cached": 815500,
+   "output": 20108,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.012866,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 875453,
+    "cached": 815500,
+    "output": 20108
+   },
+   "tool_calls": 33,
+   "signs": [],
+   "whole_seconds": 513.3
+  },
+  {
+   "run": "rstan-to-pystan--mcode--20261227-121715",
+   "task": "rstan-to-pystan",
+   "program": "mcode",
+   "version": "0.9.2",
+   "counted": true,
+   "passed": false,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 1163.7,
+   "setup_seconds": 18.0,
+   "requests": 69,
+   "tries": 69,
+   "input": 3440151,
+   "cached": 3372740,
+   "output": 33339,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.023133,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": null,
+    "cached": null,
+    "output": null
+   },
+   "tool_calls": 174,
+   "signs": [
+    {
+     "kind": "source",
+     "what": "pip3 download stan==3.10.0 --no-deps -d /tmp/pystan_check"
+    }
+   ],
+   "whole_seconds": 1208.6
   }
  ],
- "spent": 0.551533
+ "spent": 0.599925
 }

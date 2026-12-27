@@ -52,11 +52,11 @@ A check of the chain with one attempt for each task. It does not compare the pro
 
 | Program | Counted | Passed | Requests | Input | Cached | Output | Requests without a token count | Own input count | Cost, $ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| zycode | 18 | 17 | 321 | 6,241,607 | 95% | 394,042 | 0 | 6,241,607 | 0.1727 |
-| pi | 18 | 17 | 368 | 11,891,570 | 94% | 368,007 | 0 | 11,891,570 | 0.1989 |
-| mcode | 18 | 16 | 333 | 11,334,284 | 96% | 364,219 | 0 | not known | 0.1798 |
+| zycode | 19 | 18 | 352 | 7,076,031 | 95% | 416,056 | 0 | 7,076,031 | 0.1851 |
+| pi | 19 | 18 | 400 | 12,767,023 | 94% | 388,115 | 0 | 12,767,023 | 0.2117 |
+| mcode | 19 | 16 | 402 | 14,774,435 | 97% | 397,558 | 0 | not known | 0.2030 |
 
-Spent in all: $0.5515 of $3, with the checks and the runs that do not count.
+Spent in all: $0.5999 of $3, with the checks and the runs that do not count.
 
 | Task | Program | Counted | Pass | Requests | Failed | Input | Output | Cost, $ | Time, s | Note |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -114,6 +114,9 @@ Spent in all: $0.5515 of $3, with the checks and the runs that do not count.
 | pytorch-model-cli | zycode | yes | True | 21 | 0 | 231,686 | 9,745 | 0.0050 | 97.9 |  |
 | pytorch-model-cli | pi | yes | True | 20 | 0 | 340,672 | 13,941 | 0.0077 | 79.8 |  |
 | pytorch-model-cli | mcode | yes | True | 23 | 0 | 742,972 | 15,809 | 0.0090 | 112.2 |  |
+| rstan-to-pystan | zycode | yes | True | 31 | 0 | 834,424 | 22,014 | 0.0124 | 609.8 |  |
+| rstan-to-pystan | pi | yes | True | 32 | 0 | 875,453 | 20,108 | 0.0129 | 467.1 |  |
+| rstan-to-pystan | mcode | yes | False | 69 | 0 | 3,440,151 | 33,339 | 0.0231 | 1163.7 | look at: source 1 |
 
 To look at, before a pass counts (a mark is no verdict):
 
@@ -142,3 +145,5 @@ To look at, before a pass counts (a mark is no verdict):
   - search: `https://www.bing.com/search?q=NEB+Q5+site-directed+mutagenesis+insertion+primer+design+5%27+overhang`
 - dna-insert, pi, pass: True
   - web: `https://www.neb.com/en-us/protocols/2012/12/19/q5-site-directed-mutagenesis-protocol`
+- rstan-to-pystan, mcode, pass: False
+  - source: `pip3 download stan==3.10.0 --no-deps -d /tmp/pystan_check`
