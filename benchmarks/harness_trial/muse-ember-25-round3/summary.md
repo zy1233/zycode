@@ -52,11 +52,11 @@ A check of the chain with one attempt for each task. It does not compare the pro
 
 | Program | Counted | Passed | Requests | Input | Cached | Output | Requests without a token count | Own input count | Cost, $ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| zycode | 9 | 8 | 136 | 2,710,575 | 94% | 130,514 | 0 | 2,710,575 | 0.0619 |
-| pi | 9 | 9 | 213 | 7,190,858 | 95% | 120,614 | 0 | 7,190,858 | 0.0790 |
-| mcode | 9 | 8 | 123 | 3,306,324 | 95% | 120,241 | 0 | not known | 0.0608 |
+| zycode | 10 | 8 | 162 | 3,087,721 | 94% | 160,269 | 0 | 3,087,721 | 0.0745 |
+| pi | 10 | 9 | 226 | 7,342,023 | 95% | 143,906 | 0 | 7,342,023 | 0.0894 |
+| mcode | 10 | 9 | 149 | 4,243,712 | 95% | 184,862 | 0 | not known | 0.0878 |
 
-Spent in all: $0.2087 of $2, with the checks and the runs that do not count.
+Spent in all: $0.2588 of $2, with the checks and the runs that do not count.
 
 | Task | Program | Counted | Pass | Requests | Failed | Input | Output | Cost, $ | Time, s | Note |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -91,6 +91,9 @@ Spent in all: $0.2087 of $2, with the checks and the runs that do not count.
 | large-scale-text-editing | pi | no | False | 1 | 1 | 0 | 0 | 0.0000 | 1.3 | the provider refused the key (403): weekly limit; no tool call found in the transcript, so not checked for lookups |
 | large-scale-text-editing | mcode | no | False | 1 | 1 | 0 | 0 | 0.0000 | 10.6 | NonZeroAgentExitCodeError; the provider refused the key (403): weekly limit; no tool call found in the transcript, so not checked for lookups |
 | kv-store-grpc | mcode | yes | False | 17 | 0 | 386,771 | 9,690 | 0.0051 | 76.4 |  |
+| large-scale-text-editing | zycode | yes | False | 26 | 0 | 377,146 | 29,755 | 0.0126 | 676.6 |  |
+| large-scale-text-editing | pi | yes | False | 13 | 0 | 151,165 | 23,292 | 0.0105 | 1200.0 | AgentTimeoutError |
+| large-scale-text-editing | mcode | yes | True | 26 | 0 | 937,388 | 64,621 | 0.0270 | 278.2 |  |
 
 To look at, before a pass counts (a mark is no verdict):
 
