@@ -1603,7 +1603,105 @@
    "tool_calls": 10,
    "signs": [],
    "whole_seconds": 60.3
+  },
+  {
+   "run": "pypi-server--zycode--20261227-054339",
+   "task": "pypi-server",
+   "program": "zycode",
+   "version": "1.10.0",
+   "counted": true,
+   "passed": true,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 53.2,
+   "setup_seconds": 7.4,
+   "requests": 17,
+   "tries": 17,
+   "input": 134859,
+   "cached": 122548,
+   "output": 7841,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.003851,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 134859,
+    "cached": 122548,
+    "output": 7841
+   },
+   "tool_calls": 18,
+   "signs": [],
+   "whole_seconds": 82.1
+  },
+  {
+   "run": "pypi-server--pi--20261227-054501",
+   "task": "pypi-server",
+   "program": "pi",
+   "version": "1.12.0",
+   "counted": true,
+   "passed": true,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 57.9,
+   "setup_seconds": 13.1,
+   "requests": 21,
+   "tries": 21,
+   "input": 241755,
+   "cached": 219140,
+   "output": 8287,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.004922,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 241755,
+    "cached": 219140,
+    "output": 8287
+   },
+   "tool_calls": 23,
+   "signs": [
+    {
+     "kind": "source",
+     "what": "pip download --no-deps -d /tmp/testdl pypiserver"
+    }
+   ],
+   "whole_seconds": 94.5
+  },
+  {
+   "run": "pypi-server--mcode--20261227-054636",
+   "task": "pypi-server",
+   "program": "mcode",
+   "version": "0.9.2",
+   "counted": true,
+   "passed": true,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 51.5,
+   "setup_seconds": 10.2,
+   "requests": 16,
+   "tries": 16,
+   "input": 338643,
+   "cached": 326336,
+   "output": 6070,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.003639,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": null,
+    "cached": null,
+    "output": null
+   },
+   "tool_calls": 39,
+   "signs": [],
+   "whole_seconds": 83.2
   }
  ],
- "spent": 0.448313
+ "spent": 0.460725
 }

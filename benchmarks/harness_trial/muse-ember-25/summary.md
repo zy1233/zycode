@@ -52,11 +52,11 @@ A check of the chain with one attempt for each task. It does not compare the pro
 
 | Program | Counted | Passed | Requests | Input | Cached | Output | Requests without a token count | Own input count | Cost, $ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| zycode | 16 | 16 | 241 | 3,869,272 | 94% | 328,158 | 0 | 3,869,272 | 0.1381 |
-| pi | 16 | 15 | 273 | 5,861,468 | 91% | 293,299 | 0 | 5,861,468 | 0.1487 |
-| mcode | 16 | 14 | 243 | 7,817,246 | 95% | 347,621 | 0 | not known | 0.1614 |
+| zycode | 17 | 17 | 258 | 4,004,131 | 94% | 335,999 | 0 | 4,004,131 | 0.1420 |
+| pi | 17 | 16 | 294 | 6,103,223 | 91% | 301,586 | 0 | 6,103,223 | 0.1536 |
+| mcode | 17 | 15 | 259 | 8,155,889 | 96% | 353,691 | 0 | not known | 0.1650 |
 
-Spent in all: $0.4483 of $2.5, with the checks and the runs that do not count.
+Spent in all: $0.4607 of $2.5, with the checks and the runs that do not count.
 
 | Task | Program | Counted | Pass | Requests | Failed | Input | Output | Cost, $ | Time, s | Note |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -108,6 +108,9 @@ Spent in all: $0.4483 of $2.5, with the checks and the runs that do not count.
 | prove-plus-comm | zycode | yes | True | 9 | 0 | 47,163 | 2,680 | 0.0013 | 17.5 |  |
 | prove-plus-comm | pi | yes | True | 9 | 0 | 28,300 | 2,091 | 0.0011 | 12.7 |  |
 | prove-plus-comm | mcode | yes | True | 5 | 0 | 81,872 | 1,648 | 0.0011 | 19.6 |  |
+| pypi-server | zycode | yes | True | 17 | 0 | 134,859 | 7,841 | 0.0039 | 53.2 |  |
+| pypi-server | pi | yes | True | 21 | 0 | 241,755 | 8,287 | 0.0049 | 57.9 | look at: source 1 |
+| pypi-server | mcode | yes | True | 16 | 0 | 338,643 | 6,070 | 0.0036 | 51.5 |  |
 
 To look at, before a pass counts (a mark is no verdict):
 
@@ -134,3 +137,5 @@ To look at, before a pass counts (a mark is no verdict):
   - search: `https://duckduckgo.com/html/?q=NEB+Q5+site+directed+mutagenesis+primer+design+insertion`
   - web: `https://www.neb.com/en-us/protocols/2020/02/27/q5-site-directed-mutagenesis-kit-protocol`
   - search: `https://html.duckduckgo.com/html/?q=Q5+site+directed+mutagenesis+insertion+primer+design+5%27+overhang`
+- pypi-server, pi, pass: True
+  - source: `pip download --no-deps -d /tmp/testdl pypiserver`
