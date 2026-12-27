@@ -52,11 +52,11 @@ A check of the chain with one attempt for each task. It does not compare the pro
 
 | Program | Counted | Passed | Requests | Input | Cached | Output | Requests without a token count | Own input count | Cost, $ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| zycode | 18 | 17 | 287 | 4,547,221 | 94% | 367,768 | 0 | 4,547,221 | 0.1562 |
-| pi | 18 | 16 | 347 | 8,642,629 | 93% | 349,957 | 0 | 8,642,629 | 0.1812 |
-| mcode | 18 | 15 | 277 | 8,594,034 | 96% | 373,935 | 0 | not known | 0.1743 |
+| zycode | 19 | 18 | 329 | 5,319,878 | 94% | 393,654 | 0 | 5,319,878 | 0.1690 |
+| pi | 19 | 17 | 380 | 9,866,016 | 93% | 373,788 | 0 | 9,866,016 | 0.1964 |
+| mcode | 19 | 16 | 319 | 10,126,602 | 96% | 394,088 | 0 | not known | 0.1871 |
 
-Spent in all: $0.5119 of $2.5, with the checks and the runs that do not count.
+Spent in all: $0.5526 of $2.5, with the checks and the runs that do not count.
 
 | Task | Program | Counted | Pass | Requests | Failed | Input | Output | Cost, $ | Time, s | Note |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -114,6 +114,9 @@ Spent in all: $0.5119 of $2.5, with the checks and the runs that do not count.
 | pytorch-model-cli | zycode | yes | False | 29 | 0 | 543,090 | 31,769 | 0.0142 | 173.3 | look at: web 4 |
 | pytorch-model-cli | pi | yes | False | 53 | 0 | 2,539,406 | 48,371 | 0.0276 | 232.4 | look at: web 5 |
 | pytorch-model-cli | mcode | yes | False | 18 | 0 | 438,145 | 20,244 | 0.0093 | 111.6 | look at: web 2 |
+| rstan-to-pystan | zycode | yes | True | 42 | 0 | 772,657 | 25,886 | 0.0128 | 437.2 |  |
+| rstan-to-pystan | pi | yes | True | 33 | 0 | 1,223,387 | 23,831 | 0.0151 | 532.0 |  |
+| rstan-to-pystan | mcode | yes | True | 42 | 0 | 1,532,568 | 20,153 | 0.0128 | 411.1 |  |
 
 To look at, before a pass counts (a mark is no verdict):
 
