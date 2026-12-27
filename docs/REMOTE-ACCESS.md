@@ -7,7 +7,7 @@ This page calls the two computers:
 - **desk**: the computer with your projects. `zycode-daemon` runs here, and the daemon runs the agent.
 - **laptop**: the computer that you use from another place. It runs only `zypi`.
 
-> **State:** the code is in the repository. It is **not** in release 1.10.0 or older. See [Not verified](#not-verified) for what nobody has tried yet.
+> **State:** released in 1.11.0, off by default. It is **not** in release 1.10.0 or older. See [Not verified](#not-verified) for what nobody has tried yet.
 
 ## Before you start
 
