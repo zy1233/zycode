@@ -52,11 +52,11 @@ A check of the chain with one attempt for each task. It does not compare the pro
 
 | Program | Counted | Passed | Requests | Input | Cached | Output | Requests without a token count | Own input count | Cost, $ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| zycode | 9 | 7 | 180 | 5,356,090 | 96% | 118,515 | 0 | 5,356,090 | 0.0652 |
-| pi | 9 | 9 | 222 | 8,137,149 | 95% | 135,884 | 0 | 8,137,149 | 0.0889 |
-| mcode | 9 | 8 | 139 | 4,461,196 | 94% | 183,350 | 0 | not known | 0.0901 |
+| zycode | 10 | 7 | 219 | 6,074,049 | 96% | 203,854 | 0 | 6,074,049 | 0.1003 |
+| pi | 10 | 10 | 255 | 9,170,590 | 95% | 180,399 | 0 | 9,170,590 | 0.1103 |
+| mcode | 10 | 9 | 151 | 4,713,476 | 94% | 206,076 | 0 | not known | 0.1003 |
 
-Spent in all: $0.2444 of $3.29, with the checks and the runs that do not count.
+Spent in all: $0.3110 of $3.29, with the checks and the runs that do not count.
 
 | Task | Program | Counted | Pass | Requests | Failed | Input | Output | Cost, $ | Time, s | Note |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -87,6 +87,9 @@ Spent in all: $0.2444 of $3.29, with the checks and the runs that do not count.
 | kv-store-grpc | zycode | yes | True | 19 | 0 | 159,511 | 7,908 | 0.0038 | 46.9 |  |
 | kv-store-grpc | pi | yes | True | 20 | 0 | 193,938 | 6,892 | 0.0040 | 48.1 |  |
 | kv-store-grpc | mcode | yes | False | 13 | 0 | 263,971 | 7,974 | 0.0041 | 59.3 |  |
+| large-scale-text-editing | zycode | yes | False | 39 | 0 | 717,959 | 85,339 | 0.0351 | 759.4 |  |
+| large-scale-text-editing | pi | yes | True | 33 | 0 | 1,033,441 | 44,515 | 0.0213 | 286.1 |  |
+| large-scale-text-editing | mcode | yes | True | 12 | 0 | 252,280 | 22,726 | 0.0102 | 156.6 |  |
 
 To look at, before a pass counts (a mark is no verdict):
 
