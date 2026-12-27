@@ -52,11 +52,11 @@ A check of the chain with one attempt for each task. It does not compare the pro
 
 | Program | Counted | Passed | Requests | Input | Cached | Output | Requests without a token count | Own input count | Cost, $ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| zycode | 19 | 17 | 345 | 6,471,631 | 94% | 422,832 | 0 | 6,471,631 | 0.1859 |
-| pi | 19 | 18 | 418 | 12,618,622 | 94% | 361,677 | 0 | 12,618,622 | 0.2004 |
-| mcode | 19 | 18 | 302 | 8,927,299 | 95% | 392,943 | 0 | not known | 0.1829 |
+| zycode | 20 | 18 | 360 | 6,662,767 | 94% | 458,832 | 0 | 6,662,767 | 0.2000 |
+| pi | 20 | 19 | 440 | 13,092,639 | 94% | 376,993 | 0 | 13,092,639 | 0.2091 |
+| mcode | 20 | 19 | 316 | 9,325,052 | 95% | 420,068 | 0 | not known | 0.1947 |
 
-Spent in all: $0.5762 of $2, with the checks and the runs that do not count.
+Spent in all: $0.6109 of $2, with the checks and the runs that do not count.
 
 | Task | Program | Counted | Pass | Requests | Failed | Input | Output | Cost, $ | Time, s | Note |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -121,6 +121,9 @@ Spent in all: $0.5762 of $2, with the checks and the runs that do not count.
 | rstan-to-pystan | zycode | yes | True | 35 | 0 | 735,865 | 17,051 | 0.0102 | 1800.0 | AgentTimeoutError |
 | rstan-to-pystan | pi | yes | True | 33 | 0 | 874,928 | 18,536 | 0.0119 | 697.8 |  |
 | rstan-to-pystan | mcode | yes | True | 49 | 0 | 1,994,256 | 19,988 | 0.0142 | 716.2 | look at: source 1 |
+| sparql-university | zycode | yes | True | 15 | 0 | 191,136 | 36,000 | 0.0141 | 135.4 |  |
+| sparql-university | pi | yes | True | 22 | 0 | 474,017 | 15,316 | 0.0087 | 139.2 | look at: web 1 |
+| sparql-university | mcode | yes | True | 14 | 0 | 397,753 | 27,125 | 0.0119 | 115.3 |  |
 
 To look at, before a pass counts (a mark is no verdict):
 
@@ -147,3 +150,5 @@ To look at, before a pass counts (a mark is no verdict):
   - web: `https://www.neb.com/en-us/protocols/2019/03/25/q5-site-directed-mutagenesis-kit`
 - rstan-to-pystan, mcode, pass: True
   - source: `pip3 download stan==3.10.0 --no-deps -d /tmp/testdl`
+- sparql-university, pi, pass: True
+  - web: `https://archive.apache.org/dist/jena/binaries/apache-jena-4.10.0.tar.gz`

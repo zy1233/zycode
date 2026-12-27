@@ -2003,7 +2003,105 @@
     }
    ],
    "whole_seconds": 762.4
+  },
+  {
+   "run": "sparql-university--zycode--20261227-190738",
+   "task": "sparql-university",
+   "program": "zycode",
+   "version": "1.10.0",
+   "counted": true,
+   "passed": true,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 135.4,
+   "setup_seconds": 12.6,
+   "requests": 15,
+   "tries": 15,
+   "input": 191136,
+   "cached": 174412,
+   "output": 36000,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.01412,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 191136,
+    "cached": 174412,
+    "output": 36000
+   },
+   "tool_calls": 14,
+   "signs": [],
+   "whole_seconds": 172.4
+  },
+  {
+   "run": "sparql-university--pi--20261227-191030",
+   "task": "sparql-university",
+   "program": "pi",
+   "version": "1.12.0",
+   "counted": true,
+   "passed": true,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 139.2,
+   "setup_seconds": 25.9,
+   "requests": 22,
+   "tries": 22,
+   "input": 474017,
+   "cached": 438660,
+   "output": 15316,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.008713,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 474017,
+    "cached": 438660,
+    "output": 15316
+   },
+   "tool_calls": 20,
+   "signs": [
+    {
+     "kind": "web",
+     "what": "https://archive.apache.org/dist/jena/binaries/apache-jena-4.10.0.tar.gz"
+    }
+   ],
+   "whole_seconds": 194.4
+  },
+  {
+   "run": "sparql-university--mcode--20261227-191345",
+   "task": "sparql-university",
+   "program": "mcode",
+   "version": "0.9.2",
+   "counted": true,
+   "passed": true,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 115.3,
+   "setup_seconds": 22.4,
+   "requests": 14,
+   "tries": 14,
+   "input": 397753,
+   "cached": 374744,
+   "output": 27125,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.011854,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": null,
+    "cached": null,
+    "output": null
+   },
+   "tool_calls": 31,
+   "signs": [],
+   "whole_seconds": 164.7
   }
  ],
- "spent": 0.576188
+ "spent": 0.610875
 }
