@@ -1,0 +1,22 @@
+{
+ "version": 1,
+ "base": ["Card", "Row", "Metric", "Slider", "Button", "Text"],
+ "components": {
+  "Card": {"children": "any", "props": {"title": {"type": "string"}, "subtitle": {"type": "string"}}},
+  "Row": {"children": "any", "props": {}},
+  "Col": {"children": "any", "props": {}, "prompt": "<Col>"},
+  "Grid": {"children": "any", "props": {"cols": {"type": "number", "min": 1, "max": 4}}, "prompt": "<Grid cols={2}>"},
+  "Text": {"children": "text", "props": {"variant": {"type": "enum", "values": ["body", "muted", "bold", "mono", "heading"]}, "tone": {"type": "enum", "values": ["default", "ok", "warn", "danger", "accent"]}}},
+  "Badge": {"children": "none", "props": {"label": {"type": "string", "required": true}, "tone": {"type": "enum", "values": ["default", "ok", "warn", "danger", "accent"]}}, "prompt": "<Badge label=\"new\" tone=\"ok\" />"},
+  "Metric": {"children": "none", "props": {"label": {"type": "string", "required": true}, "value": {"type": "string", "required": true}, "delta": {"type": "string"}, "tone": {"type": "enum", "values": ["default", "ok", "warn", "danger", "accent"]}}},
+  "Button": {"children": "none", "props": {"label": {"type": "string", "required": true}, "variant": {"type": "enum", "values": ["primary", "secondary", "ghost"]}, "onClick": {"type": "action", "required": true}}},
+  "Slider": {"children": "none", "props": {"label": {"type": "string", "required": true}, "value": {"type": "number", "required": true}, "min": {"type": "number", "required": true}, "max": {"type": "number", "required": true}, "step": {"type": "number"}, "onChange": {"type": "action", "required": true}}},
+  "Tabs": {"children": "none", "props": {"value": {"type": "string", "required": true}, "options": {"type": "list", "required": true, "maxItems": 8}, "onChange": {"type": "action", "required": true}}, "prompt": "<Tabs value={tab} options={[\"A\", \"B\"]} onChange={setTab} />"},
+  "Table": {"children": ["Tr"], "props": {"columns": {"type": "list", "required": true, "maxItems": 12}}, "prompt": "<Table columns={[\"A\", \"B\"]}><Tr cells={[\"x\", n]} /></Table>"},
+  "Tr": {"children": "none", "parent": "Table", "props": {"cells": {"type": "list", "required": true, "maxItems": 12}}},
+  "BarChart": {"children": "none", "props": {"items": {"type": "pairs", "required": true, "maxItems": 24}, "unit": {"type": "string"}}, "prompt": "<BarChart items={[[\"A\", 10], [\"B\", n]]} unit=\"ms\" />"},
+  "Code": {"children": "none", "props": {"code": {"type": "string", "required": true}, "lang": {"type": "string"}}, "prompt": "<Code lang=\"diff\" code={`...`} />"},
+  "Progress": {"children": "none", "props": {"label": {"type": "string", "required": true}, "value": {"type": "number", "required": true}, "max": {"type": "number"}}, "prompt": "<Progress label=\"Done\" value={n} max={100} />"},
+  "Divider": {"children": "none", "props": {}, "prompt": "<Divider />"}
+ }
+}

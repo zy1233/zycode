@@ -99,6 +99,49 @@ pub fn intelligent_ui_agent_cap() -> Value {
     json!({ "version": IUI_VERSION })
 }
 
+/// Client capability value announcing v1 with every component in `iui-catalog-v1.json`,
+/// preserving JSON object order.
+pub fn intelligent_ui_full_client_cap() -> Value {
+    #[derive(Deserialize)]
+    struct RawCatalogNames {
+        #[serde(deserialize_with = "deserialize_component_names")]
+        components: Vec<String>,
+    }
+
+    fn deserialize_component_names<'de, D>(deserializer: D) -> Result<Vec<String>, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        struct Visitor;
+        impl<'de> serde::de::Visitor<'de> for Visitor {
+            type Value = Vec<String>;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("component map")
+            }
+
+            fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+            where
+                A: serde::de::MapAccess<'de>,
+            {
+                let mut names = Vec::new();
+                while let Some((name, _)) = map.next_entry::<String, Value>()? {
+                    names.push(name);
+                }
+                Ok(names)
+            }
+        }
+        deserializer.deserialize_map(Visitor)
+    }
+
+    let raw: RawCatalogNames =
+        serde_json::from_str(IUI_CATALOG_JSON).expect("iui-catalog-v1.json must be valid JSON");
+    json!({
+        "version": IUI_VERSION,
+        "components": raw.components,
+    })
+}
+
 /// Parse and validate `clientCapabilities._meta["pi/capabilities"]["intelligentUi"]`.
 ///
 /// Returns `None` when the key is absent, not an object (including `true`), has an unknown
@@ -223,5 +266,19 @@ mod tests {
         assert!(prompt_all.contains("Other elements: <Col>, <Grid cols={2}>"));
         assert!(prompt_all.contains("ask_user_question"));
         assert!(!prompt_all.contains("{{components}}"));
+    }
+
+    #[test]
+    fn full_client_cap_contains_all_catalog_components_and_round_trips() {
+        let cap_val = intelligent_ui_full_client_cap();
+        let all = all_v1_components();
+        assert_eq!(cap_val["version"], json!(IUI_VERSION));
+        assert_eq!(cap_val["components"], json!(all));
+        let parsed = parse_intelligent_ui_client_cap(Some(&json!({
+            "pi/capabilities": { "intelligentUi": cap_val }
+        })))
+        .expect("full client cap must negotiate");
+        assert_eq!(parsed.version, IUI_VERSION);
+        assert_eq!(parsed.components, all);
     }
 }

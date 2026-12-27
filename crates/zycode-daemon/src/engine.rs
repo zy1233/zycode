@@ -766,25 +766,13 @@ impl PreparedPythonChild {
             config_fp,
         };
 
-        // ACP initialize + negotiate X9 steer & X10 btw
+        // ACP initialize + negotiate X9 steer, X10 btw, X17 mcpApps, and X18 intelligentUi
         if let Err(err) = prepared
             .request(
                 "initialize",
                 json!({
                     "protocolVersion": 1,
-                    "clientCapabilities": {
-                        // Form questions (`ask_user_question`): the daemon passes them to the
-                        // attached clients that show them, and answers "not shown" when none is.
-                        "elicitation": { "form": {} },
-                        "_meta": {
-                            "pi/capabilities": {
-                                "steer": true,
-                                "btw": true,
-                                // X17: a local client can open the page of an MCP tool.
-                                "mcpApps": true
-                            }
-                        }
-                    }
+                    "clientCapabilities": daemon_client_capabilities(),
                 }),
             )
             .await
@@ -856,7 +844,8 @@ pub struct PythonAcpWorker {
 pub struct OpenOptions {
     /// `session/load` of a saved chat, not `session/new`.
     pub load_existing: bool,
-    /// The session has no Plan mode (register item X7, `planMode`): a remote client opens it.
+    /// A remote client opens the session: it has no Plan mode (register item X7, `planMode`)
+    /// and writes no `iui` views (X18, `intelligentUi`).
     pub no_plan: bool,
 }
 
@@ -971,6 +960,9 @@ impl PythonAcpWorker {
         }
         if no_plan {
             session_meta.insert("planMode".to_owned(), json!(false));
+            // X18: the daemon announces `iui` for all its clients, but the chat gateway cannot
+            // draw a view, so a session that a remote client opens does not write one.
+            session_meta.insert("intelligentUi".to_owned(), json!(false));
         }
         let open_resp = if load_existing {
             match worker
@@ -3222,6 +3214,25 @@ pub(crate) fn mock_context_breakdown(session_id: &str, count: Option<&str>) -> V
     })
 }
 
+fn daemon_client_capabilities() -> Value {
+    json!({
+        // Form questions (`ask_user_question`): the daemon passes them to the
+        // attached clients that show them, and answers "not shown" when none is.
+        "elicitation": { "form": {} },
+        "_meta": {
+            "pi/capabilities": {
+                "steer": true,
+                "btw": true,
+                // X17: a local client can open the page of an MCP tool.
+                "mcpApps": true,
+                // X18: the desktop app and `zypi` draw `iui`; the Agents window and the chat
+                // gateway show one line in its place (design section 8.6).
+                "intelligentUi": zycode_protocol::intelligent_ui::intelligent_ui_full_client_cap(),
+            }
+        }
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -4189,5 +4200,18 @@ mod tests {
 
         assert_eq!(snap.committed_messages[4].role, "assistant");
         assert_eq!(snap.committed_messages[4].text, "bye");
+    }
+
+    #[test]
+    fn daemon_client_capabilities_announces_full_x18_intelligent_ui() {
+        let caps = daemon_client_capabilities();
+        let meta = caps["_meta"]["pi/capabilities"]["intelligentUi"].clone();
+        assert_eq!(
+            meta,
+            zycode_protocol::intelligent_ui::intelligent_ui_full_client_cap()
+        );
+        assert_eq!(caps["_meta"]["pi/capabilities"]["steer"], json!(true));
+        assert_eq!(caps["_meta"]["pi/capabilities"]["btw"], json!(true));
+        assert_eq!(caps["_meta"]["pi/capabilities"]["mcpApps"], json!(true));
     }
 }

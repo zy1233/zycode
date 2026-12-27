@@ -6822,6 +6822,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "pi-iui"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "pi-markdown"
 version = "0.1.0"
 dependencies = [
@@ -6832,6 +6840,7 @@ dependencies = [
  "crossterm",
  "html-escape",
  "linkify",
+ "pi-iui",
  "pi-markdown-core",
  "pi-ratatui-textarea",
  "pretty_assertions",

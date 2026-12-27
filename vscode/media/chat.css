@@ -1300,17 +1300,23 @@ mark.match {
   align-items: center;
   gap: 4px;
 }
-.iui-source-toggle {
+.iui-source-toggle,
+.iui-use-values,
+.iui-ask-fix {
   font-size: var(--zy-text-xs);
   padding: 2px 7px;
   background: transparent;
   color: var(--vscode-descriptionForeground);
   border: 1px solid var(--vscode-contrastBorder, var(--vscode-panel-border, var(--vscode-widget-border, transparent)));
 }
-.iui-source-toggle[hidden] {
+.iui-source-toggle[hidden],
+.iui-use-values[hidden],
+.iui-ask-fix[hidden] {
   display: none;
 }
-.iui-source-toggle:hover {
+.iui-source-toggle:hover,
+.iui-use-values:hover,
+.iui-ask-fix:hover {
   color: var(--vscode-foreground);
   background: var(--vscode-toolbar-hoverBackground, rgba(128, 128, 128, 0.12));
 }

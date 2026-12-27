@@ -28,6 +28,8 @@ export interface IntelligentUiEntry {
   errorBanner: HTMLElement;
   sourcePre: HTMLPreElement;
   sourceCode: HTMLElement;
+  useValuesBtn: HTMLButtonElement;
+  askFixBtn: HTMLButtonElement;
   toggleBtn: HTMLButtonElement;
   copyBtn: HTMLButtonElement;
   showSource: boolean;
@@ -37,10 +39,14 @@ export interface IntelligentUiEntry {
 export interface IntelligentUiStore {
   entries: Map<number, IntelligentUiEntry>;
   onStateChange?: () => void;
+  onInsertIntoInput?: (text: string) => void;
 }
 
-export function createIntelligentUiStore(onStateChange?: () => void): IntelligentUiStore {
-  return { entries: new Map(), onStateChange };
+export function createIntelligentUiStore(
+  onStateChange?: () => void,
+  onInsertIntoInput?: (text: string) => void,
+): IntelligentUiStore {
+  return { entries: new Map(), onStateChange, onInsertIntoInput };
 }
 
 type ActionHandler = (actionId: string, value?: unknown) => void;
@@ -89,19 +95,23 @@ export function renderIntelligentUiBlock(
     const view = entry.runtime.update(source, closed);
     applyView(entry, view, store, tokenizeCodeLine);
   } catch (err) {
-    showUnexpectedError(entry, err);
+    showUnexpectedError(entry, store, err);
   }
   return entry.root;
 }
 
-function showUnexpectedError(entry: IntelligentUiEntry, err: unknown): void {
+function showUnexpectedError(
+  entry: IntelligentUiEntry,
+  store: IntelligentUiStore,
+  err: unknown,
+): void {
   const raw = err instanceof Error ? err.message : String(err);
   const singleLine = raw.replace(/\s+/g, " ").trim() || "unexpected error";
   const text = `This view cannot be drawn: ${singleLine}`;
   if (entry.errorBanner.textContent !== text) {
     entry.errorBanner.textContent = text;
   }
-  syncVisibility(entry, true);
+  syncVisibility(entry, store, true);
 }
 
 function createEntry(
@@ -122,6 +132,18 @@ function createEntry(
   label.className = "iui-toolbar-label";
   label.textContent = "Interactive view · changes only this view";
 
+  const useValuesBtn = document.createElement("button");
+  useValuesBtn.type = "button";
+  useValuesBtn.className = "iui-use-values";
+  useValuesBtn.textContent = "Use these values";
+  useValuesBtn.hidden = true;
+
+  const askFixBtn = document.createElement("button");
+  askFixBtn.type = "button";
+  askFixBtn.className = "iui-ask-fix";
+  askFixBtn.textContent = "Ask for a fix";
+  askFixBtn.hidden = true;
+
   const toggleBtn = document.createElement("button");
   toggleBtn.type = "button";
   toggleBtn.className = "iui-source-toggle";
@@ -141,7 +163,7 @@ function createEntry(
 
   const actions = document.createElement("div");
   actions.className = "iui-toolbar-actions";
-  actions.append(toggleBtn, copyBtn);
+  actions.append(useValuesBtn, askFixBtn, toggleBtn, copyBtn);
   toolbar.append(label, actions);
 
   const errorBanner = document.createElement("div");
@@ -166,30 +188,48 @@ function createEntry(
     errorBanner,
     sourcePre,
     sourceCode,
+    useValuesBtn,
+    askFixBtn,
     toggleBtn,
     copyBtn,
     showSource: false,
     lastSource: "",
   };
 
+  useValuesBtn.addEventListener("click", () => {
+    const summary = entry.runtime.changedValuesSummary();
+    if (summary) store.onInsertIntoInput?.(summary);
+  });
+
+  askFixBtn.addEventListener("click", () => {
+    const errText = entry.errorBanner.textContent?.trim();
+    if (errText) store.onInsertIntoInput?.(errText);
+  });
+
   toggleBtn.addEventListener("click", () => {
     entry.showSource = !entry.showSource;
-    syncVisibility(entry, false);
+    syncVisibility(entry, store, false);
   });
 
   // Unused directly here, kept symmetric with applyView.
   void tokenizeCodeLine;
-  void store;
 
   return entry;
 }
 
-function syncVisibility(entry: IntelligentUiEntry, hasError: boolean): void {
+function syncVisibility(
+  entry: IntelligentUiEntry,
+  store: IntelligentUiStore,
+  hasError: boolean,
+): void {
+  const canInsert = store.onInsertIntoInput !== undefined;
   if (hasError) {
     entry.errorBanner.hidden = false;
     entry.stage.hidden = true;
     entry.sourcePre.hidden = false;
     entry.toggleBtn.hidden = true;
+    entry.useValuesBtn.hidden = true;
+    entry.askFixBtn.hidden = !canInsert;
     return;
   }
   entry.errorBanner.hidden = true;
@@ -197,6 +237,8 @@ function syncVisibility(entry: IntelligentUiEntry, hasError: boolean): void {
   entry.toggleBtn.textContent = entry.showSource ? "Preview" : "Source";
   entry.stage.hidden = entry.showSource;
   entry.sourcePre.hidden = !entry.showSource;
+  entry.askFixBtn.hidden = true;
+  entry.useValuesBtn.hidden = !canInsert || entry.runtime.changedValuesSummary() === null;
 }
 
 function applyView(
@@ -210,11 +252,11 @@ function applyView(
     if (entry.errorBanner.textContent !== text) {
       entry.errorBanner.textContent = text;
     }
-    syncVisibility(entry, true);
+    syncVisibility(entry, store, true);
     return;
   }
 
-  syncVisibility(entry, false);
+  syncVisibility(entry, store, false);
 
   if (view.nodes.length === 0) {
     const first = entry.stage.firstElementChild;
@@ -241,7 +283,7 @@ function applyView(
       applyView(entry, nextView, store, tokenizeCodeLine);
       store.onStateChange?.();
     } catch (err) {
-      showUnexpectedError(entry, err);
+      showUnexpectedError(entry, store, err);
     }
   };
 

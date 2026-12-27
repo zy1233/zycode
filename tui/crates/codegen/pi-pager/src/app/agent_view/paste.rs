@@ -1491,6 +1491,7 @@ pub(super) mod paste_key_tests {
             vec![DiagramAffordancePlacement {
                 screen_rect: rect,
                 source: source.clone(),
+                is_iui: false,
             }],
             &theme,
         );
@@ -1540,6 +1541,7 @@ pub(super) mod paste_key_tests {
         let placement = |rect: Rect| DiagramAffordancePlacement {
             screen_rect: rect,
             source: "A-->B\n".to_string(),
+            is_iui: false,
         };
         let rect = Rect::new(0, 0, 80, 1);
         let modifier = |buf: &Buffer, x: u16| buf.cell((x, 0)).unwrap().modifier;
@@ -1597,6 +1599,7 @@ pub(super) mod paste_key_tests {
             vec![DiagramAffordancePlacement {
                 screen_rect: rect,
                 source: "A-->B\n".to_string(),
+                is_iui: false,
             }],
             &theme,
         );
@@ -1616,6 +1619,40 @@ pub(super) mod paste_key_tests {
             1,
             "only the [Open Image] hit-rect is registered",
         );
+    }
+    #[test]
+    fn paints_iui_affordance_row_with_copy_source_only() {
+        use crate::scrollback::blocks::mermaid_content::{AffordanceKind, iui_affordance_button};
+        use crate::scrollback::render::DiagramAffordancePlacement;
+        use ratatui::buffer::Buffer;
+        use ratatui::layout::Rect;
+        let theme = Theme::current();
+        let mut agent = make_agent();
+        let rect = Rect::new(0, 0, 80, 1);
+        let mut buf = Buffer::empty(rect);
+        let source = "<Text>hi</Text>\n".to_string();
+        agent.paint_diagram_affordances(
+            &mut buf,
+            vec![DiagramAffordancePlacement {
+                screen_rect: rect,
+                source: source.clone(),
+                is_iui: true,
+            }],
+            &theme,
+        );
+        let row: String = (0..80)
+            .filter_map(|x| buf.cell((x, 0)).map(|c| c.symbol()))
+            .collect();
+        assert!(row.contains("\u{25c7} iui"), "got {row:?}");
+        assert!(row.contains("[Copy Source]"), "got {row:?}");
+        assert!(!row.contains("[Open Image]"), "got {row:?}");
+        assert!(!row.contains("[Copy Image Path]"), "got {row:?}");
+        let btn = iui_affordance_button();
+        assert_eq!(agent.inline_media_hits.mermaid_buttons.len(), 1);
+        let (hit, kind, idx) = agent.inline_media_hits.mermaid_buttons[0];
+        assert_eq!(hit.x, btn.col);
+        assert_eq!(kind, AffordanceKind::CopySource);
+        assert_eq!(agent.inline_media_hits.mermaid_sources[idx], source);
     }
     /// `render_dropdown_chrome` anchors the items band above the prompt by
     /// default (full TUI) and below it when `below = true` (minimal mode).

@@ -214,6 +214,10 @@ pub struct MarkdownParser<'a, 'b, 'syn, 'oc> {
     /// required by the line-numbered plan preview, where rendered lines
     /// must map 1:1 to file lines.
     collapse_soft_breaks: bool,
+    /// When `true`, closed `iui` fenced code blocks render as a framed
+    /// plain-text `snapshot()` (via `pi-iui`) instead of raw source.
+    /// Defaults to `false` so non-assistant surfaces never interpret `iui`.
+    render_iui: bool,
     /// In-progress fenced code block, set between its start and end events.
     pending_code_block: Option<PendingCodeBlock>,
 }
@@ -245,6 +249,30 @@ fn is_br_tag(html: &str) -> bool {
     let tag = inner.trim();
     let tag = tag.strip_suffix('/').map_or(tag, str::trim);
     tag.eq_ignore_ascii_case("br")
+}
+
+/// Truncate `s` to fit within `max_width` display columns, appending `…` when
+/// characters are dropped.
+fn truncate_display_width(s: &str, max_width: usize) -> String {
+    if max_width == 0 {
+        return String::new();
+    }
+    if unicode_display_width(s) <= max_width {
+        return s.to_string();
+    }
+    let budget = max_width.saturating_sub(1);
+    let mut out = String::new();
+    let mut used = 0usize;
+    for g in s.graphemes(true) {
+        let gw = unicode_display_width(g);
+        if used + gw > budget {
+            break;
+        }
+        out.push_str(g);
+        used += gw;
+    }
+    out.push('…');
+    out
 }
 
 /// URLs (validated via `url::Url::parse`) are treated as unbreakable
@@ -432,6 +460,7 @@ impl<'a, 'b, 'syn, 'oc> MarkdownParser<'a, 'b, 'syn, 'oc> {
             max_table_width: None,
             link_id_counter: 0,
             collapse_soft_breaks: true,
+            render_iui: false,
             pending_code_block: None,
         }
     }
@@ -443,6 +472,13 @@ impl<'a, 'b, 'syn, 'oc> MarkdownParser<'a, 'b, 'syn, 'oc> {
     /// `line_source_map` entry.
     pub fn collapse_soft_breaks(mut self, collapse: bool) -> Self {
         self.collapse_soft_breaks = collapse;
+        self
+    }
+
+    /// Set whether closed `iui` fenced code blocks render as a framed
+    /// plain-text `snapshot()` (defaults to `false`).
+    pub fn render_iui(mut self, enabled: bool) -> Self {
+        self.render_iui = enabled;
         self
     }
 
@@ -611,6 +647,16 @@ impl<'a, 'b, 'syn, 'oc> MarkdownParser<'a, 'b, 'syn, 'oc> {
                             .is_some_and(|t| t.eq_ignore_ascii_case("mermaid"))
                         && range.end < self.text.len()
                         && self.try_push_mermaid(&text, &range)
+                    {
+                        return;
+                    }
+                    // Closed iui fences render as a framed snapshot() when enabled
+                    // (open fences fall through so raw source shows while streaming).
+                    if self.render_iui
+                        && let Some(lang) = parent_code_block.as_deref()
+                        && lang.split_whitespace().next() == Some("iui")
+                        && range.end < self.text.len()
+                        && self.try_push_iui(&text, &range)
                     {
                         return;
                     }
@@ -1380,6 +1426,137 @@ impl<'a, 'b, 'syn, 'oc> MarkdownParser<'a, 'b, 'syn, 'oc> {
             }
             None => false,
         }
+    }
+
+    /// Render a closed `iui` code block via `pi-iui` into a [`MermaidReplace`].
+    ///
+    /// On valid blocks, draws `snapshot()` inside a Unicode box frame with the
+    /// section 8.5 header. On error, renders the formatted error line followed
+    /// by the raw source so the user can inspect or copy it.
+    fn try_push_iui(&mut self, text: &str, range: &Range<usize>) -> bool {
+        let mut rt = pi_iui::Runtime::new();
+        let view = rt.update(text, true);
+
+        if view.status == pi_iui::IuiStatus::Error {
+            let err_line = view
+                .error
+                .as_ref()
+                .map(pi_iui::format_iui_error)
+                .unwrap_or_else(|| "This view cannot be drawn".to_string());
+            let err_style = self.ms.strong_inner.style_into();
+            let code_style = self.ms.code_untagged.style_into();
+            let mut plain_lines = vec![err_line.clone()];
+            let mut styled_lines = vec![Line::from(Span::styled(err_line, err_style))];
+            for src_line in text.lines() {
+                plain_lines.push(src_line.to_string());
+                styled_lines.push(Line::from(Span::styled(src_line.to_string(), code_style)));
+            }
+            self.buffers
+                .mermaid_replaces
+                .push(crate::buffers::MermaidReplace {
+                    lines: plain_lines,
+                    styled_lines,
+                    range: range.clone(),
+                });
+            return true;
+        }
+
+        const HEADER: &str = "Interactive view · changes only this view";
+        let snap = rt.snapshot();
+        let max_inner = self
+            .max_table_width
+            .filter(|&w| w >= 8)
+            .map(|w| w.saturating_sub(4));
+
+        let mut body_lines: Vec<String> = Vec::new();
+        for raw_line in if snap.is_empty() {
+            vec![""]
+        } else {
+            snap.lines().collect()
+        } {
+            if raw_line.is_empty() {
+                body_lines.push(String::new());
+            } else if let Some(limit) = max_inner {
+                for wrapped in textwrap::wrap(raw_line, limit) {
+                    body_lines.push(wrapped.into_owned());
+                }
+            } else {
+                body_lines.push(raw_line.to_string());
+            }
+        }
+        if body_lines.is_empty() {
+            body_lines.push(String::new());
+        }
+
+        let content_max_w = body_lines
+            .iter()
+            .map(|l| unicode_display_width(l))
+            .max()
+            .unwrap_or(0);
+        let header_text = match max_inner {
+            Some(limit) if unicode_display_width(HEADER) + 2 > limit => {
+                truncate_display_width(HEADER, limit.saturating_sub(2))
+            }
+            _ => HEADER.to_string(),
+        };
+        let header_w = unicode_display_width(&header_text);
+        let inner_w = match max_inner {
+            Some(limit) => (header_w + 2).max(content_max_w).min(limit),
+            None => (header_w + 2).max(content_max_w),
+        };
+
+        let border_style = self.ms.rule.style_into();
+        let header_style = self.ms.emphasis_inner.style_into();
+        let text_style = self.ms.text.style_into();
+
+        let top_plain;
+        let top_styled;
+        if header_w == 0 {
+            let dashes = "─".repeat(inner_w + 2);
+            top_plain = format!("┌{dashes}┐");
+            top_styled = Line::from(Span::styled(top_plain.clone(), border_style));
+        } else {
+            let trailing = "─".repeat(inner_w.saturating_sub(header_w + 1));
+            top_plain = format!("┌─ {header_text} {trailing}┐");
+            top_styled = Line::from(vec![
+                Span::styled("┌─ ", border_style),
+                Span::styled(header_text, header_style),
+                Span::styled(format!(" {trailing}┐"), border_style),
+            ]);
+        }
+
+        let mut plain_lines = Vec::with_capacity(body_lines.len() + 2);
+        let mut styled_lines = Vec::with_capacity(body_lines.len() + 2);
+        plain_lines.push(top_plain);
+        styled_lines.push(top_styled);
+
+        for line in body_lines {
+            let display_line = if unicode_display_width(&line) > inner_w {
+                truncate_display_width(&line, inner_w)
+            } else {
+                line
+            };
+            let pad = " ".repeat(inner_w.saturating_sub(unicode_display_width(&display_line)));
+            plain_lines.push(format!("│ {display_line}{pad} │"));
+            styled_lines.push(Line::from(vec![
+                Span::styled("│ ", border_style),
+                Span::styled(display_line, text_style),
+                Span::styled(format!("{pad} │"), border_style),
+            ]));
+        }
+
+        let bottom_plain = format!("└{}┘", "─".repeat(inner_w + 2));
+        plain_lines.push(bottom_plain.clone());
+        styled_lines.push(Line::from(Span::styled(bottom_plain, border_style)));
+
+        self.buffers
+            .mermaid_replaces
+            .push(crate::buffers::MermaidReplace {
+                lines: plain_lines,
+                styled_lines,
+                range: range.clone(),
+            });
+        true
     }
 
     /// Apply inline-code styling to a code/math span: dim the delimiters,

@@ -31,6 +31,8 @@ import { formatShortcutHint } from "./tooltip";
 /** `typography` sets the sizes of all parts, so there is no `classes`, and `class` has no size. */
 export type ThemedTextViewProps = Omit<TextViewProps, "classes"> & {
   typography: TextViewTypography;
+  /** Optional replacement for copied Markdown (e.g. `iui` blocks replaced with `snapshot()`). */
+  copyMarkdownText?: () => string;
 };
 
 let closeActiveTextViewMenu: (() => void) | null = null;
@@ -46,6 +48,17 @@ function assignRef(
 }
 
 function resolvePlainText(props: ThemedTextViewProps): string {
+  if (props.copyMarkdownText) {
+    const md = props.copyMarkdownText();
+    try {
+      const doc = TextView.parse(md, props.options ?? null, null);
+      const plain = TextView.plainText(doc);
+      if (plain.trim()) return plain;
+    } catch {
+      // Fall back to snapshot-substituted markdown if parsing fails.
+    }
+    return md;
+  }
   if (props.document) {
     try {
       return TextView.plainText(props.document);
@@ -133,7 +146,7 @@ export function ThemedTextView(props: ThemedTextViewProps) {
   };
 
   const handleCopyMarkdown = () => {
-    const md = props.markdown ?? "";
+    const md = props.copyMarkdownText ? props.copyMarkdownText() : (props.markdown ?? "");
     closeMenu();
     if (!md) return;
     void Clipboard.writeText(md).catch(() => {

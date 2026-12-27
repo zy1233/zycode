@@ -148,6 +148,10 @@ pub struct StreamingMarkdownRenderer {
     /// Set `false` for source-faithful rendering (plan preview).
     collapse_soft_breaks: bool,
 
+    /// Whether closed `iui` fenced blocks render as framed `snapshot()` output.
+    /// Defaults to `false`; only assistant message blocks opt in.
+    render_iui: bool,
+
     /// Incremental highlighter for the trailing still-open fenced code block.
     ///
     /// Persists syntect's resumable per-line state across `rerender_tail` calls
@@ -190,6 +194,7 @@ impl Clone for StreamingMarkdownRenderer {
         let mut new = Self::new(self.style, self.pretty);
         new.set_max_table_width(self.max_table_width);
         new.set_collapse_soft_breaks(self.collapse_soft_breaks);
+        new.set_render_iui(self.render_iui);
         // `self.source` is already normalized, so append it verbatim (do NOT
         // re-run the normalizer, which could hold back a trailing ambiguous
         // suffix and make the clone's source diverge). Copy the normalizer
@@ -213,6 +218,7 @@ impl StreamingMarkdownRenderer {
             pretty,
             max_table_width: None,
             collapse_soft_breaks: true,
+            render_iui: false,
             open_code: None,
             normalizer: LatexDelimiterNormalizer::new(),
         }
@@ -253,6 +259,17 @@ impl StreamingMarkdownRenderer {
     pub fn set_collapse_soft_breaks(&mut self, collapse: bool) {
         if self.collapse_soft_breaks != collapse {
             self.collapse_soft_breaks = collapse;
+            self.frozen = FrozenState::default();
+            self.output.clear();
+            self.open_code = None;
+        }
+    }
+
+    /// Set whether closed `iui` fenced code blocks render as framed
+    /// `snapshot()` output (defaults to `false`). Resets frozen state on toggle.
+    pub fn set_render_iui(&mut self, enabled: bool) {
+        if self.render_iui != enabled {
+            self.render_iui = enabled;
             self.frozen = FrozenState::default();
             self.output.clear();
             self.open_code = None;
@@ -354,6 +371,7 @@ impl StreamingMarkdownRenderer {
             self.max_table_width,
             self.frozen.next_link_id,
             self.collapse_soft_breaks,
+            self.render_iui,
             open_code,
         );
 
@@ -530,6 +548,7 @@ impl StreamingMarkdownRenderer {
             // counter to the post-render value :sadge:
             0,
             self.collapse_soft_breaks,
+            self.render_iui,
             // finish() is a full batch re-render: never use the incremental cache.
             None,
         );

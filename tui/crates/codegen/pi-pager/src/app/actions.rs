@@ -247,6 +247,10 @@ pub enum Action {
     /// SHELL-owned: updates the process-wide cache mirror and persists to
     /// `[ui].render_mermaid` in config.toml via `Effect::PersistSetting`.
     SetRenderMermaid(crate::appearance::RenderMermaid),
+    /// Set how ` ```iui ` code blocks render in assistant messages (auto/on/off).
+    /// SHELL-owned: updates the process-wide cache mirror and persists to
+    /// `[ui].render_iui` in config.toml via `Effect::PersistSetting`.
+    SetRenderIui(crate::appearance::RenderIui),
     /// Set vim-style scrollback keybindings. SHELL-owned: persisted to
     /// `[ui].vim_mode` in config.toml via `Effect::PersistSetting`.
     /// Used by the settings modal; the `ToggleVimMode` variant covers

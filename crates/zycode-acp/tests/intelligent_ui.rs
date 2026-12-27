@@ -167,3 +167,28 @@ async fn chat_gateway_never_receives_intelligent_ui_prompt() {
         "chat gateway got iui prompt:\n{prompt}"
     );
 }
+
+/// The daemon announces X18 once for all its clients. It opens the session of a remote client
+/// (the chat gateway, which cannot draw a view) with `_meta.intelligentUi: false`.
+#[tokio::test]
+async fn a_session_opened_without_views_gets_no_prompt_although_the_client_announced_x18() {
+    let (_, prompt) = run_session_prompt(
+        true,
+        "zycode-daemon",
+        json!({
+            "_meta": {
+                "pi/capabilities": {
+                    "intelligentUi": {"version": 1, "components": all_v1_components()}
+                }
+            }
+        }),
+        Some(json!({"planMode": false, "intelligentUi": false})),
+    )
+    .await;
+
+    assert!(!prompt.is_empty());
+    assert!(
+        !prompt.contains("```iui"),
+        "unexpected iui prompt:\n{prompt}"
+    );
+}

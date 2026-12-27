@@ -333,6 +333,8 @@
     "steered": "Orienté",
     "copiedCode": "Copié",
     "copyCode": "Copier le code",
+    "copiedMessage": "Message copié",
+    "copyMessage": "Copier le message",
     "reasoningInline": "Réflexion : %{text}",
     "reasoningHeader": "%{chevron} Réflexion (%{count} car.)",
     "toggleReasoningA11y": "Afficher/masquer la réflexion",

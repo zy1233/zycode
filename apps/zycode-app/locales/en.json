@@ -333,6 +333,8 @@
     "steered": "Steered",
     "copiedCode": "Copied",
     "copyCode": "Copy code",
+    "copiedMessage": "Message copied",
+    "copyMessage": "Copy message",
     "reasoningInline": "Reasoning: %{text}",
     "reasoningHeader": "%{chevron} Reasoning (%{count} chars)",
     "toggleReasoningA11y": "Toggle assistant reasoning",

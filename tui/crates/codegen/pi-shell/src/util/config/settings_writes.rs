@@ -235,6 +235,12 @@ pub async fn set_render_mermaid(value: String) -> Result<()> {
     update_config(|cfg| cfg.ui.render_mermaid = Some(value)).await
 }
 
+/// Persist `[ui].render_iui` via `update_config`. Value is one of the
+/// canonical strings `auto` | `on` | `off`.
+pub async fn set_render_iui(value: String) -> Result<()> {
+    update_config(|cfg| cfg.ui.render_iui = Some(value)).await
+}
+
 /// Persist `[ui].hunk_tracker_mode` via `update_config`. Value is one of the
 /// canonical strings `agent_only` | `all_dirty` | `off`.
 /// Restart-required: the mode is read once at connect time.

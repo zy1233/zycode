@@ -795,6 +795,8 @@ fn rows_contain_categories_and_settings_through_pr_14() {
             // SHELL-owned render_mermaid (Appearance,
             // declared after the theme enums).
             "render_mermaid",
+            // SHELL-owned render_iui (Appearance).
+            "render_iui",
             // Int in Appearance category.
             "max_thoughts_width",
             // SHELL-owned show_thinking_blocks (Appearance; live cache).
@@ -921,6 +923,7 @@ fn the_page_does_not_offer_the_settings_the_agent_does_not_back() {
             "auto_dark_theme",
             "auto_light_theme",
             "render_mermaid",
+            "render_iui",
             "max_thoughts_width",
             "show_thinking_blocks",
             "respect_manual_folds",

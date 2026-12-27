@@ -621,6 +621,10 @@ pub fn current_value_for(
         "render_mermaid" => Some(SettingValue::Enum(
             crate::appearance::cache::load_render_mermaid().as_canonical(),
         )),
+        // render_iui: SHELL-owned (persisted to `[ui].render_iui`), live cache.
+        "render_iui" => Some(SettingValue::Enum(
+            crate::appearance::cache::load_render_iui().as_canonical(),
+        )),
         // permission_mode: live snapshot wins over on-disk value.
         // yolo=true → "always-approve"; else honor ui ("auto" / "default" / "ask").
         "permission_mode" => Some(SettingValue::Enum(if pager.yolo_mode {
@@ -1044,6 +1048,23 @@ mod tests {
                     assert_eq!(
                         *default, expected,
                         "render_mermaid default drifts from UiConfig::default()",
+                    );
+                }
+                // render_iui: Option<String>; None → "auto".
+                ("render_iui", SettingKind::Enum { default, .. }) => {
+                    assert_eq!(
+                        ui.render_iui, None,
+                        "test assumes UiConfig::default().render_iui is None",
+                    );
+                    let expected = ui
+                        .render_iui
+                        .as_deref()
+                        .and_then(crate::appearance::RenderIui::from_canonical)
+                        .map(|k| k.as_canonical())
+                        .unwrap_or("auto");
+                    assert_eq!(
+                        *default, expected,
+                        "render_iui default drifts from UiConfig::default()",
                     );
                 }
                 // scroll_speed: Option<u8>; None → 50.

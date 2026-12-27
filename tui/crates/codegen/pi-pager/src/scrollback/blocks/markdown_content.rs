@@ -32,6 +32,7 @@ struct RenderState {
     cache_width: usize,
     cache_generation: u64,
     cache_theme: ThemeKind,
+    cache_render_iui: bool,
     cache_lines: Vec<Line<'static>>,
     cache_joiners: Vec<Option<String>>,
     /// Number of pre-wrap (renderer output) lines that were frozen at the time
@@ -55,6 +56,9 @@ struct RenderState {
 pub struct MarkdownContent {
     state: RefCell<RenderState>,
     current_raw: bool,
+    /// Only assistant messages opt in; thinking, prompts, plans, and file
+    /// viewers always leave this `false` so they never interpret `iui` fences.
+    allow_iui: bool,
     generation: u64,
 }
 
@@ -79,7 +83,13 @@ impl MarkdownContent {
     /// within `w` display columns.  This is useful for pre-rendering
     /// markdown before the final display width is known (e.g., plan preview).
     pub fn new_with_table_width(text: impl Into<String>, max_table_width: Option<usize>) -> Self {
-        Self::new_inner(text, max_table_width, true)
+        Self::new_inner(text, max_table_width, true, false)
+    }
+
+    /// Create assistant-message content with `iui` rendering opted in (still
+    /// gated by the live `render_iui` user setting).
+    pub(crate) fn new_assistant(text: impl Into<String>) -> Self {
+        Self::new_inner(text, None, true, true)
     }
 
     /// Create source-faithful content: CommonMark soft breaks are preserved
@@ -89,17 +99,24 @@ impl MarkdownContent {
     /// Used by the line-numbered plan preview, where rendered lines must map
     /// back to file lines (e.g. for commenting on a line range).
     pub fn new_source_faithful(text: impl Into<String>, max_table_width: Option<usize>) -> Self {
-        Self::new_inner(text, max_table_width, false)
+        Self::new_inner(text, max_table_width, false, false)
+    }
+
+    fn should_render_iui() -> bool {
+        crate::appearance::cache::load_render_iui() != crate::appearance::RenderIui::Off
     }
 
     fn new_inner(
         text: impl Into<String>,
         max_table_width: Option<usize>,
         collapse_soft_breaks: bool,
+        allow_iui: bool,
     ) -> Self {
+        let render_iui = allow_iui && Self::should_render_iui();
         let mut renderer = StreamingMarkdownRenderer::new(md_style::style(), true);
         renderer.set_max_table_width(max_table_width);
         renderer.set_collapse_soft_breaks(collapse_soft_breaks);
+        renderer.set_render_iui(render_iui);
         let text = text.into();
         let expanded = pi_pager_render::appearance::expand_tabs(&text);
         renderer.push(&expanded);
@@ -113,12 +130,14 @@ impl MarkdownContent {
                 cache_width: 0,
                 cache_generation: 0,
                 cache_theme: theme_cache::current_kind(),
+                cache_render_iui: render_iui,
                 cache_lines: Vec::new(),
                 cache_joiners: Vec::new(),
                 frozen_pre_wrap_count: 0,
                 frozen_wrapped_count: 0,
             }),
             current_raw: false,
+            allow_iui,
             generation: 1,
         }
     }
@@ -131,13 +150,34 @@ impl MarkdownContent {
                 cache_width: 0,
                 cache_generation: 0,
                 cache_theme: theme_cache::current_kind(),
+                cache_render_iui: false,
                 cache_lines: Vec::new(),
                 cache_joiners: Vec::new(),
                 frozen_pre_wrap_count: 0,
                 frozen_wrapped_count: 0,
             }),
             current_raw: false,
+            allow_iui: false,
             generation: 0,
+        }
+    }
+
+    /// Opt this content into Intelligent UI rendering (assistant messages only).
+    /// Actual rendering remains gated by the live `render_iui` setting.
+    pub fn enable_iui(&mut self) {
+        if self.allow_iui {
+            return;
+        }
+        self.allow_iui = true;
+        let render_iui = Self::should_render_iui();
+        let state = self.state.get_mut();
+        state.cache_render_iui = render_iui;
+        state.renderer.set_render_iui(render_iui);
+        if !state.renderer.source().is_empty() {
+            state.renderer.finish(Some(get_syntect()));
+            state.frozen_pre_wrap_count = 0;
+            state.frozen_wrapped_count = 0;
+            self.generation += 1;
         }
     }
 
@@ -249,6 +289,18 @@ impl MarkdownContent {
         super::mermaid_content::MermaidContent::from_view(&state.renderer.view())
     }
 
+    /// Pre-wrap line ranges of closed ` ```iui ` blocks in document order.
+    pub fn iui_block_ranges(&self) -> Vec<std::ops::Range<usize>> {
+        let state = self.state.borrow();
+        super::mermaid_content::iui_block_ranges(&state.renderer.view())
+    }
+
+    /// Build the Intelligent UI detection skeleton from the current view.
+    pub fn iui_content(&self) -> super::mermaid_content::IuiContent {
+        let state = self.state.borrow();
+        super::mermaid_content::IuiContent::from_view(&state.renderer.view())
+    }
+
     /// Get the current generation counter.
     ///
     /// Bumped on every content mutation (push_chunk, finish, set_raw_mode).
@@ -303,6 +355,15 @@ impl MarkdownContent {
     fn ensure_wrapped(&self, width: usize) {
         let mut state = self.state.borrow_mut();
         let current_theme = theme_cache::current_kind();
+        let want_iui = self.allow_iui && Self::should_render_iui();
+
+        if state.cache_render_iui != want_iui {
+            state.renderer.set_render_iui(want_iui);
+            state.cache_render_iui = want_iui;
+            state.cache_generation = u64::MAX;
+            state.frozen_pre_wrap_count = 0;
+            state.frozen_wrapped_count = 0;
+        }
 
         // If the theme changed, update the renderer's style so the re-render
         // below picks up the new colors. Resetting cache_generation forces

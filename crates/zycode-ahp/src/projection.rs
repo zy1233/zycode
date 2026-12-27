@@ -190,6 +190,9 @@ enum ChangesetScope<'a> {
     Turn(&'a str),
 }
 
+/// Fallback line emitted by the Agents window in place of an `iui` fenced block (spec §8.6).
+const IUI_FALLBACK_LINE: &str = "Interactive view (open this chat in VS Code)";
+
 #[derive(Debug, Clone)]
 struct TurnTrack {
     id: String,
@@ -197,6 +200,7 @@ struct TurnTrack {
     markdown_part: Option<String>,
     reasoning_part: Option<String>,
     had_text: bool,
+    iui_filter: IuiMarkdownFilter,
     tools: HashMap<String, ToolTrack>,
     last_error: Option<String>,
 }
@@ -1019,21 +1023,24 @@ impl SessionProjection {
         out
     }
 
-    fn on_text(&mut self, delta: &str, _now: u64) -> Vec<Emitted> {
+    fn emit_filtered_text(&mut self, text: &str) -> Vec<Emitted> {
+        if text.is_empty() {
+            return Vec::new();
+        }
         let Some(turn) = self.turn.as_ref() else {
             return Vec::new();
         };
         let turn_id = turn.id.clone();
         let existing = turn.markdown_part.clone();
-        let out = match existing {
+        match existing {
             Some(part_id) => self.emit_chat(json!({
-                "type": "chat/delta", "turnId": turn_id, "partId": part_id, "content": delta,
+                "type": "chat/delta", "turnId": turn_id, "partId": part_id, "content": text,
             })),
             None => {
                 let part_id = self.next_part_id("md");
                 let out = self.emit_chat(json!({
                     "type": "chat/responsePart", "turnId": turn_id,
-                    "part": { "kind": "markdown", "id": part_id, "content": delta },
+                    "part": { "kind": "markdown", "id": part_id, "content": text },
                 }));
                 if let Some(t) = self.turn.as_mut() {
                     t.markdown_part = Some(part_id);
@@ -1041,11 +1048,26 @@ impl SessionProjection {
                 }
                 out
             }
-        };
-        if let Some(t) = self.turn.as_mut() {
-            t.had_text = true;
         }
-        out
+    }
+
+    fn flush_iui_filter(&mut self) -> Vec<Emitted> {
+        let flushed = match self.turn.as_mut() {
+            Some(t) => t.iui_filter.finish(),
+            None => return Vec::new(),
+        };
+        self.emit_filtered_text(&flushed)
+    }
+
+    fn on_text(&mut self, delta: &str, _now: u64) -> Vec<Emitted> {
+        let filtered = {
+            let Some(turn) = self.turn.as_mut() else {
+                return Vec::new();
+            };
+            turn.had_text = true;
+            turn.iui_filter.push(delta)
+        };
+        self.emit_filtered_text(&filtered)
     }
 
     fn on_thinking(&mut self, delta: &str, now: u64) -> Vec<Emitted> {
@@ -1058,14 +1080,15 @@ impl SessionProjection {
                 "type": "chat/reasoning", "turnId": turn_id, "partId": part_id, "content": delta,
             })),
             None => {
+                let mut out = self.flush_iui_filter();
                 let part_id = self.next_part_id("rs");
-                let out = self.emit_chat(json!({
+                out.extend(self.emit_chat(json!({
                     "type": "chat/responsePart", "turnId": turn_id,
                     "part": {
                         "kind": "reasoning", "id": part_id, "content": delta,
                         "startedAt": iso_from_ms(now),
                     },
-                }));
+                })));
                 if let Some(t) = self.turn.as_mut() {
                     t.reasoning_part = Some(part_id);
                     t.markdown_part = None;
@@ -1082,12 +1105,17 @@ impl SessionProjection {
         tool_name: Option<&str>,
         raw_input: Option<&Value>,
     ) -> Vec<Emitted> {
-        let Some(turn) = self.turn.as_mut() else {
-            return Vec::new();
-        };
-        if turn.tools.contains_key(tool_call_id) {
+        if self
+            .turn
+            .as_ref()
+            .is_none_or(|t| t.tools.contains_key(tool_call_id))
+        {
             return Vec::new();
         }
+        let mut out = self.flush_iui_filter();
+        let Some(turn) = self.turn.as_mut() else {
+            return out;
+        };
         let turn_id = turn.id.clone();
         turn.markdown_part = None;
         turn.reasoning_part = None;
@@ -1142,7 +1170,8 @@ impl SessionProjection {
         {
             start["_meta"] = json!({ "subagentDescription": description });
         }
-        self.emit_chat(start)
+        out.extend(self.emit_chat(start));
+        out
     }
 
     /// The tool runs without a question: mark it ready (running) once.
@@ -2003,8 +2032,9 @@ impl SessionProjection {
     }
 
     fn on_turn_finished(&mut self, stop_reason: &str, now: u64) -> Vec<Emitted> {
+        let mut out = self.flush_iui_filter();
         let Some(turn) = self.turn.take() else {
-            return Vec::new();
+            return out;
         };
         let duration = now.saturating_sub(turn.started_ms);
         let action = match stop_reason {
@@ -2022,7 +2052,7 @@ impl SessionProjection {
             }),
             _ => json!({ "type": "chat/turnComplete", "turnId": turn.id, "duration": duration }),
         };
-        let mut out = self.emit_chat(action);
+        out.extend(self.emit_chat(action));
         // Steering messages that the turn did not use: a stopped turn drops them; after any
         // other end they wait, and the next turn starts with them (`next_queued_turn`).
         if stop_reason == "cancelled" {
@@ -2189,10 +2219,327 @@ impl TurnTrack {
             markdown_part: None,
             reasoning_part: None,
             had_text: false,
+            iui_filter: IuiMarkdownFilter::default(),
             tools: HashMap::new(),
             last_error: None,
         }
     }
+}
+
+/// A container that a line of Markdown can be in: a quote, or a list item whose content starts
+/// `width` columns to the right of where the item's line starts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MdContainer {
+    Quote,
+    Item { width: usize },
+}
+
+/// What the filter knows of the start of a line.
+struct LineStart {
+    /// How many of the open containers the line is still in.
+    kept: usize,
+    /// The containers that the line opens itself.
+    opened: Vec<MdContainer>,
+    /// Columns of white space before the content (4 or more: an indented code block, no fence).
+    indent: usize,
+    /// The byte where the content starts. `None`: only markers and white space so far.
+    content: Option<usize>,
+}
+
+/// Read the markers at the start of `line`, given the containers that are open (CommonMark's
+/// block structure, as much of it as decides where a fence starts and ends). `complete`: the
+/// line has ended, so `-` alone is a list marker. `in_fence`: a fence is open in the containers;
+/// a line that is still in them is code, and its markers are text.
+fn read_line_start(line: &str, open: &[MdContainer], in_fence: bool, complete: bool) -> LineStart {
+    let bytes = line.as_bytes();
+    // White space from `at`: the byte after it and its width in columns. `column` counts from
+    // the start of the line, for the tab stops.
+    let white = |mut at: usize, mut column: usize| {
+        let from = column;
+        while let Some(b) = bytes.get(at) {
+            match b {
+                b' ' => column += 1,
+                b'\t' => column += 4 - column % 4,
+                _ => break,
+            }
+            at += 1;
+        }
+        (at, column - from)
+    };
+    let (mut at, mut column) = (0, 0);
+    // Columns of white space that a container has not used yet, before `at`.
+    let mut indent;
+    (at, indent) = white(at, column);
+    column += indent;
+    let mut kept = 0;
+    for container in open {
+        match *container {
+            MdContainer::Quote if indent <= 3 && bytes.get(at) == Some(&b'>') => {
+                at += 1;
+                column += 1;
+                let (next, width) = white(at, column);
+                (at, column) = (next, column + width);
+                indent = width.saturating_sub(1);
+            }
+            MdContainer::Item { width } if indent >= width => indent -= width,
+            // An empty line does not end a list item.
+            MdContainer::Item { .. } if at == bytes.len() => indent = 0,
+            _ => break,
+        }
+        kept += 1;
+    }
+    let mut opened = Vec::new();
+    let is_code = in_fence && kept == open.len();
+    while !is_code && indent <= 3 {
+        let Some(&first) = bytes.get(at) else { break };
+        if first == b'>' {
+            at += 1;
+            column += 1;
+            let (next, width) = white(at, column);
+            (at, column) = (next, column + width);
+            indent = width.saturating_sub(1);
+            opened.push(MdContainer::Quote);
+            continue;
+        }
+        let digits = bytes[at..]
+            .iter()
+            .take_while(|b| b.is_ascii_digit())
+            .count();
+        let marker = match bytes.get(at + digits) {
+            Some(b'-' | b'*' | b'+') if digits == 0 => 1,
+            Some(b'.' | b')') if (1..=9).contains(&digits) => digits + 1,
+            // `12` may still become `12.`
+            None if (1..=9).contains(&digits) && !complete => {
+                return LineStart {
+                    kept,
+                    opened,
+                    indent,
+                    content: None,
+                };
+            }
+            _ => break,
+        };
+        let after = at + marker;
+        match bytes.get(after) {
+            Some(b' ' | b'\t') => {}
+            None if !complete => {
+                return LineStart {
+                    kept,
+                    opened,
+                    indent,
+                    content: None,
+                };
+            }
+            None => {}
+            Some(_) => break,
+        }
+        let (next, width) = white(after, column + marker);
+        // One to four columns belong to the marker. More: the item starts with indented code.
+        let own = if next == bytes.len() || width > 4 {
+            1
+        } else {
+            width
+        };
+        opened.push(MdContainer::Item {
+            width: indent + marker + own,
+        });
+        at = next;
+        column += marker + width;
+        indent = width.saturating_sub(own);
+    }
+    LineStart {
+        kept,
+        opened,
+        indent,
+        content: (at < bytes.len()).then_some(at),
+    }
+}
+
+/// An open fenced code block.
+#[derive(Debug, Clone, Copy)]
+struct OpenFence {
+    mark: char,
+    len: usize,
+    iui: bool,
+}
+
+/// What happens with the rest of a line whose start is known.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum RestOfLine {
+    /// Nothing is known yet: the start is in `line_buf`.
+    #[default]
+    Held,
+    Pass,
+    Drop,
+}
+
+/// Incremental Markdown filter for the Agents window (spec section 8.6): one line in place of
+/// each `iui` block. It holds back at most one line, and of a line of prose only the markers at
+/// its start. As in CommonMark, a block that is not closed ends with the list item or the quote
+/// that it is in, so the text after it stays.
+#[derive(Debug, Clone, Default)]
+struct IuiMarkdownFilter {
+    containers: Vec<MdContainer>,
+    fence: Option<OpenFence>,
+    line_buf: String,
+    rest: RestOfLine,
+    /// The last line of the open `iui` block is empty. If the block ends with its list item, the
+    /// empty line stays: it keeps the text after the item out of the item.
+    empty_line_dropped: bool,
+}
+
+impl IuiMarkdownFilter {
+    fn push(&mut self, chunk: &str) -> String {
+        let mut out = String::new();
+        for ch in chunk.chars() {
+            if ch == '\n' {
+                self.end_line("\n", &mut out);
+                continue;
+            }
+            match self.rest {
+                RestOfLine::Pass => out.push(ch),
+                RestOfLine::Drop => {}
+                RestOfLine::Held => {
+                    self.line_buf.push(ch);
+                    self.try_release(&mut out);
+                }
+            }
+        }
+        out
+    }
+
+    fn finish(&mut self) -> String {
+        let mut out = String::new();
+        self.end_line("", &mut out);
+        *self = Self::default();
+        out
+    }
+
+    /// Let the held start of a line go as soon as it cannot be part of a fence.
+    fn try_release(&mut self, out: &mut String) {
+        let start = read_line_start(
+            &self.line_buf,
+            &self.containers,
+            self.fence.is_some(),
+            false,
+        );
+        let Some(content) = start.content else {
+            return;
+        };
+        let text = &self.line_buf[content..];
+        let fence = self.fence.filter(|_| start.kept == self.containers.len());
+        let mark = fence.map_or_else(|| text.chars().next(), |f| Some(f.mark));
+        let mark = mark.filter(|m| matches!(m, '`' | '~'));
+        // A line that starts with the mark of a fence waits for its end: only then is it known
+        // if the fence opens or closes (`` ```a`b`` is text). Fewer than three marks are not one.
+        let may_be_fence = mark.is_some_and(|mark| {
+            let run = text.chars().take_while(|&c| c == mark).count();
+            start.indent <= 3 && run > 0 && (run >= 3 || run == text.len())
+        });
+        if may_be_fence {
+            return;
+        }
+        if fence.is_none() {
+            self.enter(&start, out);
+        }
+        if fence.is_some_and(|f| f.iui) {
+            self.empty_line_dropped = false;
+            self.rest = RestOfLine::Drop;
+        } else {
+            self.rest = RestOfLine::Pass;
+            out.push_str(&self.line_buf);
+        }
+        self.line_buf.clear();
+    }
+
+    /// The line is not in the open fence (any more): the containers are those of the line.
+    fn enter(&mut self, start: &LineStart, out: &mut String) {
+        if std::mem::take(&mut self.empty_line_dropped) {
+            out.push('\n');
+        }
+        self.fence = None;
+        self.containers.truncate(start.kept);
+        self.containers.extend_from_slice(&start.opened);
+    }
+
+    fn end_line(&mut self, eol: &str, out: &mut String) {
+        match std::mem::take(&mut self.rest) {
+            RestOfLine::Pass => return out.push_str(eol),
+            RestOfLine::Drop => return,
+            RestOfLine::Held => {}
+        }
+        let line = std::mem::take(&mut self.line_buf);
+        let (text, cr) = match line.strip_suffix('\r') {
+            Some(text) => (text, "\r"),
+            None => (line.as_str(), ""),
+        };
+        let start = read_line_start(text, &self.containers, self.fence.is_some(), true);
+        if let Some(fence) = self.fence
+            && start.kept == self.containers.len()
+        {
+            if start.indent <= 3
+                && start
+                    .content
+                    .is_some_and(|at| is_closing_fence(&text[at..], fence.mark, fence.len))
+            {
+                self.fence = None;
+            }
+            self.empty_line_dropped = fence.iui && start.content.is_none();
+            if !fence.iui {
+                out.push_str(&line);
+                out.push_str(eol);
+            }
+            return;
+        }
+        self.enter(&start, out);
+        if let Some(at) = start.content.filter(|_| start.indent <= 3)
+            && let Some((mark, len, lang)) = parse_opening_fence(&text[at..])
+        {
+            let iui = lang == "iui";
+            self.fence = Some(OpenFence { mark, len, iui });
+            if iui {
+                out.push_str(&text[..at]);
+                out.push_str(IUI_FALLBACK_LINE);
+                out.push_str(cr);
+                out.push_str(eol);
+                return;
+            }
+        }
+        out.push_str(&line);
+        out.push_str(eol);
+    }
+}
+
+fn parse_opening_fence(rest: &str) -> Option<(char, usize, &str)> {
+    let first = rest.as_bytes().first().copied()?;
+    if first != b'`' && first != b'~' {
+        return None;
+    }
+    let fence_len = rest.bytes().take_while(|&b| b == first).count();
+    if fence_len < 3 {
+        return None;
+    }
+    let after = &rest[fence_len..];
+    if first == b'`' && after.contains('`') {
+        return None;
+    }
+    let lang = after.split_whitespace().next().unwrap_or("");
+    Some((first as char, fence_len, lang))
+}
+
+fn is_closing_fence(rest: &str, fence_char: char, fence_len: usize) -> bool {
+    let count = rest.chars().take_while(|&c| c == fence_char).count();
+    if count < fence_len {
+        return false;
+    }
+    rest[count..].chars().all(|c| c == ' ' || c == '\t')
+}
+
+fn filter_iui_markdown(markdown: &str) -> String {
+    let mut filter = IuiMarkdownFilter::default();
+    let mut out = filter.push(markdown);
+    out.push_str(&filter.finish());
+    out
 }
 
 /// The daemon decision string for a client's answer (`zycode/approval/respond`).
@@ -2373,7 +2720,11 @@ fn completed_turn_json(user: &CommittedMessage, answers: &[CommittedMessage]) ->
             parts.push(json!({ "kind": "reasoning", "id": format!("{}-rs-{i}", user.id), "content": thinking }));
         }
         if !a.text.is_empty() {
-            parts.push(json!({ "kind": "markdown", "id": format!("{}-md-{i}", user.id), "content": a.text }));
+            parts.push(json!({
+                "kind": "markdown",
+                "id": format!("{}-md-{i}", user.id),
+                "content": filter_iui_markdown(&a.text),
+            }));
         }
     }
     let duration = answers
@@ -4163,6 +4514,182 @@ mod tests {
                 text: "hi".into(),
                 model: None
             }
+        );
+    }
+
+    fn turn_markdown(h: &Harness) -> String {
+        let parts =
+            h.p.chat
+                .active_turn
+                .as_ref()
+                .map(|t| t.response_parts.as_slice())
+                .or_else(|| h.p.chat.turns.last().map(|t| t.response_parts.as_slice()))
+                .expect("turn exists");
+        parts
+            .iter()
+            .filter_map(|part| match part {
+                ResponsePart::Markdown(m) => Some(m.content.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join("")
+    }
+
+    #[test]
+    fn streams_iui_fence_as_fallback_line_holding_at_most_one_line() {
+        let full = "Before.\n\n```iui\nconst [n, setN] = useState(3)\n<Card><Text>{n}</Text></Card>\n```\n\nAfter.";
+        let expected = "Before.\n\nInteractive view (open this chat in VS Code)\n\nAfter.";
+
+        // Stream 1 byte/char at a time to test incremental buffering.
+        let mut h = Harness::new(snapshot(json!({})));
+        h.event(committed("u1", "user", "Sizing please"));
+
+        let mut saw_prose_before_newline = false;
+        for ch in full.chars() {
+            let mut s = String::new();
+            s.push(ch);
+            h.event(json!({ "type": "text_delta", "delta": s }));
+            if ch == 'r' && !saw_prose_before_newline && turn_markdown(&h).starts_with("Befor") {
+                saw_prose_before_newline = true;
+            }
+        }
+        assert!(
+            saw_prose_before_newline,
+            "normal prose line must stream without waiting for newline"
+        );
+        h.event(json!({ "type": "turn_finished", "stop_reason": "end_turn" }));
+        assert_eq!(turn_markdown(&h), expected);
+
+        // Committed history (from_snapshot) produces the exact same Markdown.
+        let rebuilt = SessionProjection::from_snapshot(
+            &snapshot(json!({
+                "committed_messages": [
+                    { "id": "u1", "role": "user", "text": "Sizing please", "timestamp_ms": T0 },
+                    { "id": "a1", "role": "assistant", "text": full, "timestamp_ms": T0 + 10 },
+                ],
+            })),
+            None,
+            T0 + 10,
+        );
+        let md: String = rebuilt
+            .chat
+            .turns
+            .last()
+            .unwrap()
+            .response_parts
+            .iter()
+            .filter_map(|part| match part {
+                ResponsePart::Markdown(m) => Some(m.content.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join("");
+        assert_eq!(md, expected);
+    }
+
+    #[test]
+    fn keeps_nested_iui_in_outer_fence_and_other_fences_and_user_messages() {
+        let mut h = Harness::new(snapshot(json!({})));
+        let user_msg = "```iui\n<Card><Text>user</Text></Card>\n```";
+        h.event(committed("u1", "user", user_msg));
+        let assistant = concat!(
+            "````md\n```iui\n<Text>example</Text>\n```\n````\n",
+            "```iui2\n<Text>v2</Text>\n```\n",
+            "```intelligent-ui\n<Text>old</Text>\n```\n",
+            "> ```iui\n> <Text>quoted</Text>\n> ```\n",
+        );
+        h.event(json!({ "type": "text_delta", "delta": assistant }));
+        h.event(json!({ "type": "turn_finished", "stop_reason": "end_turn" }));
+        assert_eq!(h.p.chat.turns.last().unwrap().message.text, user_msg);
+        assert_eq!(
+            turn_markdown(&h),
+            concat!(
+                "````md\n```iui\n<Text>example</Text>\n```\n````\n",
+                "```iui2\n<Text>v2</Text>\n```\n",
+                "```intelligent-ui\n<Text>old</Text>\n```\n",
+                "> Interactive view (open this chat in VS Code)\n",
+            )
+        );
+    }
+
+    /// As in CommonMark, a block that is not closed ends with the quote or the list item that it
+    /// is in: the text after it stays. A block can also be the first thing in a list item.
+    #[test]
+    fn an_iui_block_ends_with_its_quote_or_list_item_and_can_start_one() {
+        let line = IUI_FALLBACK_LINE;
+        for (markdown, expected) in [
+            (
+                "> ```iui\n> <Text>a</Text>\n\nAfter\n",
+                format!("> {line}\n\nAfter\n"),
+            ),
+            (
+                "- x\n  ```iui\n  <Text>a\n\nAfter\n",
+                format!("- x\n  {line}\n\nAfter\n"),
+            ),
+            (
+                "- ```iui\n  <Text>a</Text>\n\n  <Text>b</Text>\n  ```\n- next\n",
+                format!("- {line}\n- next\n"),
+            ),
+            (
+                "1. ```iui\n   <Text>a</Text>\n   ```\nAfter\n",
+                format!("1. {line}\nAfter\n"),
+            ),
+            // A quoted fence that is not closed does not hide the block after the quote.
+            (
+                "> ```ts\n> x\n\n```iui\n<Text>a</Text>\n```\nEnd",
+                format!("> ```ts\n> x\n\n{line}\nEnd"),
+            ),
+            // Code: four columns of white space, and a marker inside another fence.
+            ("    ```iui\n    x\n", "    ```iui\n    x\n".to_owned()),
+            (
+                "```md\n- ```iui\n  x\n```\nEnd",
+                "```md\n- ```iui\n  x\n```\nEnd".to_owned(),
+            ),
+            // Inline code is not a fence.
+            ("``` a`b\ntext\n", "``` a`b\ntext\n".to_owned()),
+        ] {
+            assert_eq!(filter_iui_markdown(markdown), expected, "{markdown:?}");
+            let mut filter = IuiMarkdownFilter::default();
+            let mut streamed = String::new();
+            for ch in markdown.chars() {
+                streamed.push_str(&filter.push(&ch.to_string()));
+            }
+            streamed.push_str(&filter.finish());
+            assert_eq!(streamed, expected, "one character at a time: {markdown:?}");
+        }
+    }
+
+    /// Prose shows as it comes: only the markers at the start of a line wait.
+    #[test]
+    fn prose_does_not_wait_for_the_end_of_its_line() {
+        for (markdown, shown) in [
+            ("- it", "- it"),
+            ("12. it", "12. it"),
+            ("12", ""),
+            ("2026 was", "2026 was"),
+            ("`code` is", "`code` is"),
+            ("-1 is", "-1 is"),
+            ("```ts", ""),
+        ] {
+            assert_eq!(
+                IuiMarkdownFilter::default().push(markdown),
+                shown,
+                "{markdown:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn stopped_turn_with_unclosed_iui_fence_emits_only_fallback_line() {
+        let mut h = Harness::new(snapshot(json!({})));
+        h.event(committed("u1", "user", "go"));
+        for chunk in ["Intro\n", "```i", "ui\nconst x = 1\n<Card><Tex"] {
+            h.event(json!({ "type": "text_delta", "delta": chunk }));
+        }
+        h.event(json!({ "type": "turn_finished", "stop_reason": "end_turn" }));
+        assert_eq!(
+            turn_markdown(&h),
+            "Intro\nInteractive view (open this chat in VS Code)\n"
         );
     }
 }

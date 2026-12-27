@@ -37,7 +37,15 @@ from pi_chat_gateway.logs import (
 )
 from pi_chat_gateway.projects import FolderError, is_direct_child, make_folder, valid_name
 from pi_chat_gateway.render.cards import approval_cards, request_text, turn_card
-from pi_chat_gateway.render.text import REDACTED, Redactor, sanitize, split_markdown, utf8_len
+from pi_chat_gateway.render.text import (
+    IUI_FALLBACK_LINE,
+    REDACTED,
+    Redactor,
+    sanitize,
+    split_markdown,
+    utf8_len,
+    without_iui,
+)
 from pi_chat_gateway.render.view import TurnView
 from pi_chat_gateway.store import BindingKey, Owner, Store
 from pi_chat_gateway.texts import TABLES, Texts
@@ -1018,3 +1026,41 @@ def test_a_group_turn_card_names_the_tools_but_not_their_commands():
     assert "intra.example" not in body and "config.yaml" not in body
     direct, _ = turn_card(view, T, redact=None, show_thinking=False)
     assert "intra.example" in "\n".join(direct.blocks)
+
+
+# --- `iui` views (ACP item X18), which a chat cannot draw
+
+
+@pytest.mark.parametrize(
+    ("markdown", "shown"),
+    [
+        (
+            "You need 7.\n\n```iui\nconst [n, setN] = useState(7)\n<Text>{n}</Text>\n```\n\nOK?",
+            f"You need 7.\n\n{IUI_FALLBACK_LINE}\n\nOK?",
+        ),
+        # While the answer is written: the block is not closed yet.
+        ("You need 7.\n\n```iui\nconst [n", f"You need 7.\n\n{IUI_FALLBACK_LINE}"),
+        # In a list or a quote, the block ends with it; the text after it stays.
+        ("- ```iui\n  <Text>a</Text>\n  ```\n- b", f"- {IUI_FALLBACK_LINE}\n- b"),
+        ("> ```iui\n> <Text>a</Text>\n\nAfter", f"> {IUI_FALLBACK_LINE}\n\nAfter"),
+        ("- x\n  ```iui\n  <Text>a\n\nAfter", f"- x\n  {IUI_FALLBACK_LINE}\n\nAfter"),
+        # Two blocks.
+        (
+            "```iui\n<Text>a</Text>\n```\nb\n~~~iui\n<Text>c</Text>\n~~~",
+            f"{IUI_FALLBACK_LINE}\nb\n{IUI_FALLBACK_LINE}",
+        ),
+        # Not a view: another language, an example in a longer fence, and the word itself.
+        ("```iui2\n<Text>a</Text>\n```", "```iui2\n<Text>a</Text>\n```"),
+        ("````md\n```iui\n<Text>a</Text>\n```\n````", "````md\n```iui\n<Text>a</Text>\n```\n````"),
+        ("An `iui` block", "An `iui` block"),
+    ],
+)
+def test_a_chat_shows_one_line_in_place_of_an_iui_block(markdown, shown):
+    assert without_iui(markdown) == shown
+
+
+def test_the_answer_of_a_turn_never_holds_the_source_of_a_view():
+    """A chat of the desktop app can go on here, and its agent can write views."""
+    view = TurnView()
+    view.replace_text("Sizes:\n\n```iui\n<Text>{")
+    assert view.text == f"Sizes:\n\n{IUI_FALLBACK_LINE}"

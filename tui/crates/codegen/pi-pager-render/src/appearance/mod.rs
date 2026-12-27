@@ -16,6 +16,7 @@
 pub mod cache;
 mod config;
 pub mod permission_cursor;
+pub mod render_iui;
 pub mod render_mermaid;
 pub mod scroll_mode;
 pub mod text_selection;
@@ -27,6 +28,7 @@ pub use config::{
     RawAltScreenMode, RawAppearanceConfig, RawTerminalConfig, ScrollConfig, ScrollbackConfig,
     ScrollbarConfig, ToolBullet, ToolConfig, persist_respect_manual_folds,
 };
+pub use render_iui::RenderIui;
 pub use render_mermaid::RenderMermaid;
 pub use scroll_mode::ScrollMode;
 pub use text_selection::TextSelection;

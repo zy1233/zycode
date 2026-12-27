@@ -905,6 +905,7 @@ pub(super) fn action_for_enum(key: SettingKey, choice: &'static str) -> Option<A
         "permission_mode" => None,
         "plan_mode" => None,
         "render_mermaid" => None,
+        "render_iui" => None,
         "keep_text_selection" => None,
         "scroll_mode" => None,
         _ => None,
@@ -949,6 +950,9 @@ pub(super) fn action_for_enum_commit(key: SettingKey, choice: &'static str) -> O
         "voice_stt_language" => Some(Action::SetVoiceSttLanguage(choice.to_string())),
         "render_mermaid" => {
             crate::appearance::RenderMermaid::from_canonical(choice).map(Action::SetRenderMermaid)
+        }
+        "render_iui" => {
+            crate::appearance::RenderIui::from_canonical(choice).map(Action::SetRenderIui)
         }
         "keep_text_selection" => crate::appearance::TextSelection::from_canonical(choice)
             .map(Action::SetKeepTextSelection),

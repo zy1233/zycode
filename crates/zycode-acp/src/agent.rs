@@ -100,6 +100,9 @@ struct SessionState {
     /// The client opened the session with `_meta.planMode: false`: no Plan mode (the daemon, for
     /// a remote client).
     no_plan: bool,
+    /// The client opened the session with `_meta.intelligentUi: false` (X18): no `iui` views, also
+    /// when the client announced them (the daemon, for a remote client).
+    no_iui: bool,
     /// The notes that the user said no to ([`crate::memory`]).
     declined_notes: Arc<crate::memory::Declined>,
     /// X9: the steers of the running prompt, and where that prompt is.
@@ -1174,6 +1177,10 @@ impl Agent {
                 .and_then(|m| m.get("planMode"))
                 .and_then(Value::as_bool)
                 == Some(false),
+            no_iui: meta
+                .and_then(|m| m.get(zycode_protocol::ACP_INTELLIGENT_UI_CAPABILITY))
+                .and_then(Value::as_bool)
+                == Some(false),
             declined_notes: Arc::default(),
             steers: Mutex::new(SteerState::default()),
             auto,
@@ -1252,7 +1259,7 @@ impl Agent {
     }
 
     /// Make a session (`session/new`). Of `meta`, `sessionId` (a UUID the client chose),
-    /// `yoloMode`, `autoMode` and `planMode` are read.
+    /// `yoloMode`, `autoMode`, `planMode` and `intelligentUi` are read.
     pub async fn create_session(
         &self,
         cwd: String,
@@ -3309,20 +3316,22 @@ impl Agent {
         options.pdd_kit = state.pdd.as_ref().map(|pdd| {
             crate::pdd_kit::prompt_block(&pdd.status.lock_ignore_poison(), pdd.ast_grep)
         });
-        options.intelligent_ui =
-            if config.intelligent_ui && self.client_interactive.load(Ordering::SeqCst) {
-                self.client_intelligent_ui
-                    .lock_ignore_poison()
-                    .as_ref()
-                    .and_then(|cap| {
-                        zycode_protocol::render_intelligent_ui_prompt(
-                            &cap.components,
-                            tools.contains(&crate::ask::NAME),
-                        )
-                    })
-            } else {
-                None
-            };
+        options.intelligent_ui = if config.intelligent_ui
+            && self.client_interactive.load(Ordering::SeqCst)
+            && !state.no_iui
+        {
+            self.client_intelligent_ui
+                .lock_ignore_poison()
+                .as_ref()
+                .and_then(|cap| {
+                    zycode_protocol::render_intelligent_ui_prompt(
+                        &cap.components,
+                        tools.contains(&crate::ask::NAME),
+                    )
+                })
+        } else {
+            None
+        };
         if config.git_enabled && trusted {
             options.git_status = snapshot_git_context(
                 &cwd,

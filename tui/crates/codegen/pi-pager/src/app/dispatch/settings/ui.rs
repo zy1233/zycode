@@ -8,7 +8,8 @@ use super::setters::{
     set_display_refresh_auto_cadence_inner, set_fork_secondary_model_inner,
     set_group_tool_verbs_inner, set_hunk_tracker_mode_inner, set_invert_scroll_inner,
     set_keep_text_selection_inner, set_max_thoughts_width_inner, set_page_flip_on_send_inner,
-    set_prompt_suggestions_inner, set_remember_tool_approvals_inner, set_render_mermaid_inner,
+    set_prompt_suggestions_inner, set_remember_tool_approvals_inner, set_render_iui_inner,
+    set_render_mermaid_inner,
     set_respect_manual_folds_inner, set_screen_mode_inner, set_scroll_lines_inner,
     set_scroll_mode_inner, set_scroll_speed_inner, set_show_thinking_blocks_inner,
     set_show_tips_inner, set_simple_mode_inner, set_theme_inner, set_timeline_inner,
@@ -663,6 +664,9 @@ pub(in crate::app::dispatch) fn action_for_reset(
         ("render_mermaid", SettingValue::Enum(s)) => {
             crate::appearance::RenderMermaid::from_canonical(s).map(Action::SetRenderMermaid)
         }
+        ("render_iui", SettingValue::Enum(s)) => {
+            crate::appearance::RenderIui::from_canonical(s).map(Action::SetRenderIui)
+        }
         ("vim_mode", SettingValue::Bool(b)) => Some(Action::SetVimMode(*b)),
         ("remember_tool_approvals", SettingValue::Bool(b)) => {
             Some(Action::SetRememberToolApprovals(*b))
@@ -1013,6 +1017,12 @@ pub(in crate::app::dispatch) fn apply_setting_rollback(
         ("render_mermaid", SettingValue::Enum(s)) => {
             if let Some(kind) = crate::appearance::RenderMermaid::from_canonical(s) {
                 set_render_mermaid_inner(kind);
+            }
+        }
+        // render_iui: restore the cache mirror to the canonical value.
+        ("render_iui", SettingValue::Enum(s)) => {
+            if let Some(kind) = crate::appearance::RenderIui::from_canonical(s) {
+                set_render_iui_inner(kind);
             }
         }
         // hunk_tracker_mode: restore the in-memory ui mirror.

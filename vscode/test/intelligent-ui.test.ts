@@ -25,6 +25,9 @@ const protocolCatalogPath = path.join(
   "iui-catalog-v1.json",
 );
 const vscodeCatalogPath = path.join(repoRoot, "vscode", "src", "core", "iui-catalog-v1.json");
+const desktopCatalogPath = path.join(repoRoot, "apps", "zycode-app", "src", "ade", "iui-catalog-v1.json");
+const vscodeCorePath = path.join(repoRoot, "vscode", "src", "core", "intelligent-ui.ts");
+const desktopCorePath = path.join(repoRoot, "apps", "zycode-app", "src", "ade", "intelligent-ui.ts");
 
 interface ConformanceStep {
   action: string;
@@ -75,8 +78,11 @@ function collectNodeIdentities(nodes: readonly UiNode[], out = new Map<string, s
 }
 
 describe("intelligent-ui v1 conformance (tests/conformance/iui/iui-v1.json)", () => {
-  it("keeps vscode/src/core/iui-catalog-v1.json equal to crates/zycode-protocol/data/iui-catalog-v1.json", () => {
-    expect(readFileSync(vscodeCatalogPath, "utf8")).toBe(readFileSync(protocolCatalogPath, "utf8"));
+  it("keeps vscode and Desktop app copies of iui-catalog-v1.json and intelligent-ui.ts equal", () => {
+    const protocolCatalog = readFileSync(protocolCatalogPath, "utf8");
+    expect(readFileSync(vscodeCatalogPath, "utf8")).toBe(protocolCatalog);
+    expect(readFileSync(desktopCatalogPath, "utf8")).toBe(protocolCatalog);
+    expect(readFileSync(desktopCorePath, "utf8")).toBe(readFileSync(vscodeCorePath, "utf8"));
   });
 
   it("accepts only exact `iui` fence name (Section 3.1)", () => {
@@ -267,5 +273,60 @@ describe("intelligent-ui v1 conformance (tests/conformance/iui/iui-v1.json)", ()
 
     const copied = replaceIuiBlocksWithSnapshots(closedMd, (ord) => (ord === 0 ? "hi" : undefined));
     expect(copied).toBe("Intro.\n\nhi\n\nOutro.");
+  });
+
+  it("summarizes changed state values with unique slider labels (Section 8.4)", () => {
+    const src = [
+      "const [n, setN] = useState(7)",
+      'const [tab, setTab] = useState("Before")',
+      '<Card title="Dough">',
+      '  <Slider label="Bagels" value={n} min={1} max={24} onChange={setN} />',
+      '  <Tabs value={tab} options={["Before", "After"]} onChange={setTab} />',
+      '  <Button label="Reset" onClick={() => { setN(7); setTab("Before"); }} />',
+      "</Card>",
+    ].join("\n");
+
+    const rt = new IntelligentUiRuntime();
+    const view = rt.update(src, true);
+    expect(view.error).toBeNull();
+    expect(rt.changedValuesSummary()).toBeNull();
+
+    const findNode = (nodes: typeof view.nodes, type: string) => {
+      for (const node of nodes) {
+        if (node.type === type) return node;
+        const nested = node.children.find((c) => c.type === type);
+        if (nested) return nested;
+      }
+      return undefined;
+    };
+    const sliderId = String(findNode(view.nodes, "Slider")?.props.onChange);
+    const tabsId = String(findNode(view.nodes, "Tabs")?.props.onChange);
+    const resetId = String(findNode(view.nodes, "Button")?.props.onClick);
+
+    rt.dispatch(sliderId, 12);
+    expect(rt.changedValuesSummary()).toBe("Bagels = 12");
+
+    rt.dispatch(tabsId, "After");
+    expect(rt.changedValuesSummary()).toBe("Bagels = 12, tab = After");
+
+    rt.dispatch(resetId);
+    expect(rt.changedValuesSummary()).toBeNull();
+
+    const broken = new IntelligentUiRuntime();
+    expect(broken.update("<Text>{missing}</Text>", true).status).toBe("error");
+    expect(broken.changedValuesSummary()).toBeNull();
+
+    const ambiguous = new IntelligentUiRuntime();
+    const ambSrc = [
+      "const [x, setX] = useState(1)",
+      "<Col>",
+      '  <Slider label="First" value={x} min={0} max={10} onChange={setX} />',
+      '  <Slider label="Second" value={x} min={0} max={10} onChange={setX} />',
+      "</Col>",
+    ].join("\n");
+    const ambView = ambiguous.update(ambSrc, true);
+    const ambSliderId = String(ambView.nodes[0]?.children[0]?.props.onChange);
+    ambiguous.dispatch(ambSliderId, 5);
+    expect(ambiguous.changedValuesSummary()).toBe("x = 5");
   });
 });

@@ -76,6 +76,10 @@ pub struct UiConfig {
     /// Written by the pager's settings modal.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub render_mermaid: Option<String>,
+    /// How ` ```iui ` code blocks are rendered in assistant messages
+    /// (`auto` | `on` | `off`). Written by the pager's settings modal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub render_iui: Option<String>,
     /// Hunk-tracker mode the pager advertises to the agent (`agent_only` |
     /// `all_dirty` | `off`). Written by the pager's settings modal; read at
     /// connect time (CLI `--hunk-tracker-mode` / `GROK_HUNK_TRACKER` override
@@ -269,6 +273,7 @@ impl Default for UiConfig {
             scroll_lines: None,
             vim_mode: None,
             render_mermaid: None,
+            render_iui: None,
             hunk_tracker_mode: None,
             voice_capture_mode: None,
             voice_stt_language: None,

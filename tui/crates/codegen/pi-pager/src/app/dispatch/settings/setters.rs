@@ -68,6 +68,38 @@ pub(in crate::app::dispatch) fn set_render_mermaid(
     }]
 }
 
+/// State-only mutation for `render_iui`: update the process-wide cache mirror.
+pub(super) fn set_render_iui_inner(kind: crate::appearance::RenderIui) {
+    crate::appearance::cache::set_render_iui(kind);
+}
+
+/// Set how ` ```iui ` code blocks render in assistant messages (auto/on/off).
+///
+/// SHELL-OWNED: persisted to `[ui].render_iui` via `Effect::PersistSetting`.
+pub(in crate::app::dispatch) fn set_render_iui(
+    app: &mut AppView,
+    kind: crate::appearance::RenderIui,
+) -> Vec<Effect> {
+    let prev = crate::appearance::cache::load_render_iui();
+    if prev == kind {
+        return vec![];
+    }
+    set_render_iui_inner(kind);
+    refresh_open_settings_modals(app);
+    tracing::info!(
+        target: "settings",
+        key = "render_iui",
+        value = kind.as_canonical(),
+        "setting changed",
+    );
+    app.show_toast(&format!("\u{2713} Intelligent UI: {}", kind.as_canonical()));
+    vec![Effect::PersistSetting {
+        key: "render_iui",
+        value: crate::settings::SettingValue::Enum(kind.as_canonical()),
+        rollback_value: crate::settings::SettingValue::Enum(prev.as_canonical()),
+    }]
+}
+
 /// Mirror the canonical mode into `app.current_ui` so `current_value_for` stays
 /// in sync. Called by the commit path AND by [`apply_setting_rollback`](super::ui::apply_setting_rollback).
 pub(super) fn set_hunk_tracker_mode_inner(app: &mut AppView, canonical: &str) {

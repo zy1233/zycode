@@ -269,16 +269,57 @@ impl AgentView {
             let crate::scrollback::render::DiagramAffordancePlacement {
                 screen_rect: rect,
                 source,
+                is_iui,
             } = aff;
-            // The transient `rendering…` hint shows only while an on-click render
-            // for this diagram is in flight.
-            let rendering = self.diagram_is_rendering(&source);
-            let row = affordance_row(rendering);
             // A segment is drawn only if it fits wholly within the row width
             // (which already excludes the timestamp reserve), so labels never
             // spill past the content area and hit-rects stay inside the row.
             let fits =
                 |col: u16, label: &str| col + UnicodeWidthStr::width(label) as u16 <= rect.width;
+
+            if is_iui {
+                use crate::scrollback::blocks::mermaid_content::{
+                    IUI_LABEL, iui_affordance_button,
+                };
+                if fits(0, IUI_LABEL) {
+                    buf.set_string_safe(
+                        rect.x,
+                        rect.y,
+                        IUI_LABEL,
+                        Style::default().fg(theme.gray_dim),
+                    );
+                }
+                let btn = iui_affordance_button();
+                if fits(btn.col, btn.label) {
+                    let source_idx = self.inline_media_hits.mermaid_sources.len();
+                    self.inline_media_hits.mermaid_sources.push(source);
+                    let bx = rect.x.saturating_add(btn.col);
+                    let width = UnicodeWidthStr::width(btn.label) as u16;
+                    let hit = Rect {
+                        x: bx,
+                        y: rect.y,
+                        width,
+                        height: 1,
+                    };
+                    let style = if hit.contains((hover_col, hover_row).into()) {
+                        Style::default()
+                            .fg(theme.text_primary)
+                            .add_modifier(Modifier::BOLD | Modifier::UNDERLINED)
+                    } else {
+                        Style::default().fg(theme.gray)
+                    };
+                    buf.set_string_safe(bx, rect.y, btn.label, style);
+                    self.inline_media_hits
+                        .mermaid_buttons
+                        .push((hit, btn.kind, source_idx));
+                }
+                continue;
+            }
+
+            // The transient `rendering…` hint shows only while an on-click render
+            // for this diagram is in flight.
+            let rendering = self.diagram_is_rendering(&source);
+            let row = affordance_row(rendering);
 
             // Leading dim, non-clickable `◇ mermaid` label.
             let (label_col, label_text) = row.label;

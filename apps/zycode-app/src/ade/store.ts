@@ -22,6 +22,7 @@ import {
   parseContextBreakdown,
 } from "./contextBreakdown";
 import { deepestWorkspaceFor, normalizePathForPlatform } from "./historyGroups";
+import { createDesktopIuiStore } from "./IntelligentUiView";
 import { createMcpApps, type OpenedMcpApp } from "./mcpApps";
 import { createRemoteAccess } from "./remoteAccess";
 import {
@@ -138,6 +139,7 @@ export function createAdeStore() {
       await openUrl(url);
     },
   });
+  const iui = createDesktopIuiStore();
 
   const activeTab = signal<AdeTab>("chat");
   const commandPaletteOpen = signal(false);
@@ -745,7 +747,10 @@ export function createAdeStore() {
       batch(() => {
         connected.set(true);
         // The pages of MCP tools belong to the daemon that the app was connected to.
-        if (hs.daemon_epoch !== prevEpoch) mcpApps.forget();
+        if (hs.daemon_epoch !== prevEpoch) {
+          mcpApps.forget();
+          iui.forget();
+        }
         daemonEpoch.set(hs.daemon_epoch);
         daemonEngine.set(hs.engine_default);
         connecting.set(false);
@@ -835,6 +840,7 @@ export function createAdeStore() {
       daemonEpoch.set("");
       daemonEngine.set("");
       mcpApps.forget();
+      iui.forget();
       daemonStatus.set(null);
       lastSteerStatus.set(null);
     });
@@ -1222,6 +1228,7 @@ export function createAdeStore() {
       const ok = await native.closeSession(sessionId);
       committedTranscripts.delete(sessionId);
       mcpApps.forget(sessionId);
+      iui.forget(sessionId);
       await Promise.all([refreshSessions(), refreshDaemonStatus(), refreshSessionHistory()]);
       lastSteerStatus.set(null);
       batch(() => {
@@ -1265,6 +1272,7 @@ export function createAdeStore() {
     try {
       const ok = await native.deleteSession(sessionId);
       committedTranscripts.delete(sessionId);
+      iui.forget(sessionId);
       lastSteerStatus.set(null);
       await Promise.all([refreshSessions(), refreshSessionHistory(), refreshDaemonStatus()]);
       batch(() => {
@@ -1303,6 +1311,9 @@ export function createAdeStore() {
     try {
       const raw = await native.loadSession(item.session_id, item.cwd, null);
       const loaded = JSON.parse(raw) as LoadSessionResponse;
+      if (!loaded.already_open) {
+        iui.forget(loaded.session_id);
+      }
       syncActiveWorkspaceForPath(item.cwd);
       await refreshSessions();
       activeSessionId.set(loaded.session_id);
@@ -1890,7 +1901,7 @@ export function createAdeStore() {
           connected.set(false);
           daemonEpoch.set("");
           daemonEngine.set("");
-          mcpApps.forget();
+          mcpApps.forget(); iui.forget();
           daemonStatus.set(null);
         });
       }
@@ -2134,7 +2145,7 @@ export function createAdeStore() {
         connected.set(false);
         daemonEpoch.set("");
         daemonEngine.set("");
-        mcpApps.forget();
+        mcpApps.forget(); iui.forget();
         daemonStatus.set(null);
         lastSteerStatus.set(null);
       });
@@ -2157,7 +2168,7 @@ export function createAdeStore() {
         connected.set(false);
         daemonEpoch.set("");
         daemonEngine.set("");
-        mcpApps.forget();
+        mcpApps.forget(); iui.forget();
         daemonStatus.set(null);
         lastSteerStatus.set(null);
       });
@@ -2334,6 +2345,7 @@ export function createAdeStore() {
     computerUseMessage,
     computerUseError,
     mcpApps,
+    iui,
     minimizeToTray,
     colorSchemePref,
     setAppearance,
