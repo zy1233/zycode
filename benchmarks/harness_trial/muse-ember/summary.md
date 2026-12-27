@@ -52,14 +52,17 @@ A check of the chain with one attempt for each task. It does not compare the pro
 
 | Program | Counted | Passed | Requests | Input | Cached | Output | Requests without a token count | Own input count | Cost, $ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| zycode | 1 | 1 | 8 | 57,461 | 81% | 1,958 | 0 | 57,461 | 0.0016 |
-| pi | 1 | 1 | 11 | 131,936 | 86% | 5,267 | 0 | 131,936 | 0.0034 |
-| mcode | 1 | 1 | 6 | 111,526 | 81% | 2,970 | 0 | not known | 0.0027 |
+| zycode | 2 | 2 | 16 | 148,351 | 83% | 5,842 | 0 | 148,351 | 0.0041 |
+| pi | 2 | 2 | 21 | 242,291 | 87% | 9,168 | 0 | 242,291 | 0.0059 |
+| mcode | 2 | 2 | 15 | 324,551 | 85% | 10,019 | 0 | not known | 0.0075 |
 
-Spent in all: $0.0084 of $0.5, with the checks and the runs that do not count.
+Spent in all: $0.0182 of $0.5, with the checks and the runs that do not count.
 
 | Task | Program | Counted | Pass | Requests | Failed | Input | Output | Cost, $ | Time, s | Note |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
 | fix-git | zycode | yes | True | 8 | 0 | 57,461 | 1,958 | 0.0016 | 15.4 |  |
 | fix-git | pi | yes | True | 11 | 0 | 131,936 | 5,267 | 0.0034 | 25.9 |  |
 | fix-git | mcode | yes | True | 6 | 0 | 111,526 | 2,970 | 0.0027 | 22.4 |  |
+| log-summary-date-ranges | zycode | yes | True | 8 | 0 | 90,890 | 3,884 | 0.0025 | 19.1 |  |
+| log-summary-date-ranges | pi | yes | True | 10 | 0 | 110,355 | 3,901 | 0.0025 | 18.8 |  |
+| log-summary-date-ranges | mcode | yes | True | 9 | 0 | 213,025 | 7,049 | 0.0048 | 35.0 |  |
