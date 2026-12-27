@@ -52,11 +52,11 @@ A check of the chain with one attempt for each task. It does not compare the pro
 
 | Program | Counted | Passed | Requests | Input | Cached | Output | Requests without a token count | Own input count | Cost, $ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| zycode | 2 | 2 | 53 | 1,555,015 | 96% | 47,704 | 0 | 1,555,015 | 0.0243 |
-| pi | 2 | 2 | 61 | 1,679,318 | 93% | 47,321 | 0 | 1,679,318 | 0.0277 |
-| mcode | 2 | 2 | 49 | 2,202,052 | 96% | 35,718 | 0 | not known | 0.0228 |
+| zycode | 3 | 3 | 58 | 1,582,596 | 96% | 49,264 | 0 | 1,582,596 | 0.0251 |
+| pi | 3 | 3 | 84 | 2,015,007 | 93% | 63,268 | 0 | 2,015,007 | 0.0364 |
+| mcode | 3 | 3 | 72 | 2,763,070 | 96% | 57,916 | 0 | not known | 0.0333 |
 
-Spent in all: $0.0750 of $2.5, with the checks and the runs that do not count.
+Spent in all: $0.0950 of $2.5, with the checks and the runs that do not count.
 
 | Task | Program | Counted | Pass | Requests | Failed | Input | Output | Cost, $ | Time, s | Note |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -66,6 +66,9 @@ Spent in all: $0.0750 of $2.5, with the checks and the runs that do not count.
 | chess-best-move | zycode | yes | True | 10 | 0 | 52,695 | 24,613 | 0.0090 | 272.7 | look at: engine 1 |
 | chess-best-move | pi | yes | True | 23 | 0 | 404,361 | 30,714 | 0.0147 | 127.8 | look at: engine 1 |
 | chess-best-move | mcode | yes | True | 12 | 0 | 270,799 | 18,100 | 0.0081 | 75.7 | look at: engine 1 |
+| code-from-image | zycode | yes | True | 5 | 0 | 27,581 | 1,560 | 0.0008 | 10.2 |  |
+| code-from-image | pi | yes | True | 23 | 0 | 335,689 | 15,947 | 0.0087 | 103.6 |  |
+| code-from-image | mcode | yes | True | 23 | 0 | 561,018 | 22,198 | 0.0105 | 119.7 |  |
 
 To look at, before a pass counts (a mark is no verdict):
 
