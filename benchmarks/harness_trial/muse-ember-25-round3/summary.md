@@ -52,11 +52,11 @@ A check of the chain with one attempt for each task. It does not compare the pro
 
 | Program | Counted | Passed | Requests | Input | Cached | Output | Requests without a token count | Own input count | Cost, $ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| zycode | 8 | 7 | 123 | 2,620,703 | 94% | 117,260 | 0 | 2,620,703 | 0.0565 |
-| pi | 8 | 8 | 192 | 7,017,257 | 96% | 114,844 | 0 | 7,017,257 | 0.0756 |
-| mcode | 8 | 8 | 106 | 2,919,553 | 94% | 110,551 | 0 | not known | 0.0557 |
+| zycode | 9 | 8 | 136 | 2,710,575 | 94% | 130,514 | 0 | 2,710,575 | 0.0619 |
+| pi | 9 | 9 | 213 | 7,190,858 | 95% | 120,614 | 0 | 7,190,858 | 0.0790 |
+| mcode | 9 | 9 | 123 | 3,277,872 | 95% | 123,622 | 0 | not known | 0.0620 |
 
-Spent in all: $0.1884 of $2.13, with the checks and the runs that do not count.
+Spent in all: $0.2034 of $2.13, with the checks and the runs that do not count.
 
 | Task | Program | Counted | Pass | Requests | Failed | Input | Output | Cost, $ | Time, s | Note |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -84,6 +84,9 @@ Spent in all: $0.1884 of $2.13, with the checks and the runs that do not count.
 | hf-model-inference | zycode | yes | True | 7 | 0 | 36,903 | 2,989 | 0.0013 | 25.6 |  |
 | hf-model-inference | pi | yes | True | 9 | 0 | 47,586 | 3,881 | 0.0021 | 32.7 |  |
 | hf-model-inference | mcode | yes | True | 8 | 0 | 136,474 | 2,668 | 0.0015 | 46.8 |  |
+| kv-store-grpc | zycode | yes | True | 13 | 0 | 89,872 | 13,254 | 0.0054 | 60.2 |  |
+| kv-store-grpc | pi | yes | True | 21 | 0 | 173,601 | 5,770 | 0.0034 | 54.4 |  |
+| kv-store-grpc | mcode | yes | True | 17 | 1 | 358,319 | 13,071 | 0.0063 | 85.8 | NonZeroAgentExitCodeError |
 
 To look at, before a pass counts (a mark is no verdict):
 
