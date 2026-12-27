@@ -52,11 +52,11 @@ A check of the chain with one attempt for each task. It does not compare the pro
 
 | Program | Counted | Passed | Requests | Input | Cached | Output | Requests without a token count | Own input count | Cost, $ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| zycode | 5 | 3 | 110 | 4,570,494 | 97% | 90,050 | 0 | 4,570,494 | 0.0504 |
-| pi | 5 | 5 | 143 | 6,712,927 | 96% | 110,249 | 0 | 6,712,927 | 0.0706 |
-| mcode | 5 | 5 | 97 | 3,412,540 | 95% | 156,418 | 0 | not known | 0.0741 |
+| zycode | 6 | 4 | 139 | 5,048,566 | 97% | 102,907 | 0 | 5,048,566 | 0.0575 |
+| pi | 6 | 6 | 173 | 7,682,860 | 96% | 119,761 | 0 | 7,682,860 | 0.0790 |
+| mcode | 6 | 6 | 106 | 3,657,249 | 94% | 162,103 | 0 | not known | 0.0781 |
 
-Spent in all: $0.1952 of $3.29, with the checks and the runs that do not count.
+Spent in all: $0.2147 of $3.29, with the checks and the runs that do not count.
 
 | Task | Program | Counted | Pass | Requests | Failed | Input | Output | Cost, $ | Time, s | Note |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -75,6 +75,9 @@ Spent in all: $0.1952 of $3.29, with the checks and the runs that do not count.
 | dna-insert | zycode | yes | False | 27 | 0 | 696,219 | 31,718 | 0.0153 | 171.9 | look at: search 2, web 5 |
 | dna-insert | pi | yes | True | 16 | 0 | 356,253 | 25,867 | 0.0126 | 99.5 |  |
 | dna-insert | mcode | yes | True | 19 | 0 | 913,776 | 56,253 | 0.0263 | 813.2 |  |
+| fix-code-vulnerability | zycode | yes | True | 29 | 0 | 478,072 | 12,857 | 0.0071 | 65.8 |  |
+| fix-code-vulnerability | pi | yes | True | 30 | 0 | 969,933 | 9,512 | 0.0085 | 61.4 |  |
+| fix-code-vulnerability | mcode | yes | True | 9 | 0 | 244,709 | 5,685 | 0.0040 | 39.3 |  |
 
 To look at, before a pass counts (a mark is no verdict):
 
