@@ -52,11 +52,11 @@ A check of the chain with one attempt for each task. It does not compare the pro
 
 | Program | Counted | Passed | Requests | Input | Cached | Output | Requests without a token count | Own input count | Cost, $ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| zycode | 24 | 21 | 499 | 11,127,702 | 95% | 550,190 | 0 | 11,127,702 | 0.2501 |
-| pi | 24 | 22 | 605 | 27,087,868 | 96% | 562,126 | 0 | 27,087,868 | 0.3287 |
-| mcode | 24 | 19 | 408 | 14,363,064 | 96% | 480,063 | 0 | not known | 0.2375 |
+| zycode | 25 | 21 | 500 | 11,127,702 | 95% | 550,190 | 1 | 11,127,702 | 0.2965 |
+| pi | 25 | 22 | 606 | 27,087,868 | 96% | 562,126 | 1 | 27,087,868 | 0.3748 |
+| mcode | 25 | 19 | 411 | 14,363,064 | 96% | 480,063 | 3 | not known | 0.3823 |
 
-Spent in all: $0.8165 of $2.5, with the checks and the runs that do not count.
+Spent in all: $1.0538 of $2.5, with the checks and the runs that do not count.
 
 | Task | Program | Counted | Pass | Requests | Failed | Input | Output | Cost, $ | Time, s | Note |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -132,6 +132,9 @@ Spent in all: $0.8165 of $2.5, with the checks and the runs that do not count.
 | video-processing | zycode | yes | False | 42 | 0 | 1,578,814 | 27,401 | 0.0171 | 204.4 |  |
 | video-processing | pi | yes | True | 78 | 0 | 7,704,370 | 83,214 | 0.0565 | 764.3 |  |
 | video-processing | mcode | yes | False | 41 | 0 | 2,890,546 | 31,308 | 0.0230 | 184.6 |  |
+| vulnerable-secret | zycode | yes | False | 1 | 0 | 0 | 0 | 0.0464 | 0.9 | 1 without a token count; cost of 1 is an upper limit; no tool call found in the transcript, so not checked for lookups |
+| vulnerable-secret | pi | yes | False | 1 | 0 | 0 | 0 | 0.0461 | 2.7 | 1 without a token count; cost of 1 is an upper limit; no tool call found in the transcript, so not checked for lookups |
+| vulnerable-secret | mcode | yes | False | 3 | 0 | 0 | 0 | 0.1448 | 116.5 | NonZeroAgentExitCodeError; 3 without a token count; cost of 3 is an upper limit; no tool call found in the transcript, so not checked for lookups |
 
 To look at, before a pass counts (a mark is no verdict):
 
