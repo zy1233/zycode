@@ -52,11 +52,11 @@ A check of the chain with one attempt for each task. It does not compare the pro
 
 | Program | Counted | Passed | Requests | Input | Cached | Output | Requests without a token count | Own input count | Cost, $ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| zycode | 20 | 18 | 360 | 6,662,767 | 94% | 458,832 | 0 | 6,662,767 | 0.2000 |
-| pi | 20 | 19 | 440 | 13,092,639 | 94% | 376,993 | 0 | 13,092,639 | 0.2091 |
-| mcode | 20 | 19 | 316 | 9,325,052 | 95% | 420,068 | 0 | not known | 0.1947 |
+| zycode | 21 | 19 | 370 | 6,800,343 | 94% | 469,929 | 0 | 6,800,343 | 0.2053 |
+| pi | 21 | 20 | 447 | 13,155,274 | 94% | 385,359 | 0 | 13,155,274 | 0.2134 |
+| mcode | 21 | 20 | 326 | 9,614,550 | 95% | 438,475 | 0 | not known | 0.2032 |
 
-Spent in all: $0.6109 of $2, with the checks and the runs that do not count.
+Spent in all: $0.6290 of $2, with the checks and the runs that do not count.
 
 | Task | Program | Counted | Pass | Requests | Failed | Input | Output | Cost, $ | Time, s | Note |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -124,6 +124,9 @@ Spent in all: $0.6109 of $2, with the checks and the runs that do not count.
 | sparql-university | zycode | yes | True | 15 | 0 | 191,136 | 36,000 | 0.0141 | 135.4 |  |
 | sparql-university | pi | yes | True | 22 | 0 | 474,017 | 15,316 | 0.0087 | 139.2 | look at: web 1 |
 | sparql-university | mcode | yes | True | 14 | 0 | 397,753 | 27,125 | 0.0119 | 115.3 |  |
+| sqlite-db-truncate | zycode | yes | True | 10 | 0 | 137,576 | 11,097 | 0.0054 | 42.2 |  |
+| sqlite-db-truncate | pi | yes | True | 7 | 0 | 62,635 | 8,366 | 0.0043 | 33.6 |  |
+| sqlite-db-truncate | mcode | yes | True | 10 | 0 | 289,498 | 18,407 | 0.0084 | 74.7 |  |
 
 To look at, before a pass counts (a mark is no verdict):
 
