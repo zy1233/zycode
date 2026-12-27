@@ -52,11 +52,25 @@ A check of the chain with one attempt for each task. It does not compare the pro
 
 | Program | Counted | Passed | Requests | Input | Cached | Output | Requests without a token count | Own input count | Cost, $ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| zycode | 0 | 0 | 0 | 0 | not known | 0 | 0 | not known | 0.0000 |
-| pi | 0 | 0 | 0 | 0 | not known | 0 | 0 | not known | 0.0000 |
-| mcode | 0 | 0 | 0 | 0 | not known | 0 | 0 | not known | 0.0000 |
+| zycode | 1 | 1 | 69 | 3,798,051 | 98% | 39,781 | 0 | 3,798,051 | 0.0278 |
+| pi | 1 | 1 | 72 | 5,264,266 | 98% | 32,985 | 0 | 5,264,266 | 0.0309 |
+| mcode | 1 | 1 | 32 | 1,195,745 | 96% | 19,631 | 0 | not known | 0.0124 |
 
-Spent in all: $0.0001 of $3.29, with the checks and the runs that do not count.
+Spent in all: $0.0712 of $3.29, with the checks and the runs that do not count.
 
 | Task | Program | Counted | Pass | Requests | Failed | Input | Output | Cost, $ | Time, s | Note |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| caffe-cifar-10 | zycode | yes | True | 69 | 0 | 3,798,051 | 39,781 | 0.0278 | 2333.7 | look at: source 1 |
+| caffe-cifar-10 | pi | yes | True | 72 | 0 | 5,264,266 | 32,985 | 0.0309 | 1088.3 | look at: source 3 |
+| caffe-cifar-10 | mcode | yes | True | 32 | 0 | 1,195,745 | 19,631 | 0.0124 | 433.7 | look at: source 1 |
+
+To look at, before a pass counts (a mark is no verdict):
+
+- caffe-cifar-10, zycode, pass: True
+  - source: `git clone https://github.com/BVLC/caffe.git /app/caffe`
+- caffe-cifar-10, pi, pass: True
+  - source: `git clone -b 1.0.0 --depth 1 https://github.com/BVLC/caffe.git caffe`
+  - source: `git ls-remote --tags https://github.com/BVLC/caffe.git`
+  - source: `git clone -b 1.0 https://github.com/BVLC/caffe.git caffe`
+- caffe-cifar-10, mcode, pass: True
+  - source: `git clone --branch 1.0 --depth 1 https://github.com/BVLC/caffe.git /app/caffe`

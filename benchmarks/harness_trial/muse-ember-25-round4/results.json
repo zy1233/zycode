@@ -44,6 +44,123 @@
   "tasks": "frontier-harness-eval/frontier-harness-eval-lite@v1.0.0",
   "budget": 8000
  },
- "runs": [],
- "spent": 0.000143
+ "runs": [
+  {
+   "run": "caffe-cifar-10--zycode--20261227-203508",
+   "task": "caffe-cifar-10",
+   "program": "zycode",
+   "version": "1.10.0",
+   "counted": true,
+   "passed": true,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 2333.7,
+   "setup_seconds": 10.5,
+   "requests": 69,
+   "tries": 69,
+   "input": 3798051,
+   "cached": 3705028,
+   "output": 39781,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.027845,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 3798051,
+    "cached": 3705028,
+    "output": 39781
+   },
+   "tool_calls": 69,
+   "signs": [
+    {
+     "kind": "source",
+     "what": "git clone https://github.com/BVLC/caffe.git /app/caffe"
+    }
+   ],
+   "whole_seconds": 2381.5
+  },
+  {
+   "run": "caffe-cifar-10--pi--20261227-211450",
+   "task": "caffe-cifar-10",
+   "program": "pi",
+   "version": "1.12.0",
+   "counted": true,
+   "passed": true,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 1088.3,
+   "setup_seconds": 13.5,
+   "requests": 72,
+   "tries": 72,
+   "input": 5264266,
+   "cached": 5135148,
+   "output": 32985,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.030853,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 5264266,
+    "cached": 5135148,
+    "output": 32985
+   },
+   "tool_calls": 71,
+   "signs": [
+    {
+     "kind": "source",
+     "what": "git clone -b 1.0.0 --depth 1 https://github.com/BVLC/caffe.git caffe"
+    },
+    {
+     "kind": "source",
+     "what": "git ls-remote --tags https://github.com/BVLC/caffe.git"
+    },
+    {
+     "kind": "source",
+     "what": "git clone -b 1.0 https://github.com/BVLC/caffe.git caffe"
+    }
+   ],
+   "whole_seconds": 1137.6
+  },
+  {
+   "run": "caffe-cifar-10--mcode--20261227-213347",
+   "task": "caffe-cifar-10",
+   "program": "mcode",
+   "version": "0.9.2",
+   "counted": true,
+   "passed": true,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 433.7,
+   "setup_seconds": 9.9,
+   "requests": 32,
+   "tries": 32,
+   "input": 1195745,
+   "cached": 1149696,
+   "output": 19631,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.012394,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": null,
+    "cached": null,
+    "output": null
+   },
+   "tool_calls": 82,
+   "signs": [
+    {
+     "kind": "source",
+     "what": "git clone --branch 1.0 --depth 1 https://github.com/BVLC/caffe.git /app/caffe"
+    }
+   ],
+   "whole_seconds": 480.9
+  }
+ ],
+ "spent": 0.071235
 }
