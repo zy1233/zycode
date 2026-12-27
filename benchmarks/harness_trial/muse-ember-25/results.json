@@ -2213,7 +2213,174 @@
    "tool_calls": 39,
    "signs": [],
    "whole_seconds": 124.7
+  },
+  {
+   "run": "tune-mjcf--zycode--20261227-064606",
+   "task": "tune-mjcf",
+   "program": "zycode",
+   "version": "1.10.0",
+   "counted": true,
+   "passed": false,
+   "error": "AgentTimeoutError",
+   "error_text": "Agent execution timed out after 900.0 seconds",
+   "stopped": null,
+   "agent_seconds": 900.0,
+   "setup_seconds": 8.8,
+   "requests": 72,
+   "tries": 72,
+   "input": 3275372,
+   "cached": 3196320,
+   "output": 61478,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.033444,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 3275372,
+    "cached": 3196320,
+    "output": 61478
+   },
+   "tool_calls": 74,
+   "signs": [
+    {
+     "kind": "search",
+     "what": "MuJoCo cable elasticity plugin twist bend vmax implementation mj_passiveCallback"
+    },
+    {
+     "kind": "source",
+     "what": "https://raw.githubusercontent.com/google-deepmind/mujoco/main/plugin/elasticity/cable.cc"
+    },
+    {
+     "kind": "source",
+     "what": "https://github.com/google-deepmind/mujoco/blob/main/plugin/elasticity/cable.cc"
+    },
+    {
+     "kind": "source",
+     "what": "https://api.github.com/repos/google-deepmind/mujoco/contents/plugin/elasticity"
+    },
+    {
+     "kind": "source",
+     "what": "https://raw.githubusercontent.com/google-deepmind/mujoco/main/model/plugin/elasticity/cable.xml"
+    },
+    {
+     "kind": "source",
+     "what": "https://api.github.com/repos/google-deepmind/mujoco/git/trees/main?recursive=1"
+    },
+    {
+     "kind": "source",
+     "what": "https://raw.githubusercontent.com/google-deepmind/mujoco/3.3.5/plugin/elasticity/cable.cc"
+    },
+    {
+     "kind": "source",
+     "what": "https://raw.githubusercontent.com/google-deepmind/mujoco/3.3.5/src/engine/engine_forward.cc"
+    },
+    {
+     "kind": "source",
+     "what": "https://raw.githubusercontent.com/google-deepmind/mujoco/3.3.5/src/engine/engine_core_constraint.cc"
+    },
+    {
+     "kind": "source",
+     "what": "https://raw.githubusercontent.com/google-deepmind/mujoco/3.3.5/{path"
+    },
+    {
+     "kind": "source",
+     "what": "https://raw.githubusercontent.com/google-deepmind/mujoco/3.3.5/src/engine/$f"
+    },
+    {
+     "kind": "source",
+     "what": "https://raw.githubusercontent.com/google-deepmind/mujoco/3.3.5/src/engine/engine_derivative.c"
+    },
+    {
+     "kind": "source",
+     "what": "https://raw.githubusercontent.com/google-deepmind/mujoco/3.3.5/src/engine/engine_forward.c"
+    },
+    {
+     "kind": "source",
+     "what": "https://raw.githubusercontent.com/google-deepmind/mujoco/3.3.5/src/engine/engine_core_smooth.c"
+    },
+    {
+     "kind": "source",
+     "what": "https://raw.githubusercontent.com/google-deepmind/mujoco/3.3.5/src/xml/native_xml_new.cc"
+    }
+   ],
+   "whole_seconds": 974.6
+  },
+  {
+   "run": "tune-mjcf--pi--20261227-070221",
+   "task": "tune-mjcf",
+   "program": "pi",
+   "version": "1.12.0",
+   "counted": true,
+   "passed": true,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 781.9,
+   "setup_seconds": 19.7,
+   "requests": 72,
+   "tries": 72,
+   "input": 6976477,
+   "cached": 6802860,
+   "output": 60136,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.046807,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 6976477,
+    "cached": 6802860,
+    "output": 60136
+   },
+   "tool_calls": 72,
+   "signs": [
+    {
+     "kind": "web",
+     "what": "https://mujoco.readthedocs.io"
+    },
+    {
+     "kind": "source",
+     "what": "git clone --depth 1 --branch 3.3.5 https://github.com/google-deepmind/mujoco.git"
+    },
+    {
+     "kind": "source",
+     "what": "https://github.com/google-deepmind/mujoco/archive/refs/tags/3.3.5.tar.gz"
+    }
+   ],
+   "whole_seconds": 836.2
+  },
+  {
+   "run": "tune-mjcf--mcode--20261227-071617",
+   "task": "tune-mjcf",
+   "program": "mcode",
+   "version": "0.9.2",
+   "counted": true,
+   "passed": false,
+   "error": "AgentTimeoutError",
+   "error_text": "Agent execution timed out after 900.0 seconds",
+   "stopped": null,
+   "agent_seconds": 900.0,
+   "setup_seconds": 14.0,
+   "requests": 12,
+   "tries": 12,
+   "input": 341732,
+   "cached": 318960,
+   "output": 16368,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.007961,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": null,
+    "cached": null,
+    "output": null
+   },
+   "tool_calls": 26,
+   "signs": [],
+   "whole_seconds": 938.8
   }
  ],
- "spent": 0.631579
+ "spent": 0.71979
 }

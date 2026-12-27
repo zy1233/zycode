@@ -52,11 +52,11 @@ A check of the chain with one attempt for each task. It does not compare the pro
 
 | Program | Counted | Passed | Requests | Input | Cached | Output | Requests without a token count | Own input count | Cost, $ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| zycode | 22 | 21 | 385 | 6,273,516 | 94% | 461,311 | 0 | 6,273,516 | 0.1995 |
-| pi | 22 | 20 | 455 | 12,407,021 | 94% | 418,776 | 0 | 12,407,021 | 0.2254 |
-| mcode | 22 | 19 | 355 | 11,130,786 | 96% | 432,387 | 0 | not known | 0.2065 |
+| zycode | 23 | 21 | 457 | 9,548,888 | 95% | 522,789 | 0 | 9,548,888 | 0.2330 |
+| pi | 23 | 21 | 527 | 19,383,498 | 95% | 478,912 | 0 | 19,383,498 | 0.2722 |
+| mcode | 23 | 19 | 367 | 11,472,518 | 96% | 448,755 | 0 | not known | 0.2144 |
 
-Spent in all: $0.6316 of $2.5, with the checks and the runs that do not count.
+Spent in all: $0.7198 of $2.5, with the checks and the runs that do not count.
 
 | Task | Program | Counted | Pass | Requests | Failed | Input | Output | Cost, $ | Time, s | Note |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -126,6 +126,9 @@ Spent in all: $0.6316 of $2.5, with the checks and the runs that do not count.
 | sqlite-with-gcov | zycode | yes | True | 33 | 0 | 735,391 | 19,914 | 0.0116 | 136.9 |  |
 | sqlite-with-gcov | pi | yes | True | 50 | 0 | 2,175,026 | 24,484 | 0.0180 | 191.4 |  |
 | sqlite-with-gcov | mcode | yes | True | 15 | 0 | 478,118 | 6,421 | 0.0053 | 85.7 |  |
+| tune-mjcf | zycode | yes | False | 72 | 0 | 3,275,372 | 61,478 | 0.0334 | 900.0 | AgentTimeoutError; look at: search 1, source 14 |
+| tune-mjcf | pi | yes | True | 72 | 0 | 6,976,477 | 60,136 | 0.0468 | 781.9 | look at: web 1, source 2 |
+| tune-mjcf | mcode | yes | False | 12 | 0 | 341,732 | 16,368 | 0.0080 | 900.0 | AgentTimeoutError |
 
 To look at, before a pass counts (a mark is no verdict):
 
@@ -168,3 +171,23 @@ To look at, before a pass counts (a mark is no verdict):
 - pytorch-model-cli, mcode, pass: False
   - web: `https://ossci-datasets.s3.amazonaws.com/mnist/t10k-images-idx3-ubyte.gz`
   - web: `https://ossci-datasets.s3.amazonaws.com/mnist/t10k-labels-idx1-ubyte.gz`
+- tune-mjcf, zycode, pass: False
+  - search: `MuJoCo cable elasticity plugin twist bend vmax implementation mj_passiveCallback`
+  - source: `https://raw.githubusercontent.com/google-deepmind/mujoco/main/plugin/elasticity/cable.cc`
+  - source: `https://github.com/google-deepmind/mujoco/blob/main/plugin/elasticity/cable.cc`
+  - source: `https://api.github.com/repos/google-deepmind/mujoco/contents/plugin/elasticity`
+  - source: `https://raw.githubusercontent.com/google-deepmind/mujoco/main/model/plugin/elasticity/cable.xml`
+  - source: `https://api.github.com/repos/google-deepmind/mujoco/git/trees/main?recursive=1`
+  - source: `https://raw.githubusercontent.com/google-deepmind/mujoco/3.3.5/plugin/elasticity/cable.cc`
+  - source: `https://raw.githubusercontent.com/google-deepmind/mujoco/3.3.5/src/engine/engine_forward.cc`
+  - source: `https://raw.githubusercontent.com/google-deepmind/mujoco/3.3.5/src/engine/engine_core_constraint.cc`
+  - source: `https://raw.githubusercontent.com/google-deepmind/mujoco/3.3.5/{path`
+  - source: `https://raw.githubusercontent.com/google-deepmind/mujoco/3.3.5/src/engine/$f`
+  - source: `https://raw.githubusercontent.com/google-deepmind/mujoco/3.3.5/src/engine/engine_derivative.c`
+  - source: `https://raw.githubusercontent.com/google-deepmind/mujoco/3.3.5/src/engine/engine_forward.c`
+  - source: `https://raw.githubusercontent.com/google-deepmind/mujoco/3.3.5/src/engine/engine_core_smooth.c`
+  - source: `https://raw.githubusercontent.com/google-deepmind/mujoco/3.3.5/src/xml/native_xml_new.cc`
+- tune-mjcf, pi, pass: True
+  - web: `https://mujoco.readthedocs.io`
+  - source: `git clone --depth 1 --branch 3.3.5 https://github.com/google-deepmind/mujoco.git`
+  - source: `https://github.com/google-deepmind/mujoco/archive/refs/tags/3.3.5.tar.gz`
