@@ -52,11 +52,11 @@ A check of the chain with one attempt for each task. It does not compare the pro
 
 | Program | Counted | Passed | Requests | Input | Cached | Output | Requests without a token count | Own input count | Cost, $ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| zycode | 18 | 16 | 310 | 5,735,766 | 94% | 405,781 | 0 | 5,735,766 | 0.1757 |
-| pi | 18 | 17 | 385 | 11,743,694 | 94% | 343,141 | 0 | 11,743,694 | 0.1885 |
-| mcode | 18 | 17 | 253 | 6,933,043 | 95% | 372,955 | 0 | not known | 0.1687 |
+| zycode | 19 | 17 | 345 | 6,471,631 | 94% | 422,832 | 0 | 6,471,631 | 0.1859 |
+| pi | 19 | 18 | 418 | 12,618,622 | 94% | 361,677 | 0 | 12,618,622 | 0.2004 |
+| mcode | 19 | 18 | 302 | 8,927,299 | 95% | 392,943 | 0 | not known | 0.1829 |
 
-Spent in all: $0.5399 of $2, with the checks and the runs that do not count.
+Spent in all: $0.5762 of $2, with the checks and the runs that do not count.
 
 | Task | Program | Counted | Pass | Requests | Failed | Input | Output | Cost, $ | Time, s | Note |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -118,6 +118,9 @@ Spent in all: $0.5399 of $2, with the checks and the runs that do not count.
 | pytorch-model-cli | zycode | yes | True | 22 | 0 | 292,236 | 23,636 | 0.0104 | 104.4 |  |
 | pytorch-model-cli | pi | yes | True | 31 | 0 | 807,905 | 25,885 | 0.0140 | 140.4 |  |
 | pytorch-model-cli | mcode | yes | True | 17 | 0 | 447,504 | 17,354 | 0.0084 | 88.3 |  |
+| rstan-to-pystan | zycode | yes | True | 35 | 0 | 735,865 | 17,051 | 0.0102 | 1800.0 | AgentTimeoutError |
+| rstan-to-pystan | pi | yes | True | 33 | 0 | 874,928 | 18,536 | 0.0119 | 697.8 |  |
+| rstan-to-pystan | mcode | yes | True | 49 | 0 | 1,994,256 | 19,988 | 0.0142 | 716.2 | look at: source 1 |
 
 To look at, before a pass counts (a mark is no verdict):
 
@@ -142,3 +145,5 @@ To look at, before a pass counts (a mark is no verdict):
   - source: `https://github.com/`
 - dna-insert, pi, pass: True
   - web: `https://www.neb.com/en-us/protocols/2019/03/25/q5-site-directed-mutagenesis-kit`
+- rstan-to-pystan, mcode, pass: True
+  - source: `pip3 download stan==3.10.0 --no-deps -d /tmp/testdl`
