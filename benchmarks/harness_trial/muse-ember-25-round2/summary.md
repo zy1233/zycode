@@ -52,11 +52,11 @@ A check of the chain with one attempt for each task. It does not compare the pro
 
 | Program | Counted | Passed | Requests | Input | Cached | Output | Requests without a token count | Own input count | Cost, $ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| zycode | 13 | 12 | 244 | 5,570,354 | 95% | 289,258 | 0 | 5,570,354 | 0.1313 |
-| pi | 13 | 12 | 272 | 9,681,152 | 95% | 276,462 | 0 | 9,681,152 | 0.1523 |
-| mcode | 13 | 11 | 252 | 9,279,448 | 96% | 283,491 | 0 | not known | 0.1418 |
+| zycode | 14 | 13 | 263 | 5,714,265 | 95% | 336,689 | 0 | 5,714,265 | 0.1488 |
+| pi | 14 | 13 | 287 | 9,956,428 | 94% | 302,583 | 0 | 9,956,428 | 0.1642 |
+| mcode | 14 | 12 | 272 | 9,741,265 | 96% | 315,727 | 0 | not known | 0.1552 |
 
-Spent in all: $0.4256 of $3, with the checks and the runs that do not count.
+Spent in all: $0.4684 of $3, with the checks and the runs that do not count.
 
 | Task | Program | Counted | Pass | Requests | Failed | Input | Output | Cost, $ | Time, s | Note |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -99,6 +99,9 @@ Spent in all: $0.4256 of $3, with the checks and the runs that do not count.
 | nginx-request-logging | zycode | yes | True | 6 | 0 | 48,353 | 5,540 | 0.0026 | 21.9 |  |
 | nginx-request-logging | pi | yes | True | 11 | 0 | 103,441 | 7,329 | 0.0039 | 35.9 |  |
 | nginx-request-logging | mcode | yes | True | 9 | 0 | 197,510 | 5,791 | 0.0033 | 44.4 |  |
+| polyglot-c-py | zycode | yes | True | 19 | 0 | 143,911 | 47,431 | 0.0176 | 177.2 |  |
+| polyglot-c-py | pi | yes | True | 15 | 0 | 275,276 | 26,121 | 0.0119 | 112.2 |  |
+| polyglot-c-py | mcode | yes | True | 20 | 0 | 461,817 | 32,236 | 0.0134 | 146.3 |  |
 
 To look at, before a pass counts (a mark is no verdict):
 
