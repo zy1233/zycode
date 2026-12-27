@@ -52,11 +52,11 @@ A check of the chain with one attempt for each task. It does not compare the pro
 
 | Program | Counted | Passed | Requests | Input | Cached | Output | Requests without a token count | Own input count | Cost, $ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| zycode | 10 | 7 | 219 | 6,074,049 | 96% | 203,854 | 0 | 6,074,049 | 0.1003 |
-| pi | 10 | 10 | 255 | 9,170,590 | 95% | 180,399 | 0 | 9,170,590 | 0.1103 |
-| mcode | 10 | 9 | 151 | 4,713,476 | 94% | 206,076 | 0 | not known | 0.1003 |
+| zycode | 11 | 8 | 225 | 6,125,959 | 96% | 207,584 | 0 | 6,125,959 | 0.1026 |
+| pi | 11 | 11 | 263 | 9,235,412 | 95% | 183,757 | 0 | 9,235,412 | 0.1124 |
+| mcode | 11 | 10 | 159 | 4,902,882 | 94% | 211,763 | 0 | not known | 0.1046 |
 
-Spent in all: $0.3110 of $3.29, with the checks and the runs that do not count.
+Spent in all: $0.3197 of $3.29, with the checks and the runs that do not count.
 
 | Task | Program | Counted | Pass | Requests | Failed | Input | Output | Cost, $ | Time, s | Note |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -90,6 +90,9 @@ Spent in all: $0.3110 of $3.29, with the checks and the runs that do not count.
 | large-scale-text-editing | zycode | yes | False | 39 | 0 | 717,959 | 85,339 | 0.0351 | 759.4 |  |
 | large-scale-text-editing | pi | yes | True | 33 | 0 | 1,033,441 | 44,515 | 0.0213 | 286.1 |  |
 | large-scale-text-editing | mcode | yes | True | 12 | 0 | 252,280 | 22,726 | 0.0102 | 156.6 |  |
+| log-summary-date-ranges | zycode | yes | True | 6 | 0 | 51,910 | 3,730 | 0.0023 | 14.3 |  |
+| log-summary-date-ranges | pi | yes | True | 8 | 0 | 64,822 | 3,358 | 0.0021 | 16.3 |  |
+| log-summary-date-ranges | mcode | yes | True | 8 | 0 | 189,406 | 5,687 | 0.0043 | 34.9 |  |
 
 To look at, before a pass counts (a mark is no verdict):
 
