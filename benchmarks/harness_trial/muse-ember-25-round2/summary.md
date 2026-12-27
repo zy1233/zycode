@@ -52,11 +52,11 @@ A check of the chain with one attempt for each task. It does not compare the pro
 
 | Program | Counted | Passed | Requests | Input | Cached | Output | Requests without a token count | Own input count | Cost, $ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| zycode | 19 | 18 | 352 | 7,076,031 | 95% | 416,056 | 0 | 7,076,031 | 0.1851 |
-| pi | 19 | 18 | 400 | 12,767,023 | 94% | 388,115 | 0 | 12,767,023 | 0.2117 |
-| mcode | 19 | 16 | 402 | 14,774,435 | 97% | 397,558 | 0 | not known | 0.2030 |
+| zycode | 20 | 19 | 363 | 7,200,139 | 95% | 438,256 | 0 | 7,200,139 | 0.1941 |
+| pi | 20 | 19 | 413 | 12,967,067 | 94% | 397,031 | 0 | 12,967,067 | 0.2169 |
+| mcode | 20 | 17 | 415 | 15,175,197 | 97% | 420,885 | 0 | not known | 0.2136 |
 
-Spent in all: $0.5999 of $3, with the checks and the runs that do not count.
+Spent in all: $0.6247 of $3, with the checks and the runs that do not count.
 
 | Task | Program | Counted | Pass | Requests | Failed | Input | Output | Cost, $ | Time, s | Note |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -117,6 +117,9 @@ Spent in all: $0.5999 of $3, with the checks and the runs that do not count.
 | rstan-to-pystan | zycode | yes | True | 31 | 0 | 834,424 | 22,014 | 0.0124 | 609.8 |  |
 | rstan-to-pystan | pi | yes | True | 32 | 0 | 875,453 | 20,108 | 0.0129 | 467.1 |  |
 | rstan-to-pystan | mcode | yes | False | 69 | 0 | 3,440,151 | 33,339 | 0.0231 | 1163.7 | look at: source 1 |
+| sparql-university | zycode | yes | True | 11 | 0 | 124,108 | 22,200 | 0.0090 | 81.6 |  |
+| sparql-university | pi | yes | True | 13 | 0 | 200,044 | 8,916 | 0.0052 | 82.6 |  |
+| sparql-university | mcode | yes | True | 13 | 0 | 400,762 | 23,327 | 0.0106 | 122.1 |  |
 
 To look at, before a pass counts (a mark is no verdict):
 
