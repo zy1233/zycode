@@ -7,6 +7,9 @@
 **模型和设置**：`meta/muse-ember-1.1`，只用 Meta，`--parallel 1`，zycode 1.10.0、pi 1.12.0、mcode 0.9.2。
 推测的地方都写了"推测"。
 
+**被测的 zycode 是 pi-rust**（Harbor 跑的是 `/opt/zycode/pi-rust` 的 Linux 二进制），不是 Python 版。
+所以下面引用的都是 `v1.10.0` 的 `crates/` 代码。Python 版在这几处的行为相同，但不是这次跑的东西。
+
 ## 一、zycode 的优化点
 
 ### 1. 模型返回空回答时，运行悄悄结束
@@ -15,7 +18,10 @@
 - 证据：会话记录里只有一条助手消息，`content: []`、`stopReason: "stop"`、所有 token 数为 0，然后运行结束，
   没有报错，也没有重试。同一道题的 mcode 把它判为 `EMPTY_RESPONSE`（`retryable: true`），重试 3 次后以非零退出码结束，
   并写出了错误原因。
-- 原因：**zycode**（`agent_loop.py` 的回合判定）。模型或服务商那一端也有问题（200 却没有正文，推测是安全过滤），
+- 代码：`v1.10.0:crates/zycode-core/src/agent_loop.rs:373`——只有 `stop_reason.is_failure()` 才算失败；
+  `:390` 取出工具调用，空列表就让 `has_more_tool_calls = false`，循环随即结束。
+  一条 `stop_reason: Stop`、正文为空、没有工具调用的消息，两道关卡都不拦。
+- 原因：**zycode**（回合判定）。模型或服务商那一端也有问题（200 却没有正文，推测是安全过滤），
   但"空回答当作正常结束"是 agent 这一侧可以改的。
 - 建议：一条既没有正文、也没有工具调用的助手消息，不应当算作完成。应当报错或重试一次。pi 也是这样，
   所以这是从 TS 版带过来的行为；改动要同时改契约测试。
@@ -24,9 +30,10 @@
 
 - 题目和轮次：`dna-insert` zycode 第 1、2 轮；`tune-mjcf` zycode 第 2 轮。两轮一共 4 次 `web_search` 调用，
   全部返回 "No search provider configured"。模型随后改用 curl 查 DuckDuckGo 和 Bing（也没有拿到有用内容）。
-- 证据：`packages/pi-web-access/pi_web_access/web_search.py` 的 `_detect_provider()` 在没有
-  `BRAVE_API_KEY` / `TAVILY_API_KEY` / `SEARXNG_URL` / `ATEVE_API_KEY` 时返回空，但工具仍然注册，
-  只在调用时才报错。
+- 代码：`v1.10.0:crates/zycode-web/src/lib.rs:22` 的 `web_tools()` 无条件注册 `WebSearchTool`；
+  pi-rust 把这两个 web 工具**内置**（不像 Python 版要装扩展），所以总是交给模型。
+  `crates/zycode-web/src/search.rs:33` 的 `NO_PROVIDER` 只在调用时返回
+  "No search provider configured."（环境里没有 `BRAVE_API_KEY` / `TAVILY_API_KEY` / `SEARXNG_URL`）。
 - 原因：**zycode**（工具注册）。
 - 建议：没有可用的搜索服务时不要注册这个工具，或者在工具说明里写明它当前不可用。
   每次无效调用要花一个回合（约 1,000 个输出 token）。
@@ -36,8 +43,9 @@
 - 题目和轮次：Flint 那次的 `constraints-scheduling`，zycode 的一条 bash 命令进入死循环，
   一直跑到 1200 秒的题目上限；第 1 轮 `chess-best-move` 有一次 "Command timed out after 180 seconds"，
   停下它的是外层限制，不是工具自己。
-- 证据：`pi_agent_core/coding_tools/bash.py:70` — `timeout` 的默认值是 `None`，注释写明
-  "no default timeout"，只有模型自己传的 `timeout` 或宿主设置的 `limits.timeout_seconds` 能约束它。
+- 代码：`v1.10.0:crates/zycode-tools/src/bash.rs:99` 的注释写明 "The tool has no default timeout"，
+  `:589` 的参数说明也写着 "no default timeout"；`:611`–`:616` 只在模型自己传了 `timeout`、
+  或权限层给了 `limits.timeout_seconds` 时才设上限，两者取小。
 - 原因：**zycode**（工具默认值）。
 - 建议：给一个默认超时（例如 120 秒），超时的结果里写清楚"可以用更长的 timeout 或放到后台重跑"。
   现在一次失控的命令会吃掉整道题的时间。
