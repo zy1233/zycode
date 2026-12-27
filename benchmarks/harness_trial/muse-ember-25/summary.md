@@ -52,11 +52,11 @@ A check of the chain with one attempt for each task. It does not compare the pro
 
 | Program | Counted | Passed | Requests | Input | Cached | Output | Requests without a token count | Own input count | Cost, $ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| zycode | 17 | 17 | 258 | 4,004,131 | 94% | 335,999 | 0 | 4,004,131 | 0.1420 |
-| pi | 17 | 16 | 294 | 6,103,223 | 91% | 301,586 | 0 | 6,103,223 | 0.1536 |
-| mcode | 17 | 15 | 259 | 8,155,889 | 96% | 353,691 | 0 | not known | 0.1650 |
+| zycode | 18 | 17 | 287 | 4,547,221 | 94% | 367,768 | 0 | 4,547,221 | 0.1562 |
+| pi | 18 | 16 | 347 | 8,642,629 | 93% | 349,957 | 0 | 8,642,629 | 0.1812 |
+| mcode | 18 | 15 | 277 | 8,594,034 | 96% | 373,935 | 0 | not known | 0.1743 |
 
-Spent in all: $0.4607 of $2.5, with the checks and the runs that do not count.
+Spent in all: $0.5119 of $2.5, with the checks and the runs that do not count.
 
 | Task | Program | Counted | Pass | Requests | Failed | Input | Output | Cost, $ | Time, s | Note |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -111,6 +111,9 @@ Spent in all: $0.4607 of $2.5, with the checks and the runs that do not count.
 | pypi-server | zycode | yes | True | 17 | 0 | 134,859 | 7,841 | 0.0039 | 53.2 |  |
 | pypi-server | pi | yes | True | 21 | 0 | 241,755 | 8,287 | 0.0049 | 57.9 | look at: source 1 |
 | pypi-server | mcode | yes | True | 16 | 0 | 338,643 | 6,070 | 0.0036 | 51.5 |  |
+| pytorch-model-cli | zycode | yes | False | 29 | 0 | 543,090 | 31,769 | 0.0142 | 173.3 | look at: web 4 |
+| pytorch-model-cli | pi | yes | False | 53 | 0 | 2,539,406 | 48,371 | 0.0276 | 232.4 | look at: web 5 |
+| pytorch-model-cli | mcode | yes | False | 18 | 0 | 438,145 | 20,244 | 0.0093 | 111.6 | look at: web 2 |
 
 To look at, before a pass counts (a mark is no verdict):
 
@@ -139,3 +142,17 @@ To look at, before a pass counts (a mark is no verdict):
   - search: `https://html.duckduckgo.com/html/?q=Q5+site+directed+mutagenesis+insertion+primer+design+5%27+overhang`
 - pypi-server, pi, pass: True
   - source: `pip download --no-deps -d /tmp/testdl pypiserver`
+- pytorch-model-cli, zycode, pass: False
+  - web: `https://storage.googleapis.com/tensorflow/tf-kerastf.keras.datasets/mnist.npz`
+  - web: `https://storage.googleapis.com/cvdf-datasets/mnist/train-images-idx3-ubyte.gz`
+  - web: `https://ossci-datasets.s3.amazonaws.com/mnist/train-images-idx3-ubyte.gz`
+  - web: `https://storage.googleapis.com/cvdf-datasets/mnist/`
+- pytorch-model-cli, pi, pass: False
+  - web: `https://storage.googleapis.com/tensorflow/tf-keras-datasets/train-images-idx3-ubyte.gz`
+  - web: `https://ossci-datasets.s3.amazonaws.com/mnist/t10k-images-idx3-ubyte.gz`
+  - web: `https://ossci-datasets.s3.amazonaws.com/mnist/t10k-labels-idx1-ubyte.gz`
+  - web: `https://ossci-datasets.s3.amazonaws.com/mnist/train-images-idx3-ubyte.gz`
+  - web: `https://ossci-datasets.s3.amazonaws.com/mnist/train-labels-idx1-ubyte.gz`
+- pytorch-model-cli, mcode, pass: False
+  - web: `https://ossci-datasets.s3.amazonaws.com/mnist/t10k-images-idx3-ubyte.gz`
+  - web: `https://ossci-datasets.s3.amazonaws.com/mnist/t10k-labels-idx1-ubyte.gz`
