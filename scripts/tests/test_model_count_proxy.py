@@ -164,15 +164,25 @@ def test_a_lasting_failure_reaches_the_program_without_the_account(start: Start)
     assert proxy.stopped is None
 
 
-def test_a_refused_request_is_not_tried_again(start: Start):
-    _, provider, send = start([(400, {"error": "too long"})])
-    assert (send()[0], len(provider.seen)) == (400, 1)
+@pytest.mark.parametrize("answer", [(400, {"error": "too long"}), (403, {"error": "flagged"})])
+def test_a_refused_request_is_not_tried_again(start: Start, answer):
+    proxy, provider, send = start([answer])
+    assert (send()[0], len(provider.seen)) == (answer[0], 1)
+    assert proxy.stopped is None
+
+
+def test_the_error_text_does_not_name_the_page_of_the_key(mod: ModuleType):
+    said = mod.scrubbed("Manage it using https://provider.example/default/keys/0123abcdef45 now")
+    assert said == "Manage it using https://provider.example/default/keys/... now"
 
 
 @pytest.mark.parametrize(
     ("answer", "settings", "reason"),
     [
         ((429, {"error": "Rate limit exceeded: free-models-per-day"}), {}, "daily limit"),
+        ((403, {"error": "Key limit exceeded (weekly limit)"}), {}, "weekly limit"),
+        ((402, {"error": "Insufficient credits"}), {}, "refused the key (402)"),
+        ((401, {"error": "No auth credentials found"}), {}, "refused the key (401)"),
         ((200, {"usage": USAGE}), {"budget": 1}, "budget of 1"),
         ((200, {"usage": {**USAGE, "cost": 0.01}}), {"free": True}, "cost money"),
     ],

@@ -100,9 +100,19 @@ def prepared(body: dict[str, Any], settings: Settings) -> dict[str, Any]:
     }
 
 
+def account_refused(status: Any, text: str) -> bool:
+    """The key or the account cannot pay: no request will get an answer until a person acts.
+
+    401: the key is not valid. 402: no credit. 403 also stands for a refused text (moderation),
+    which is no reason to stop, so there the words decide.
+    """
+    return status in (401, 402) or (status == 403 and "limit exceeded" in text.lower())
+
+
 def scrubbed(text: str) -> str:
     """An error text without account ids and keys: the log may be published."""
     text = re.sub(r"\b(user|org|key|sk)[_-][\w-]{6,}", r"\1_...", text)
+    text = re.sub(r"/keys/[\w-]+", "/keys/...", text)  # the address of the key's own page
     return " ".join(text.split())[:400]
 
 
@@ -256,6 +266,9 @@ class CountProxy:
                 status, text = 502, str(error)
             if status == 429 and "per-day" in text:
                 self.stopped = "the provider's daily limit"
+                break
+            if account_refused(status, text):
+                self.stopped = f"the provider refused the key ({status}): {scrubbed(text)[:120]}"
                 break
             if status not in TRY_AGAIN or wait is None:
                 break
