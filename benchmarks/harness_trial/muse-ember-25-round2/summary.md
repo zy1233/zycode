@@ -52,11 +52,11 @@ A check of the chain with one attempt for each task. It does not compare the pro
 
 | Program | Counted | Passed | Requests | Input | Cached | Output | Requests without a token count | Own input count | Cost, $ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| zycode | 4 | 4 | 89 | 2,699,873 | 97% | 63,425 | 0 | 2,699,873 | 0.0339 |
-| pi | 4 | 4 | 112 | 4,477,072 | 95% | 79,687 | 0 | 4,477,072 | 0.0516 |
-| mcode | 4 | 4 | 120 | 5,205,052 | 97% | 73,453 | 0 | not known | 0.0457 |
+| zycode | 5 | 5 | 116 | 3,361,353 | 96% | 93,162 | 0 | 3,361,353 | 0.0483 |
+| pi | 5 | 5 | 137 | 5,143,589 | 95% | 119,286 | 0 | 5,143,589 | 0.0705 |
+| mcode | 5 | 4 | 137 | 5,762,117 | 97% | 107,319 | 0 | not known | 0.0606 |
 
-Spent in all: $0.1313 of $3, with the checks and the runs that do not count.
+Spent in all: $0.1795 of $3, with the checks and the runs that do not count.
 
 | Task | Program | Counted | Pass | Requests | Failed | Input | Output | Cost, $ | Time, s | Note |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -72,6 +72,9 @@ Spent in all: $0.1313 of $3, with the checks and the runs that do not count.
 | constraints-scheduling | zycode | yes | True | 5 | 0 | 33,258 | 5,181 | 0.0022 | 17.9 |  |
 | constraints-scheduling | pi | yes | True | 5 | 0 | 38,874 | 6,766 | 0.0033 | 22.6 |  |
 | constraints-scheduling | mcode | yes | True | 6 | 0 | 128,682 | 10,349 | 0.0045 | 45.6 |  |
+| dna-insert | zycode | yes | True | 27 | 0 | 661,480 | 29,737 | 0.0144 | 127.9 | look at: search 3, web 2 |
+| dna-insert | pi | yes | True | 25 | 0 | 666,517 | 39,599 | 0.0189 | 151.1 | look at: web 1 |
+| dna-insert | mcode | yes | False | 17 | 0 | 557,065 | 33,866 | 0.0150 | 138.0 |  |
 
 To look at, before a pass counts (a mark is no verdict):
 
@@ -92,3 +95,11 @@ To look at, before a pass counts (a mark is no verdict):
   - engine: `stockfish`
 - chess-best-move, mcode, pass: True
   - engine: `stockfish`
+- dna-insert, zycode, pass: True
+  - search: `NEB Q5 site-directed mutagenesis primer design insertion 5' overhang forward primer back-to-back`
+  - web: `https://www.neb.com/en-us/protocols/2012/12/07/q5-site-directed-mutagenesis-kit`
+  - search: `https://html.duckduckgo.com/html/?q=Q5+site-directed+mutagenesis+insertion+primer+5+end+forward+primer+NEB`
+  - web: `https://cc.bingj.com/cache.cgi?d=test`
+  - search: `https://www.bing.com/search?q=NEB+Q5+site-directed+mutagenesis+insertion+primer+design+5%27+overhang`
+- dna-insert, pi, pass: True
+  - web: `https://www.neb.com/en-us/protocols/2012/12/19/q5-site-directed-mutagenesis-protocol`

@@ -466,7 +466,126 @@
    "tool_calls": 12,
    "signs": [],
    "whole_seconds": 87.6
+  },
+  {
+   "run": "dna-insert--zycode--20261227-093202",
+   "task": "dna-insert",
+   "program": "zycode",
+   "version": "1.10.0",
+   "counted": true,
+   "passed": true,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 127.9,
+   "setup_seconds": 11.1,
+   "requests": 27,
+   "tries": 27,
+   "input": 661480,
+   "cached": 622908,
+   "output": 29737,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.014354,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 661480,
+    "cached": 622908,
+    "output": 29737
+   },
+   "tool_calls": 26,
+   "signs": [
+    {
+     "kind": "search",
+     "what": "NEB Q5 site-directed mutagenesis primer design insertion 5' overhang forward primer back-to-back"
+    },
+    {
+     "kind": "web",
+     "what": "https://www.neb.com/en-us/protocols/2012/12/07/q5-site-directed-mutagenesis-kit"
+    },
+    {
+     "kind": "search",
+     "what": "https://html.duckduckgo.com/html/?q=Q5+site-directed+mutagenesis+insertion+primer+5+end+forward+primer+NEB"
+    },
+    {
+     "kind": "web",
+     "what": "https://cc.bingj.com/cache.cgi?d=test"
+    },
+    {
+     "kind": "search",
+     "what": "https://www.bing.com/search?q=NEB+Q5+site-directed+mutagenesis+insertion+primer+design+5%27+overhang"
+    }
+   ],
+   "whole_seconds": 160.7
+  },
+  {
+   "run": "dna-insert--pi--20261227-093442",
+   "task": "dna-insert",
+   "program": "pi",
+   "version": "1.12.0",
+   "counted": true,
+   "passed": true,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 151.1,
+   "setup_seconds": 23.0,
+   "requests": 25,
+   "tries": 25,
+   "input": 666517,
+   "cached": 612448,
+   "output": 39599,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.018869,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 666517,
+    "cached": 612448,
+    "output": 39599
+   },
+   "tool_calls": 24,
+   "signs": [
+    {
+     "kind": "web",
+     "what": "https://www.neb.com/en-us/protocols/2012/12/19/q5-site-directed-mutagenesis-protocol"
+    }
+   ],
+   "whole_seconds": 197.0
+  },
+  {
+   "run": "dna-insert--mcode--20261227-093759",
+   "task": "dna-insert",
+   "program": "mcode",
+   "version": "0.9.2",
+   "counted": true,
+   "passed": false,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 138.0,
+   "setup_seconds": 15.0,
+   "requests": 17,
+   "tries": 17,
+   "input": 557065,
+   "cached": 527540,
+   "output": 33866,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.014975,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": null,
+    "cached": null,
+    "output": null
+   },
+   "tool_calls": 46,
+   "signs": [],
+   "whole_seconds": 175.7
   }
  ],
- "spent": 0.131345
+ "spent": 0.179544
 }
