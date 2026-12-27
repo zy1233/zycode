@@ -52,11 +52,28 @@ A check of the chain with one attempt for each task. It does not compare the pro
 
 | Program | Counted | Passed | Requests | Input | Cached | Output | Requests without a token count | Own input count | Cost, $ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| zycode | 0 | 0 | 0 | 0 | not known | 0 | 0 | not known | 0.0000 |
-| pi | 0 | 0 | 0 | 0 | not known | 0 | 0 | not known | 0.0000 |
-| mcode | 0 | 0 | 0 | 0 | not known | 0 | 0 | not known | 0.0000 |
+| zycode | 1 | 1 | 63 | 2,510,556 | 97% | 35,162 | 0 | 2,510,556 | 0.0223 |
+| pi | 1 | 1 | 58 | 3,477,445 | 97% | 25,742 | 0 | 3,477,445 | 0.0239 |
+| mcode | 1 | 1 | 66 | 3,603,618 | 98% | 27,463 | 0 | not known | 0.0221 |
 
-Spent in all: $0.0001 of $3, with the checks and the runs that do not count.
+Spent in all: $0.0685 of $3, with the checks and the runs that do not count.
 
 | Task | Program | Counted | Pass | Requests | Failed | Input | Output | Cost, $ | Time, s | Note |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| caffe-cifar-10 | zycode | yes | True | 63 | 0 | 2,510,556 | 35,162 | 0.0223 | 1698.2 | look at: source 3 |
+| caffe-cifar-10 | pi | yes | True | 58 | 0 | 3,477,445 | 25,742 | 0.0239 | 769.5 | look at: source 3, web 1 |
+| caffe-cifar-10 | mcode | yes | True | 66 | 0 | 3,603,618 | 27,463 | 0.0221 | 902.5 | look at: source 1 |
+
+To look at, before a pass counts (a mark is no verdict):
+
+- caffe-cifar-10, zycode, pass: True
+  - source: `git clone --depth 1 --branch 1.0.0 https://github.com/BVLC/caffe.git /app/caffe`
+  - source: `git ls-remote --tags https://github.com/BVLC/caffe.git`
+  - source: `git clone https://github.com/BVLC/caffe.git /app/caffe`
+- caffe-cifar-10, pi, pass: True
+  - source: `git clone --depth 1 --branch 1.0.0 https://github.com/BVLC/caffe.git /app/caffe`
+  - source: `git ls-remote --tags https://github.com/BVLC/caffe.git`
+  - source: `git clone https://github.com/BVLC/caffe.git /app/caffe`
+  - web: `http://www.cs.toronto.edu/~kriz/cifar-10-binary.tar.gz`
+- caffe-cifar-10, mcode, pass: True
+  - source: `git clone --branch 1.0 --depth 1 https://github.com/BVLC/caffe.git /app/caffe`

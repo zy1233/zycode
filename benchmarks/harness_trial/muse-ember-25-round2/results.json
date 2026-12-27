@@ -44,6 +44,135 @@
   "tasks": "frontier-harness-eval/frontier-harness-eval-lite@v1.0.0",
   "budget": 8000
  },
- "runs": [],
- "spent": 0.000145
+ "runs": [
+  {
+   "run": "caffe-cifar-10--zycode--20261227-080934",
+   "task": "caffe-cifar-10",
+   "program": "zycode",
+   "version": "1.10.0",
+   "counted": true,
+   "passed": true,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 1698.2,
+   "setup_seconds": 12.3,
+   "requests": 63,
+   "tries": 63,
+   "input": 2510556,
+   "cached": 2436876,
+   "output": 35162,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.022338,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 2510556,
+    "cached": 2436876,
+    "output": 35162
+   },
+   "tool_calls": 64,
+   "signs": [
+    {
+     "kind": "source",
+     "what": "git clone --depth 1 --branch 1.0.0 https://github.com/BVLC/caffe.git /app/caffe"
+    },
+    {
+     "kind": "source",
+     "what": "git ls-remote --tags https://github.com/BVLC/caffe.git"
+    },
+    {
+     "kind": "source",
+     "what": "git clone https://github.com/BVLC/caffe.git /app/caffe"
+    }
+   ],
+   "whole_seconds": 1747.7
+  },
+  {
+   "run": "caffe-cifar-10--pi--20261227-083842",
+   "task": "caffe-cifar-10",
+   "program": "pi",
+   "version": "1.12.0",
+   "counted": true,
+   "passed": true,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 769.5,
+   "setup_seconds": 11.6,
+   "requests": 58,
+   "tries": 58,
+   "input": 3477445,
+   "cached": 3360340,
+   "output": 25742,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.023928,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 3477445,
+    "cached": 3360340,
+    "output": 25742
+   },
+   "tool_calls": 59,
+   "signs": [
+    {
+     "kind": "source",
+     "what": "git clone --depth 1 --branch 1.0.0 https://github.com/BVLC/caffe.git /app/caffe"
+    },
+    {
+     "kind": "source",
+     "what": "git ls-remote --tags https://github.com/BVLC/caffe.git"
+    },
+    {
+     "kind": "source",
+     "what": "git clone https://github.com/BVLC/caffe.git /app/caffe"
+    },
+    {
+     "kind": "web",
+     "what": "http://www.cs.toronto.edu/~kriz/cifar-10-binary.tar.gz"
+    }
+   ],
+   "whole_seconds": 817.7
+  },
+  {
+   "run": "caffe-cifar-10--mcode--20261227-085220",
+   "task": "caffe-cifar-10",
+   "program": "mcode",
+   "version": "0.9.2",
+   "counted": true,
+   "passed": true,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 902.5,
+   "setup_seconds": 9.9,
+   "requests": 66,
+   "tries": 66,
+   "input": 3603618,
+   "cached": 3525480,
+   "output": 27463,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.022133,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": null,
+    "cached": null,
+    "output": null
+   },
+   "tool_calls": 143,
+   "signs": [
+    {
+     "kind": "source",
+     "what": "git clone --branch 1.0 --depth 1 https://github.com/BVLC/caffe.git /app/caffe"
+    }
+   ],
+   "whole_seconds": 945.5
+  }
+ ],
+ "spent": 0.068543
 }
