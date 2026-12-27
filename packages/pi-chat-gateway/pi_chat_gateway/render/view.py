@@ -7,6 +7,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
+from .text import without_iui
+
 STATUSES = ("thinking", "running", "waiting", "done", "cancelled", "error")
 
 
@@ -55,7 +57,7 @@ class TurnView:
 
     @property
     def text(self) -> str:
-        return "".join(self.text_parts)
+        return without_iui("".join(self.text_parts))
 
     @property
     def thought(self) -> str:

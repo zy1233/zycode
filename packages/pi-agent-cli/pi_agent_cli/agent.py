@@ -1980,6 +1980,11 @@ class PiAcpAgent(Agent):
             intelligent_ui.parse_client_cap(self._client_capabilities)
             if self._config.intelligent_ui
             and getattr(self._client_info, "name", None) != _CHAT_GATEWAY_CLIENT
+            # The daemon announces X18 once for all its clients, and opens the session of a
+            # remote client (the chat gateway) with ``_meta.intelligentUi: false``.
+            and not (
+                meta is not None and meta.get(intelligent_ui.ACP_INTELLIGENT_UI_CAPABILITY) is False
+            )
             else None
         )
         # Lines about the setup (the PDD Kit bridge): held like an extension's, see below.

@@ -4,7 +4,7 @@
 // `createDesktopIuiStore()` keeps `IntelligentUiRuntime` instances and reactive signals outside
 // components so streaming `TextView` re-renders never reset user-adjusted controls.
 
-import { Clipboard, type Signal, signal, Text, View } from "nsh";
+import { Clipboard, Each, If, type Signal, signal, Text, View } from "nsh";
 import {
   Button,
   type MarkdownExtension,
@@ -19,7 +19,6 @@ import {
   formatIuiError,
   formatIuiNumber,
   IntelligentUiRuntime,
-  type IuiValue,
   type IuiView,
   MAX_TABLE_ROWS,
   NA,
@@ -99,7 +98,7 @@ function wrapFencedCode(lang: string, code: string): string {
 export interface DesktopIuiEntry {
   readonly key: string;
   readonly ordinal: number;
-  readonly runtime: IntelligentUiRuntime;
+  runtime: IntelligentUiRuntime;
   readonly view: Signal<IuiView>;
   readonly source: Signal<string>;
   readonly showSource: Signal<boolean>;
@@ -132,6 +131,16 @@ export interface DesktopIuiStore {
 
 function makeKey(sessionId: string, messageKey: string, ordinal: number): string {
   return `${sessionId}\0${messageKey}\0${ordinal}`;
+}
+
+/**
+ * Whether `next` is `prev` with more text, so that the values the user changed stay. The answer
+ * that is being written has one key for all answers of a session: the next block under that key
+ * is another view, which must start with its own values. While the closing line of the fence
+ * arrives (`` ` ``, then ``` `` ```), it is the last line of the source for a moment.
+ */
+export function continuesIuiSource(prev: string, next: string): boolean {
+  return next.startsWith(prev.replace(/(?:^|\r?\n)[ \t>]*(?:`+|~+)[ \t]*$/, ""));
 }
 
 function unexpectedErrorLine(err: unknown): string {
@@ -193,6 +202,10 @@ export function createDesktopIuiStore(): DesktopIuiStore {
     }
     entry.hasSynced = true;
     if (entry.lastSource !== source) {
+      if (!continuesIuiSource(entry.lastSource, source)) {
+        entry.runtime = new IntelligentUiRuntime();
+        entry.showSource.set(false);
+      }
       entry.lastSource = source;
       entry.source.set(source);
       entry.copied.set(false);
@@ -362,226 +375,236 @@ function toneTextClass(tone: string, defaultCls = "text-foreground"): string {
   }
 }
 
-function gapClass(gap: unknown): string {
-  switch (gap) {
-    case "sm":
-      return "gap-1.5";
-    case "lg":
-      return "gap-4";
-    default:
-      return "gap-2.5";
-  }
+type IuiActionHandler = (actionId: string, value?: unknown) => void;
+
+function str(value: unknown): string {
+  return typeof value === "string" ? value : "";
 }
 
-function alignClass(align: unknown): string {
-  switch (align) {
-    case "start":
-      return "items-start";
-    case "end":
-      return "items-end";
-    case "stretch":
-      return "items-stretch";
-    default:
-      return "items-center";
-  }
+/** Rows with a key, so that `Each` keeps the elements of an item when its values change. */
+function indexed<T>(items: readonly T[]): Array<{ index: number; item: T }> {
+  return items.map((item, index) => ({ index, item }));
 }
 
-function renderIuiNode(
-  node: UiNode,
-  onAction: (actionId: string, value?: unknown) => void,
-  idPrefix: string,
-) {
-  const p = node.props;
-  const nodeTestId = `${idPrefix}-${node.type.toLowerCase()}-${node.id}`;
+/**
+ * The elements stay while the values change: the runtime makes new node objects at each step of a
+ * slider, and a slider that is built again in the middle of a drag loses the drag (spec 8.2,
+ * point 3). So lists are `Each` by the id of the node, not `.map()`, and a branch that holds a
+ * control is an `If`, not `? :`. Both `.map()` and `? :` build again when what they read changes.
+ */
+function IuiNodes(props: {
+  nodes: readonly UiNode[];
+  onAction: IuiActionHandler;
+  idPrefix: string;
+}) {
+  return (
+    <Each of={props.nodes} key={(n: UiNode) => `${n.id}:${n.type}`}>
+      {(node) => <IuiNode node={node()} onAction={props.onAction} idPrefix={props.idPrefix} />}
+    </Each>
+  );
+}
 
-  switch (node.type) {
+function IuiNode(props: { node: UiNode; onAction: IuiActionHandler; idPrefix: string }) {
+  // The type and the id are in the key of the row: they never change here. The rest can.
+  const { type, id } = props.node;
+  const p = () => props.node.props;
+  const tone = () => str(p().tone) || "default";
+  const nodeTestId = `${props.idPrefix}-${type.toLowerCase()}-${id}`;
+  const children = () => (
+    <IuiNodes nodes={props.node.children} onAction={props.onAction} idPrefix={props.idPrefix} />
+  );
+
+  switch (type) {
     case "__text__":
-      return <Text class="text-sm text-foreground">{String(p.value ?? "")}</Text>;
+      return <Text class="text-sm text-foreground">{String(p().value ?? "")}</Text>;
 
-    case "Card": {
-      const title = typeof p.title === "string" ? p.title : "";
-      const subtitle = typeof p.subtitle === "string" ? p.subtitle : "";
+    case "Card":
       return (
         <View
           testID={nodeTestId}
           class="w-full min-w-0 rounded-lg border border-border bg-background/80 p-3 gap-2"
         >
-          {title || subtitle ? (
+          <If when={str(p().title) || str(p().subtitle)}>
             <View class="gap-0.5 min-w-0">
-              {title ? (
-                <Text class="text-sm font-semibold text-foreground">{title}</Text>
-              ) : null}
-              {subtitle ? (
-                <Text class="text-xs text-muted-foreground">{subtitle}</Text>
-              ) : null}
+              <If when={str(p().title)}>
+                <Text class="text-sm font-semibold text-foreground">{str(p().title)}</Text>
+              </If>
+              <If when={str(p().subtitle)}>
+                <Text class="text-xs text-muted-foreground">{str(p().subtitle)}</Text>
+              </If>
             </View>
-          ) : null}
-          {node.children.map((ch) => renderIuiNode(ch, onAction, idPrefix))}
+          </If>
+          {children()}
         </View>
       );
-    }
 
-    case "Row": {
-      const wrap = p.wrap === "wrap" || p.wrap === true || p.wrap === "true";
+    case "Row":
       return (
         <View
           testID={nodeTestId}
-          class={`w-full min-w-0 flex-row ${wrap ? "flex-wrap" : ""} ${alignClass(p.align)} ${gapClass(p.gap)}`}
+          class="w-full min-w-0 flex-row flex-wrap items-center gap-2.5"
         >
-          {node.children.map((ch) => renderIuiNode(ch, onAction, idPrefix))}
+          {children()}
         </View>
       );
-    }
 
     case "Col":
       return (
-        <View testID={nodeTestId} class={`w-full min-w-0 ${gapClass(p.gap)}`}>
-          {node.children.map((ch) => renderIuiNode(ch, onAction, idPrefix))}
+        <View testID={nodeTestId} class="w-full min-w-0 gap-2.5">
+          {children()}
         </View>
       );
 
     case "Grid": {
-      const cols = Math.max(1, Math.min(4, typeof p.cols === "number" ? Math.round(p.cols) : 2));
-      const rows: UiNode[][] = [];
-      for (let i = 0; i < node.children.length; i += cols) {
-        rows.push(node.children.slice(i, i + cols));
-      }
+      const rows = () => {
+        const cols = p().cols;
+        const width = Math.max(1, Math.min(4, typeof cols === "number" ? Math.round(cols) : 2));
+        const out: UiNode[][] = [];
+        for (let i = 0; i < props.node.children.length; i += width) {
+          out.push(props.node.children.slice(i, i + width));
+        }
+        return indexed(out);
+      };
       return (
-        <View testID={nodeTestId} class={`w-full min-w-0 ${gapClass(p.gap)}`}>
-          {rows.map((row) => (
-            <View class={`w-full min-w-0 flex-row items-stretch ${gapClass(p.gap)}`}>
-              {row.map((ch) => (
-                <View class="flex-1 min-w-0">{renderIuiNode(ch, onAction, idPrefix)}</View>
-              ))}
-            </View>
-          ))}
+        <View testID={nodeTestId} class="w-full min-w-0 gap-2.5">
+          <Each of={rows()} key={(row: { index: number; item: UiNode[] }) => row.index}>
+            {(row) => (
+              <View class="w-full min-w-0 flex-row items-stretch gap-2.5">
+                <Each of={row().item} key={(n: UiNode) => `${n.id}:${n.type}`}>
+                  {(node) => (
+                    <View class="flex-1 min-w-0">
+                      <IuiNode
+                        node={node()}
+                        onAction={props.onAction}
+                        idPrefix={props.idPrefix}
+                      />
+                    </View>
+                  )}
+                </Each>
+              </View>
+            )}
+          </Each>
         </View>
       );
     }
 
     case "Text": {
-      const text = node.children
-        .map((c) => (c.type === "__text__" ? String(c.props.value ?? "") : ""))
-        .join("");
-      const tone = typeof p.tone === "string" ? p.tone : "default";
-      const variantCls =
-        p.variant === "heading"
-          ? "text-base font-semibold"
-          : p.variant === "bold"
-            ? "text-sm font-semibold"
-            : p.variant === "muted"
-              ? "text-xs"
-              : p.variant === "mono"
-                ? "font-mono text-xs"
-                : "text-sm";
-      const colorCls = toneTextClass(
-        tone,
-        p.variant === "muted" ? "text-muted-foreground" : "text-foreground",
-      );
-      const prefix = tone !== "default" ? tonePrefix(tone) : "";
+      const text = () =>
+        props.node.children
+          .map((c) => (c.type === "__text__" ? String(c.props.value ?? "") : ""))
+          .join("");
+      const variantClass = () => {
+        switch (p().variant) {
+          case "heading":
+            return "text-base font-semibold";
+          case "bold":
+            return "text-sm font-semibold";
+          case "muted":
+            return "text-xs";
+          case "mono":
+            return "font-mono text-xs";
+          default:
+            return "text-sm";
+        }
+      };
+      const colorClass = () =>
+        toneTextClass(
+          tone(),
+          p().variant === "muted" ? "text-muted-foreground" : "text-foreground",
+        );
       return (
-        <Text testID={nodeTestId} class={`min-w-0 ${variantCls} ${colorCls}`}>
-          {`${prefix}${text}`}
+        <Text testID={nodeTestId} class={`min-w-0 ${variantClass()} ${colorClass()}`}>
+          {`${tonePrefix(tone())}${text()}`}
         </Text>
       );
     }
 
-    case "Badge": {
-      const tone = typeof p.tone === "string" ? p.tone : "default";
-      const label = String(p.label ?? "");
+    case "Badge":
       return (
         <View
           testID={nodeTestId}
-          class={`self-start rounded-full border px-2 py-0.5 ${badgeContainerToneClass(tone)}`}
+          class={`self-start rounded-full border px-2 py-0.5 ${badgeContainerToneClass(tone())}`}
         >
-          <Text class={`text-xs font-medium ${toneTextClass(tone)}`}>{`${tonePrefix(tone)}${label}`}</Text>
+          <Text class={`text-xs font-medium ${toneTextClass(tone())}`}>
+            {`${tonePrefix(tone())}${String(p().label ?? "")}`}
+          </Text>
         </View>
       );
-    }
 
-    case "Metric": {
-      const tone = typeof p.tone === "string" ? p.tone : "default";
-      const label = String(p.label ?? "");
-      const value = String(p.value ?? "");
-      const delta = typeof p.delta === "string" && p.delta.length > 0 ? p.delta : "";
-      const prefix = tone !== "default" ? tonePrefix(tone) : "";
+    case "Metric":
       return (
         <View
           testID={nodeTestId}
           class="min-w-0 rounded-md border border-border/70 bg-card px-3 py-2 gap-0.5"
         >
-          <Text class="text-xs text-muted-foreground">{label}</Text>
-          <Text class={`text-lg font-semibold ${toneTextClass(tone)}`}>
-            {delta ? value : `${prefix}${value}`}
+          <Text class="text-xs text-muted-foreground">{String(p().label ?? "")}</Text>
+          <Text class={`text-lg font-semibold ${toneTextClass(tone())}`}>
+            {`${str(p().delta) ? "" : tonePrefix(tone())}${String(p().value ?? "")}`}
           </Text>
-          {delta ? (
-            <Text class={`text-xs ${toneTextClass(tone, "text-muted-foreground")}`}>
-              {`${prefix}${delta}`}
+          <If when={str(p().delta)}>
+            <Text class={`text-xs ${toneTextClass(tone(), "text-muted-foreground")}`}>
+              {`${tonePrefix(tone())}${str(p().delta)}`}
             </Text>
-          ) : null}
+          </If>
         </View>
       );
-    }
 
     case "Divider":
       return <View testID={nodeTestId} class="h-px w-full bg-border" />;
 
     case "Button": {
-      const label = String(p.label ?? "");
-      const actionId = typeof p.onClick === "string" ? p.onClick : null;
-      const variantCls =
-        p.variant === "primary"
+      const label = () => String(p().label ?? "");
+      const variantClass = () =>
+        p().variant === "primary"
           ? "bg-primary hover:opacity-90 active:opacity-80"
-          : p.variant === "ghost"
+          : p().variant === "ghost"
             ? "bg-transparent hover:bg-accent"
             : "border border-border bg-secondary hover:bg-accent";
-      const textCls =
-        p.variant === "primary"
+      const textClass = () =>
+        p().variant === "primary"
           ? "text-xs font-medium text-primary-foreground"
-          : p.variant === "ghost"
+          : p().variant === "ghost"
             ? "text-xs font-medium text-foreground"
             : "text-xs font-medium text-secondary-foreground";
       return (
         <Button
           testID={nodeTestId}
-          accessibilityLabel={label}
+          accessibilityLabel={label()}
           onPress={() => {
-            if (actionId) onAction(actionId);
+            const actionId = str(p().onClick);
+            if (actionId) props.onAction(actionId);
           }}
-          class={`self-start rounded-md px-3 py-1.5 focus-visible:ring-2 focus-visible:ring-ring ${variantCls}`}
+          class={`self-start rounded-md px-3 py-1.5 focus-visible:ring-2 focus-visible:ring-ring ${variantClass()}`}
         >
-          <Text class={textCls}>{label}</Text>
+          <Text class={textClass()}>{label()}</Text>
         </Button>
       );
     }
 
     case "Slider": {
-      const label = String(p.label ?? "");
-      const unit = typeof p.unit === "string" && p.unit.length > 0 ? ` ${p.unit}` : "";
-      const val = typeof p.value === "number" ? p.value : undefined;
-      const min = typeof p.min === "number" ? p.min : 0;
-      const max = typeof p.max === "number" ? p.max : 100;
-      const step = typeof p.step === "number" && p.step > 0 ? p.step : 1;
-      const actionId = typeof p.onChange === "string" ? p.onChange : null;
+      const num = (value: unknown, fallback: number) =>
+        typeof value === "number" ? value : fallback;
+      const hasValue = () => typeof p().value === "number";
       return (
         <View testID={nodeTestId} class="w-full min-w-0 gap-1">
           <View class="flex-row items-center justify-between gap-2 min-w-0">
-            <Text class="text-xs font-medium text-foreground">{label}</Text>
+            <Text class="text-xs font-medium text-foreground">{String(p().label ?? "")}</Text>
             <Text testID={`${nodeTestId}-value`} class="font-mono text-xs text-muted-foreground">
-              {`${formatNumProp(p.value)}${unit}`}
+              {formatNumProp(p().value)}
             </Text>
           </View>
-          {val !== undefined ? (
+          <If when={hasValue()}>
             <Slider
               testID={`${nodeTestId}-input`}
-              value={val}
-              min={min}
-              max={max}
-              step={step}
-              accessibilityLabel={label}
+              value={num(p().value, 0)}
+              min={num(p().min, 0)}
+              max={num(p().max, 100)}
+              step={num(p().step, 0) > 0 ? num(p().step, 1) : 1}
+              accessibilityLabel={String(p().label ?? "")}
               onChange={({ value }) => {
+                const actionId = str(p().onChange);
                 if (actionId && typeof value === "number") {
-                  onAction(actionId, value);
+                  props.onAction(actionId, value);
                 }
               }}
               class="w-full min-w-0"
@@ -590,165 +613,154 @@ function renderIuiNode(
               rangeClass="rounded-full bg-primary"
               thumbClass="h-4 w-4 rounded-full border border-primary bg-background focus-visible:ring-2 focus-visible:ring-ring"
             />
-          ) : (
+          </If>
+          <If when={!hasValue()}>
             <Text class="text-xs text-muted-foreground">n/a</Text>
-          )}
+          </If>
         </View>
       );
     }
 
     case "Tabs": {
-      const current = String(p.value ?? "");
-      const options = Array.isArray(p.options) ? (p.options as string[]) : [];
-      const actionId = typeof p.onChange === "string" ? p.onChange : null;
+      const current = () => String(p().value ?? "");
+      const options = () => indexed(Array.isArray(p().options) ? (p().options as string[]) : []);
       return (
         <Tabs
           testID={nodeTestId}
           orientation="horizontal"
-          accessibilityLabel={String(p.label ?? "Options")}
+          accessibilityLabel="Options"
           class="flex-row flex-wrap items-center gap-1 rounded-lg bg-secondary/70 p-1 self-start"
           indicatorClass="inset-y-1 rounded-md bg-background shadow-sm"
         >
-          {options.map((opt) => (
-            <Tab
-              testID={`${nodeTestId}-tab-${opt}`}
-              selected={opt === current}
-              onPress={() => {
-                if (actionId && opt !== current) onAction(actionId, opt);
-              }}
-              class="rounded-md px-2.5 py-1 focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              <Text
-                class={
-                  opt === current
-                    ? "text-xs font-medium text-foreground"
-                    : "text-xs text-muted-foreground"
-                }
+          <Each of={options()} key={(opt: { index: number; item: string }) => opt.index}>
+            {(opt) => (
+              <Tab
+                testID={`${nodeTestId}-tab-${opt().index}`}
+                selected={opt().item === current()}
+                onPress={() => {
+                  const actionId = str(p().onChange);
+                  if (actionId && opt().item !== current()) props.onAction(actionId, opt().item);
+                }}
+                class="rounded-md px-2.5 py-1 focus-visible:ring-2 focus-visible:ring-ring"
               >
-                {opt}
-              </Text>
-            </Tab>
-          ))}
+                <Text
+                  class={
+                    opt().item === current()
+                      ? "text-xs font-medium text-foreground"
+                      : "text-xs text-muted-foreground"
+                  }
+                >
+                  {opt().item}
+                </Text>
+              </Tab>
+            )}
+          </Each>
         </Tabs>
       );
     }
 
     case "Table": {
-      const cols = Array.isArray(p.columns) ? (p.columns as string[]) : [];
-      const rows = node.children.filter((c) => c.type === "Tr");
-      const shown = rows.slice(0, MAX_TABLE_ROWS);
-      const extra = rows.length - shown.length;
+      const cols = () => (Array.isArray(p().columns) ? (p().columns as string[]) : []);
+      const rows = () => props.node.children.filter((c) => c.type === "Tr");
+      const extra = () => rows().length - MAX_TABLE_ROWS;
+      const cellsOf = (row: UiNode) =>
+        Array.isArray(row.props.cells) ? (row.props.cells as string[]) : [];
       return (
         <View
           testID={nodeTestId}
           class="w-full min-w-0 overflow-hidden rounded-md border border-border"
         >
           <View class="w-full min-w-0 flex-row border-b border-border bg-secondary/60 px-2.5 py-1.5 gap-2">
-            {cols.map((col) => (
+            {cols().map((col) => (
               <Text class="flex-1 min-w-0 text-xs font-semibold text-foreground">{col}</Text>
             ))}
           </View>
-          {shown.map((row, idx) => {
-            const cells = Array.isArray(row.props.cells) ? (row.props.cells as string[]) : [];
-            return (
+          <Each of={rows().slice(0, MAX_TABLE_ROWS)} key={(row: UiNode) => row.id}>
+            {(row, index) => (
               <View
                 class={`w-full min-w-0 flex-row px-2.5 py-1.5 gap-2 ${
-                  idx > 0 ? "border-t border-border/60" : ""
+                  index() > 0 ? "border-t border-border/60" : ""
                 }`}
               >
-                {cells.map((cell) => (
+                {cellsOf(row()).map((cell) => (
                   <Text class="flex-1 min-w-0 text-xs text-foreground">{cell}</Text>
                 ))}
               </View>
-            );
-          })}
-          {extra > 0 ? (
+            )}
+          </Each>
+          <If when={extra() > 0}>
             <View class="w-full border-t border-border/60 bg-secondary/30 px-2.5 py-1">
-              <Text class="text-xs text-muted-foreground">{`+${extra} more rows`}</Text>
+              <Text class="text-xs text-muted-foreground">{`+${extra()} more rows`}</Text>
             </View>
-          ) : null}
+          </If>
         </View>
       );
     }
 
     case "BarChart": {
-      const items = Array.isArray(p.items) ? (p.items as Array<[string, number | typeof NA]>) : [];
-      const unit = typeof p.unit === "string" && p.unit.length > 0 ? ` ${p.unit}` : "";
-      let maxVal = 0;
-      for (const [, val] of items) {
-        if (typeof val === "number" && Number.isFinite(val) && val > maxVal) {
-          maxVal = val;
-        }
-      }
+      type Bar = [string, number | typeof NA];
+      const items = () => (Array.isArray(p().items) ? (p().items as Bar[]) : []);
+      const unit = () => (str(p().unit) ? ` ${str(p().unit)}` : "");
+      const share = (num: number | typeof NA) => {
+        const max = items().reduce((m, [, v]) => (typeof v === "number" && v > m ? v : m), 0);
+        return typeof num === "number" && max > 0 ? Math.max(0, (num / max) * 100) : 0;
+      };
       return (
         <View testID={nodeTestId} class="w-full min-w-0 gap-1.5">
-          {items.map(([label, num]) => {
-            const pct =
-              typeof num === "number" && Number.isFinite(num) && maxVal > 0
-                ? Math.max(0, Math.min(100, (Math.max(0, num) / maxVal) * 100))
-                : 0;
-            const formatted =
-              num === NA ? "n/a" : `${formatIuiNumber(num)}${unit}`;
-            return (
+          <Each of={indexed(items())} key={(bar: { index: number; item: Bar }) => bar.index}>
+            {(bar) => (
               <View class="w-full min-w-0 flex-row items-center gap-2">
                 <Text class="w-24 shrink-0 line-clamp-1 text-xs text-muted-foreground">
-                  {label}
+                  {bar().item[0]}
                 </Text>
                 <Progress
-                  value={pct}
-                  accessibilityLabel={label}
+                  value={share(bar().item[1])}
+                  accessibilityLabel={bar().item[0]}
                   class="flex-1 min-w-0"
                   trackClass="h-2.5 w-full overflow-hidden rounded-full bg-secondary"
                   indicatorClass="h-full rounded-full bg-primary"
                 />
                 <Text class="w-20 shrink-0 text-right font-mono text-xs text-foreground">
-                  {formatted}
+                  {bar().item[1] === NA ? "n/a" : `${formatNumProp(bar().item[1])}${unit()}`}
                 </Text>
               </View>
-            );
-          })}
+            )}
+          </Each>
         </View>
       );
     }
 
-    case "Code": {
-      const code = String(p.code ?? "");
-      const lang = typeof p.lang === "string" ? p.lang : "";
+    case "Code":
       // Intentionally omit `extensions` so nested ```iui fences never recurse.
       return (
         <View testID={nodeTestId} class="w-full min-w-0 overflow-hidden rounded-md border border-border">
           <TextView
-            markdown={wrapFencedCode(lang, code)}
+            markdown={wrapFencedCode(str(p().lang), String(p().code ?? ""))}
             selectable
             class="w-full min-w-0"
           />
         </View>
       );
-    }
 
     case "Progress": {
-      const label = String(p.label ?? "");
-      const val = p.value as IuiValue;
-      const rawMax = p.max === undefined ? 100 : p.max;
-      const hasNums =
-        typeof val === "number" &&
-        Number.isFinite(val) &&
-        typeof rawMax === "number" &&
-        Number.isFinite(rawMax) &&
-        rawMax > 0;
-      const pct = hasNums
-        ? Math.max(0, Math.min(100, Math.round((val / rawMax) * 100)))
-        : 0;
-      const summary = hasNums ? `${pct}%` : "n/a";
+      // `null`: a value that cannot be computed, or no maximum above 0.
+      const percent = (): number | null => {
+        const value = p().value;
+        const max = p().max === undefined ? 100 : p().max;
+        if (typeof value !== "number" || typeof max !== "number" || max <= 0) return null;
+        return Math.max(0, Math.min(100, Math.round((value / max) * 100)));
+      };
       return (
         <View testID={nodeTestId} class="w-full min-w-0 gap-1">
           <View class="flex-row items-center justify-between gap-2 min-w-0">
-            <Text class="text-xs font-medium text-foreground">{label}</Text>
-            <Text class="font-mono text-xs text-muted-foreground">{summary}</Text>
+            <Text class="text-xs font-medium text-foreground">{String(p().label ?? "")}</Text>
+            <Text class="font-mono text-xs text-muted-foreground">
+              {percent() === null ? "n/a" : `${percent()}%`}
+            </Text>
           </View>
           <Progress
-            value={pct}
-            accessibilityLabel={label}
+            value={percent() ?? 0}
+            accessibilityLabel={String(p().label ?? "")}
             class="w-full min-w-0"
             trackClass="h-2 w-full overflow-hidden rounded-full bg-secondary"
             indicatorClass="h-full rounded-full bg-primary"
@@ -773,6 +785,8 @@ export function IntelligentUiBlock(props: IntelligentUiBlockProps) {
   const prefix = () => props.testIDPrefix ?? `iui-${props.entry.ordinal}`;
   const hasError = () => props.entry.view().status === "error" && props.entry.errorLine() !== null;
   const showingSource = () => hasError() || props.entry.showSource();
+  const hasNodes = () => props.entry.view().nodes.length > 0;
+  const canInsert = () => props.onInsertIntoInput !== undefined;
 
   const handleCopySource = () => {
     const src = props.entry.source();
@@ -783,6 +797,7 @@ export function IntelligentUiBlock(props: IntelligentUiBlockProps) {
       });
   };
 
+  // `If`, not `? :`: `view()` changes at each step of a slider, and the stage must stay (`IuiNodes`).
   return (
     <View
       testID={prefix()}
@@ -793,7 +808,7 @@ export function IntelligentUiBlock(props: IntelligentUiBlockProps) {
           Interactive view · changes only this view
         </Text>
         <View class="flex-row flex-wrap items-center gap-1.5">
-          {!hasError() && props.entry.changedSummary() !== null && props.onInsertIntoInput ? (
+          <If when={!hasError() && props.entry.changedSummary() !== null && canInsert()}>
             <Button
               testID={`${prefix()}-use-values`}
               accessibilityLabel="Use these values"
@@ -805,8 +820,8 @@ export function IntelligentUiBlock(props: IntelligentUiBlockProps) {
             >
               <Text class="text-xs text-foreground">Use these values</Text>
             </Button>
-          ) : null}
-          {hasError() && props.onInsertIntoInput ? (
+          </If>
+          <If when={hasError() && canInsert()}>
             <Button
               testID={`${prefix()}-ask-fix`}
               accessibilityLabel="Ask for a fix"
@@ -818,8 +833,8 @@ export function IntelligentUiBlock(props: IntelligentUiBlockProps) {
             >
               <Text class="text-xs text-foreground">Ask for a fix</Text>
             </Button>
-          ) : null}
-          {!hasError() ? (
+          </If>
+          <If when={!hasError()}>
             <Button
               testID={`${prefix()}-source-toggle`}
               accessibilityLabel={props.entry.showSource() ? "Preview" : "Source"}
@@ -830,7 +845,7 @@ export function IntelligentUiBlock(props: IntelligentUiBlockProps) {
                 {props.entry.showSource() ? "Preview" : "Source"}
               </Text>
             </Button>
-          ) : null}
+          </If>
           <Button
             testID={`${prefix()}-copy-source`}
             accessibilityLabel={props.entry.copied() ? "Copied" : "Copy source"}
@@ -844,16 +859,16 @@ export function IntelligentUiBlock(props: IntelligentUiBlockProps) {
         </View>
       </View>
 
-      {hasError() ? (
+      <If when={hasError()}>
         <View
           testID={`${prefix()}-error`}
           class="w-full min-w-0 border-b border-destructive/30 bg-destructive/10 px-3 py-2"
         >
           <Text class="text-xs text-destructive">{props.entry.errorLine() ?? ""}</Text>
         </View>
-      ) : null}
+      </If>
 
-      {showingSource() ? (
+      <If when={showingSource()}>
         <View testID={`${prefix()}-source`} class="w-full min-w-0 p-2">
           {/* Intentionally omit `extensions` so raw source never recurses into renderCustom. */}
           <TextView
@@ -862,21 +877,21 @@ export function IntelligentUiBlock(props: IntelligentUiBlockProps) {
             class="w-full min-w-0"
           />
         </View>
-      ) : props.entry.view().nodes.length === 0 ? (
+      </If>
+      <If when={!showingSource() && !hasNodes()}>
         <View testID={`${prefix()}-streaming`} class="w-full min-w-0 px-3 py-2.5">
           <Text class="text-xs text-muted-foreground">Preparing the view</Text>
         </View>
-      ) : (
+      </If>
+      <If when={!showingSource() && hasNodes()}>
         <View testID={`${prefix()}-stage`} class="w-full min-w-0 p-3 gap-2.5">
-          {props.entry.view().nodes.map((node) =>
-            renderIuiNode(
-              node,
-              (actionId, value) => props.store.dispatch(props.entry, actionId, value),
-              prefix(),
-            ),
-          )}
+          <IuiNodes
+            nodes={props.entry.view().nodes}
+            onAction={(actionId, value) => props.store.dispatch(props.entry, actionId, value)}
+            idPrefix={prefix()}
+          />
         </View>
-      )}
+      </If>
     </View>
   );
 }

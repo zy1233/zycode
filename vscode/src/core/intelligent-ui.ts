@@ -25,6 +25,7 @@ export const MAX_ELEMENTS = 300;
 export const MAX_ELEMENT_DEPTH = 12;
 export const MAX_DECLS = 48;
 export const MAX_EXPR_DEPTH = 24;
+export const MAX_EXPR_OPS = 500;
 export const MAX_TEXT_CHARS = 2_000;
 export const MAX_EVAL_STEPS = 20_000;
 export const MAX_TABLE_ROWS = 100;
@@ -621,6 +622,7 @@ class ExprParser {
   private readonly tokens: ETok[];
   private pos = 0;
   private depth = 0;
+  private ops = 0;
 
   constructor(tokens: ETok[]) {
     this.tokens = tokens;
@@ -663,6 +665,14 @@ class ExprParser {
     this.depth--;
   }
 
+  /** A chain (`1 + 1 + ...`, `a[0][0]...`) has no nesting in the source, but one level per link in the AST. */
+  private countOp(line: number): void {
+    this.ops++;
+    if (this.ops > MAX_EXPR_OPS) {
+      throw new ParseErr("too-large", "expression has too many operators", line);
+    }
+  }
+
   parseFullExpr(): Expr {
     const expr = this.parseTernary();
     const rest = this.peek();
@@ -694,6 +704,7 @@ class ExprParser {
     let left = this.parseAnd();
     while (this.peek().kind === "op" && (this.peek().value === "||" || this.peek().value === "??")) {
       const opTok = this.next();
+      this.countOp(opTok.line);
       const right = this.parseAnd();
       left = { k: "bin", op: opTok.value as "||" | "??", left, right, line: opTok.line };
     }
@@ -704,6 +715,7 @@ class ExprParser {
     let left = this.parseEquality();
     while (this.peek().kind === "op" && this.peek().value === "&&") {
       const opTok = this.next();
+      this.countOp(opTok.line);
       const right = this.parseEquality();
       left = { k: "bin", op: "&&", left, right, line: opTok.line };
     }
@@ -720,6 +732,7 @@ class ExprParser {
         this.peek().value === "!==")
     ) {
       const opTok = this.next();
+      this.countOp(opTok.line);
       const op = opTok.value === "==" || opTok.value === "===" ? "===" : "!==";
       const right = this.parseComparison();
       left = { k: "bin", op, left, right, line: opTok.line };
@@ -737,6 +750,7 @@ class ExprParser {
         this.peek().value === ">=")
     ) {
       const opTok = this.next();
+      this.countOp(opTok.line);
       const right = this.parseAdditive();
       left = {
         k: "bin",
@@ -753,6 +767,7 @@ class ExprParser {
     let left = this.parseMultiplicative();
     while (this.peek().kind === "op" && (this.peek().value === "+" || this.peek().value === "-")) {
       const opTok = this.next();
+      this.countOp(opTok.line);
       const right = this.parseMultiplicative();
       left = { k: "bin", op: opTok.value as "+" | "-", left, right, line: opTok.line };
     }
@@ -766,6 +781,7 @@ class ExprParser {
       (this.peek().value === "*" || this.peek().value === "/" || this.peek().value === "%")
     ) {
       const opTok = this.next();
+      this.countOp(opTok.line);
       const right = this.parseUnary();
       left = { k: "bin", op: opTok.value as "*" | "/" | "%", left, right, line: opTok.line };
     }
@@ -825,11 +841,13 @@ class ExprParser {
       const t = this.peek();
       if (t.kind === "op" && t.value === "[") {
         this.next();
+        this.countOp(t.line);
         const idx = this.parseTernary();
         this.expectOp("]");
         expr = { k: "index", obj: expr, idx, line: t.line };
       } else if (t.kind === "op" && t.value === ".") {
         this.next();
+        this.countOp(t.line);
         const prop = this.expectId();
         if (prop.value === "length") {
           expr = { k: "len", obj: expr, line: prop.line };
@@ -875,7 +893,10 @@ class ExprParser {
         const subToks = tokenizeJs(item.text, item.line, true);
         const sub = new ExprParser(subToks);
         sub.depth = this.depth;
-        return sub.parseFullExpr();
+        sub.ops = this.ops;
+        const expr = sub.parseFullExpr();
+        this.ops = sub.ops;
+        return expr;
       });
       return { k: "tpl", quasis, exprs, line: t.line };
     }
@@ -1037,6 +1058,11 @@ function normalizeJsxText(raw: string): string {
     if (line.length > 0) parts.push(line);
   }
   return decodeEntities(parts.join(" "));
+}
+
+/** Only spaces and tabs: JSX keeps them; blank text with a line break it drops. */
+function isJsxSpace(raw: string): boolean {
+  return /^[ \t]+$/.test(raw);
 }
 
 interface ScopeEntry {
@@ -1573,6 +1599,7 @@ class BlockParser {
     const s = this.src;
     const n = s.length;
     const allowed = parentCtx.spec.children;
+    const allowsValues = allowed !== "none" && !Array.isArray(allowed);
     let astSlot = 0;
 
     while (true) {
@@ -1665,6 +1692,15 @@ class BlockParser {
           throw new ParseErr("bad-child", `<${element.tag}> cannot contain text`, textLine);
         }
         element.children.push({ k: "text", value: normalizeJsxText(rawText), line: textLine });
+      } else if (
+        isJsxSpace(rawText) &&
+        allowsValues &&
+        element.children.at(-1)?.k === "expr" &&
+        s[this.pos] === "{"
+      ) {
+        // `{n} {unit}`: JSX keeps a space between two values of one line. Without it, `{5} {3}`
+        // would show 53.
+        element.children.push({ k: "text", value: rawText, line: textLine });
       }
       if (hitTrailingLt) {
         throw new Incomplete(this.line);
@@ -2345,8 +2381,12 @@ function isTextLessThanFollower(ch: string): boolean {
 }
 
 function isOnlyComments(s: string): boolean {
-  const toks = tokenizeJs(s, 1, true);
-  return toks.length === 1 && toks[0]!.kind === "eof";
+  try {
+    const toks = tokenizeJs(s, 1, true);
+    return toks.length === 1 && toks[0]!.kind === "eof";
+  } catch {
+    return false; // Not only comments: the parser of the expression reports it, with its line.
+  }
 }
 
 /** Pure parse + static check of an `iui` block. */
@@ -2586,6 +2626,8 @@ export class IntelligentUiRuntime {
     }
     this.lastSource = source;
     this.lastClosed = closed;
+    // If `parse` throws, the next call must not return the view of an older source.
+    this.doc = null;
 
     const doc = parse(source, closed);
     this.doc = doc;

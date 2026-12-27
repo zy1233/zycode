@@ -70,10 +70,9 @@ fn load_suite() -> Suite {
 
 #[test]
 fn catalog_matches_zycode_protocol_single_source() {
-    let canonical = fs::read_to_string(
-        repo_root().join("crates/zycode-protocol/data/iui-catalog-v1.json"),
-    )
-    .expect("read canonical catalog");
+    let canonical =
+        fs::read_to_string(repo_root().join("crates/zycode-protocol/data/iui-catalog-v1.json"))
+            .expect("read canonical catalog");
     assert_eq!(
         IUI_CATALOG_JSON, canonical,
         "tui/crates/codegen/pi-iui/data/iui-catalog-v1.json drifted from crates/zycode-protocol/data/iui-catalog-v1.json"
@@ -318,10 +317,9 @@ fn streaming_invariants_p1_p2_p3_hold_on_valid_errors_and_damaged_copies() {
 
 #[test]
 fn parses_prompt_example_and_replaces_fences_with_snapshots() {
-    let prompt = fs::read_to_string(
-        repo_root().join("crates/zycode-protocol/data/iui-prompt-v1.txt"),
-    )
-    .expect("read iui-prompt-v1.txt");
+    let prompt =
+        fs::read_to_string(repo_root().join("crates/zycode-protocol/data/iui-prompt-v1.txt"))
+            .expect("read iui-prompt-v1.txt");
     let lines: Vec<&str> = prompt.lines().collect();
     let start = lines
         .iter()
@@ -345,4 +343,24 @@ fn parses_prompt_example_and_replaces_fences_with_snapshots() {
     let md = "Intro.\n\n```iui\n<Text>hi</Text>\n```\n\nOutro.";
     let replaced = replace_iui_blocks_with_snapshots(md, |ord| (ord == 0).then(|| "hi".into()));
     assert_eq!(replaced, "Intro.\n\nhi\n\nOutro.");
+}
+
+/// The first missing prop in the order of the catalog, as the TypeScript core. (The shared test
+/// file has only the code and the line of an error.)
+#[test]
+fn a_missing_prop_error_names_the_first_one_of_the_catalog() {
+    for (source, message) in [
+        (
+            "<Slider step={1} />",
+            "missing required prop \"label\" on <Slider>",
+        ),
+        (
+            "<Slider label=\"n\" />",
+            "missing required prop \"value\" on <Slider>",
+        ),
+        ("<Metric />", "missing required prop \"label\" on <Metric>"),
+    ] {
+        let view = parse(source, true);
+        assert_eq!(view.error.expect("an error").message, message, "{source}");
+    }
 }

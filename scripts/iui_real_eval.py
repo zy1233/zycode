@@ -6,7 +6,8 @@ Implements Step 2 / Section 13 of ``docs/specs/2026-12-24-intelligent-ui-design.
 - Loads the single-source prompt from ``crates/zycode-protocol/data/iui-{catalog,prompt}-v1.*``
   (via ``pi_agent_cli.intelligent_ui.render_prompt`` with a standalone file fallback).
 - Grades every ``iui`` fenced block using the production TypeScript compiler and runtime
-  (``vscode/src/core/intelligent-ui.ts`` bundled via ``esbuild`` into a temp directory).
+  (``vscode/src/core/intelligent-ui.ts``; Node 22.6 or later removes its types, so there is
+  nothing to install).
 - Computes the four Section 13 gate metrics and breaks down errors (including ``unsupported``
   features) into ``error_counts``.
 
@@ -300,18 +301,20 @@ class ReplyGrade:
     blocks: list[BlockResult] = field(default_factory=list)
 
 
-_NODE_BUNDLE_DIR: Path | None = None
-_NODE_BUNDLE_PATH: Path | None = None
+_NODE_MODULE_DIR: Path | None = None
+_NODE_MODULE_PATH: Path | None = None
+# Removes the types of a TypeScript module when it loads it (Node 22.6; on by default later).
+_STRIP_TYPES = "--experimental-strip-types"
 
 
-def _cleanup_bundle_dir() -> None:
-    global _NODE_BUNDLE_DIR
-    if _NODE_BUNDLE_DIR is not None:
-        shutil.rmtree(_NODE_BUNDLE_DIR, ignore_errors=True)
-        _NODE_BUNDLE_DIR = None
+def _cleanup_module_dir() -> None:
+    global _NODE_MODULE_DIR
+    if _NODE_MODULE_DIR is not None:
+        shutil.rmtree(_NODE_MODULE_DIR, ignore_errors=True)
+        _NODE_MODULE_DIR = None
 
 
-atexit.register(_cleanup_bundle_dir)
+atexit.register(_cleanup_module_dir)
 
 
 def build_system_prompt() -> str:
@@ -337,49 +340,51 @@ def build_system_prompt() -> str:
     return prompt.replace(_ASK_USER_QUESTION_CLAUSE, _ASK_USER_QUESTION_CLAUSE)
 
 
-def _ensure_ts_bundle() -> Path:
-    """Bundle ``vscode/src/core/intelligent-ui.ts`` once with esbuild into a temp dir."""
-    global _NODE_BUNDLE_DIR, _NODE_BUNDLE_PATH
-    if _NODE_BUNDLE_PATH is not None and _NODE_BUNDLE_PATH.is_file():
-        return _NODE_BUNDLE_PATH
+def node_with_types() -> str | None:
+    """The ``node`` that can load a TypeScript module, or None."""
+    node = shutil.which("node")
+    if node is None:
+        return None
+    probe = subprocess.run([node, _STRIP_TYPES, "--version"], capture_output=True, check=False)
+    return node if probe.returncode == 0 else None
 
-    esbuild = REPO_ROOT / "vscode" / "node_modules" / ".bin" / "esbuild"
-    esbuild_cmd = str(esbuild) if esbuild.is_file() else shutil.which("esbuild")
-    if not esbuild_cmd:
-        raise RuntimeError(
-            "esbuild not found (run `npm --prefix vscode ci` to test against the real parser)"
-        )
-    if not shutil.which("node"):
-        raise RuntimeError("node is required to execute the Intelligent UI TypeScript parser")
 
-    _NODE_BUNDLE_DIR = Path(tempfile.mkdtemp(prefix="zycode-iui-parser-"))
-    bundle_path = _NODE_BUNDLE_DIR / "iui-core.mjs"
-    subprocess.run(
-        [
-            esbuild_cmd,
-            str(TS_CORE_PATH),
-            "--bundle",
-            "--platform=node",
-            "--format=esm",
-            f"--outfile={bundle_path}",
-            "--log-level=error",
-        ],
-        check=True,
-        cwd=str(REPO_ROOT / "vscode"),
+def _ensure_ts_module() -> Path:
+    """A copy of ``vscode/src/core/intelligent-ui.ts`` that Node can load, made once.
+
+    Node wants the import of the JSON catalog to say its type; the bundler of the extension
+    does not. The rest of the file is the same.
+    """
+    global _NODE_MODULE_DIR, _NODE_MODULE_PATH
+    if _NODE_MODULE_PATH is not None and _NODE_MODULE_PATH.is_file():
+        return _NODE_MODULE_PATH
+    source = TS_CORE_PATH.read_text(encoding="utf-8")
+    catalog_import = 'from "./iui-catalog-v1.json";'
+    if source.count(catalog_import) != 1:
+        raise RuntimeError(f"{TS_CORE_PATH.name} does not import its catalog as expected")
+    _NODE_MODULE_DIR = Path(tempfile.mkdtemp(prefix="zycode-iui-parser-"))
+    (_NODE_MODULE_DIR / "iui-catalog-v1.json").write_bytes(CATALOG_PATH.read_bytes())
+    module_path = _NODE_MODULE_DIR / "iui-core.mts"
+    module_path.write_text(
+        source.replace(catalog_import, 'from "./iui-catalog-v1.json" with { type: "json" };'),
+        encoding="utf-8",
     )
-    _NODE_BUNDLE_PATH = bundle_path
-    return bundle_path
+    _NODE_MODULE_PATH = module_path
+    return module_path
 
 
 def evaluate_iui_blocks(fences: list[IuiFence]) -> list[BlockResult]:
     """Run the production TS parser and ``IntelligentUiRuntime`` over ``fences``."""
     if not fences:
         return []
-    bundle = _ensure_ts_bundle()
+    node = node_with_types()
+    if node is None:
+        raise RuntimeError("Node 22.6 or later is needed to run the Intelligent UI parser")
+    module = _ensure_ts_module()
     payload = json.dumps([{"source": f.source, "closed": f.closed} for f in fences])
     driver = (
         "import fs from 'node:fs';"
-        f"import {{ parse, IntelligentUiRuntime }} from {json.dumps(bundle.as_uri())};"
+        f"import {{ parse, IntelligentUiRuntime }} from {json.dumps(module.as_uri())};"
         "const items = JSON.parse(fs.readFileSync(0, 'utf8'));"
         "const out = items.map(({ source, closed }) => {"
         "  const doc = parse(source, closed);"
@@ -406,7 +411,7 @@ def evaluate_iui_blocks(fences: list[IuiFence]) -> list[BlockResult]:
         "process.stdout.write(JSON.stringify(out));"
     )
     proc = subprocess.run(
-        ["node", "--input-type=module", "-e", driver],
+        [node, _STRIP_TYPES, "--no-warnings", "--input-type=module", "-e", driver],
         input=payload,
         capture_output=True,
         text=True,

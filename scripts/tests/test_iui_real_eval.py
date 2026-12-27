@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import importlib.util
+import os
 import subprocess
 import sys
 from pathlib import Path
+
+import pytest
 
 REPO = Path(__file__).resolve().parents[2]
 SCRIPT = REPO / "scripts" / "iui_real_eval.py"
@@ -21,6 +24,18 @@ def _load_module():
     return mod
 
 
+def _node_is_missing() -> bool:
+    return _load_module().node_with_types() is None
+
+
+# The real parser of the extension grades the replies. CI has Node (``ci.yml``), so there a
+# missing one is a failure and not a skip.
+needs_node = pytest.mark.skipif(
+    "GITHUB_ACTIONS" not in os.environ and _node_is_missing(),
+    reason="Node 22.6 or later is not installed",
+)
+
+
 def test_benchmark_has_24_questions_split_evenly():
     mod = _load_module()
     pos = [q for q in mod.QUESTIONS if q.should_have_block]
@@ -31,6 +46,7 @@ def test_benchmark_has_24_questions_split_evenly():
     assert len({q.id for q in mod.QUESTIONS}) == 24
 
 
+@needs_node
 def test_valid_reply_with_matching_numbers_passes_all_checks():
     mod = _load_module()
     q = next(item for item in mod.QUESTIONS if item.should_have_block)
@@ -58,6 +74,7 @@ def test_valid_reply_with_matching_numbers_passes_all_checks():
     assert grade.error_keys == []
 
 
+@needs_node
 def test_mismatched_number_between_markdown_and_iui_snapshot_fails_check():
     mod = _load_module()
     q = next(item for item in mod.QUESTIONS if item.should_have_block)
@@ -79,6 +96,7 @@ def test_mismatched_number_between_markdown_and_iui_snapshot_fails_check():
     assert summary["passed"] is False
 
 
+@needs_node
 def test_unsupported_features_are_counted_by_code_and_feature():
     mod = _load_module()
     q = next(item for item in mod.QUESTIONS if item.should_have_block)
@@ -108,6 +126,7 @@ def test_unsupported_features_are_counted_by_code_and_feature():
     assert summary["passed"] is False
 
 
+@needs_node
 def test_stub_markdown_fails_complete_markdown_check():
     mod = _load_module()
     q = next(item for item in mod.QUESTIONS if item.should_have_block)
@@ -126,6 +145,7 @@ def test_stub_markdown_fails_complete_markdown_check():
     assert summary["passed"] is False
 
 
+@needs_node
 def test_unneeded_block_on_negative_question_fails_gate():
     mod = _load_module()
     q = next(item for item in mod.QUESTIONS if not item.should_have_block)
@@ -143,6 +163,7 @@ def test_unneeded_block_on_negative_question_fails_gate():
     assert summary["passed"] is False
 
 
+@needs_node
 def test_self_test_cli_passes_offline():
     proc = subprocess.run(
         [sys.executable, str(SCRIPT), "--self-test"],

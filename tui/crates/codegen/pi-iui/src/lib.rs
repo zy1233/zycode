@@ -5,7 +5,7 @@
 //! Zero `unsafe`, zero regex crate, only `serde` + `serde_json`.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use serde::Deserialize;
 use serde_json::Value as JsonValue;
@@ -18,6 +18,7 @@ pub const MAX_ELEMENTS: usize = 300;
 pub const MAX_ELEMENT_DEPTH: usize = 12;
 pub const MAX_DECLS: usize = 48;
 pub const MAX_EXPR_DEPTH: usize = 24;
+pub const MAX_EXPR_OPS: usize = 500;
 pub const MAX_TEXT_CHARS: usize = 2_000;
 pub const MAX_EVAL_STEPS: usize = 20_000;
 pub const MAX_TABLE_ROWS: usize = 100;
@@ -69,7 +70,45 @@ struct CatalogComponentSpec {
     children: CatalogChildren,
     #[serde(default)]
     parent: Option<String>,
-    props: HashMap<String, CatalogPropSpec>,
+    /// In the order of the catalog: an error names the first missing prop, as the TypeScript core.
+    #[serde(deserialize_with = "props_in_order")]
+    props: CatalogProps,
+}
+
+type CatalogProps = Vec<(String, CatalogPropSpec)>;
+
+fn props_in_order<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<CatalogProps, D::Error> {
+    struct Props;
+    impl<'de> serde::de::Visitor<'de> for Props {
+        type Value = CatalogProps;
+
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("a map of props")
+        }
+
+        fn visit_map<A: serde::de::MapAccess<'de>>(
+            self,
+            mut map: A,
+        ) -> Result<CatalogProps, A::Error> {
+            let mut props = Vec::new();
+            while let Some(entry) = map.next_entry()? {
+                props.push(entry);
+            }
+            Ok(props)
+        }
+    }
+    deserializer.deserialize_map(Props)
+}
+
+impl CatalogComponentSpec {
+    fn prop(&self, name: &str) -> Option<&CatalogPropSpec> {
+        self.props
+            .iter()
+            .find(|(n, _)| n == name)
+            .map(|(_, spec)| spec)
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -135,8 +174,7 @@ fn format_sci_6(x: f64) -> String {
 
 fn strip_negative_zero_text(s: String) -> String {
     if let Some(rest) = s.strip_prefix("-0")
-        && (rest.is_empty()
-            || (rest.starts_with('.') && rest[1..].bytes().all(|b| b == b'0')))
+        && (rest.is_empty() || (rest.starts_with('.') && rest[1..].bytes().all(|b| b == b'0')))
     {
         return format!("0{rest}");
     }
@@ -296,7 +334,8 @@ enum Val {
     Bool(bool),
     Num(f64),
     Str(String),
-    List(Vec<Val>),
+    /// Shared, so that `===` compares identity, as in JavaScript.
+    List(Arc<Vec<Val>>),
 }
 
 impl Val {
@@ -309,7 +348,7 @@ impl Val {
                 _ => Val::Na,
             },
             Some(JsonValue::String(s)) => {
-                if s.chars().count() > MAX_TEXT_CHARS {
+                if char_len(&s) > MAX_TEXT_CHARS {
                     Val::Na
                 } else {
                     Val::Str(s)
@@ -334,6 +373,7 @@ impl Val {
             (Val::Bool(a), Val::Bool(b)) => a == b,
             (Val::Num(a), Val::Num(b)) => a == b,
             (Val::Str(a), Val::Str(b)) => a == b,
+            (Val::List(a), Val::List(b)) => Arc::ptr_eq(a, b),
             _ => false,
         }
     }
@@ -345,7 +385,7 @@ impl Val {
             Val::Bool(b) => if *b { "true" } else { "false" }.to_string(),
             Val::Num(n) => format_iui_number(*n),
             Val::Str(s) => {
-                if s.chars().count() > MAX_TEXT_CHARS {
+                if char_len(s) > MAX_TEXT_CHARS {
                     "n/a".to_string()
                 } else {
                     s.clone()
@@ -355,8 +395,9 @@ impl Val {
     }
 }
 
+/// The length of a text as JavaScript counts it: UTF-16 units (an emoji is 2).
 fn char_len(s: &str) -> usize {
-    s.chars().count()
+    s.encode_utf16().count()
 }
 
 // ============================================================================
@@ -984,6 +1025,7 @@ struct ExprParser {
     tokens: Vec<Tok>,
     pos: usize,
     depth: usize,
+    ops: usize,
 }
 
 impl ExprParser {
@@ -992,6 +1034,7 @@ impl ExprParser {
             tokens,
             pos: 0,
             depth: 0,
+            ops: 0,
         }
     }
 
@@ -1045,6 +1088,20 @@ impl ExprParser {
         self.depth = self.depth.saturating_sub(1);
     }
 
+    /// A chain (`1 + 1 + ...`, `a[0][0]...`) has no nesting in the source, but one level per
+    /// link in the AST, and `eval_expr` is recursive: without a limit it can use up the stack.
+    fn count_op(&mut self, line: usize) -> Result<(), InternalErr> {
+        self.ops += 1;
+        if self.ops > MAX_EXPR_OPS {
+            return Err(parse_err(
+                "too-large",
+                "expression has too many operators",
+                line,
+            ));
+        }
+        Ok(())
+    }
+
     fn parse_full_expr(&mut self) -> Result<Expr, InternalErr> {
         let expr = self.parse_ternary()?;
         let rest = self.peek(0);
@@ -1068,7 +1125,12 @@ impl ExprParser {
                 let yes = self.parse_ternary()?;
                 self.expect_op(":")?;
                 let no = self.parse_ternary()?;
-                Ok(Expr::Tern(Box::new(cond), Box::new(yes), Box::new(no), q.line))
+                Ok(Expr::Tern(
+                    Box::new(cond),
+                    Box::new(yes),
+                    Box::new(no),
+                    q.line,
+                ))
             } else {
                 Ok(cond)
             }
@@ -1081,6 +1143,7 @@ impl ExprParser {
         let mut left = self.parse_and()?;
         while self.is_op(0, "||") || self.is_op(0, "??") {
             let op_tok = self.next_tok();
+            self.count_op(op_tok.line)?;
             let op: &'static str = if op_tok.value == "||" { "||" } else { "??" };
             let right = self.parse_and()?;
             left = Expr::Bin(op, Box::new(left), Box::new(right), op_tok.line);
@@ -1092,6 +1155,7 @@ impl ExprParser {
         let mut left = self.parse_equality()?;
         while self.is_op(0, "&&") {
             let op_tok = self.next_tok();
+            self.count_op(op_tok.line)?;
             let right = self.parse_equality()?;
             left = Expr::Bin("&&", Box::new(left), Box::new(right), op_tok.line);
         }
@@ -1106,6 +1170,7 @@ impl ExprParser {
             || self.is_op(0, "!==")
         {
             let op_tok = self.next_tok();
+            self.count_op(op_tok.line)?;
             let op: &'static str = if op_tok.value == "==" || op_tok.value == "===" {
                 "==="
             } else {
@@ -1119,12 +1184,10 @@ impl ExprParser {
 
     fn parse_comparison(&mut self) -> Result<Expr, InternalErr> {
         let mut left = self.parse_additive()?;
-        while self.is_op(0, "<")
-            || self.is_op(0, "<=")
-            || self.is_op(0, ">")
-            || self.is_op(0, ">=")
+        while self.is_op(0, "<") || self.is_op(0, "<=") || self.is_op(0, ">") || self.is_op(0, ">=")
         {
             let op_tok = self.next_tok();
+            self.count_op(op_tok.line)?;
             let op: &'static str = match op_tok.value.as_str() {
                 "<" => "<",
                 "<=" => "<=",
@@ -1141,6 +1204,7 @@ impl ExprParser {
         let mut left = self.parse_multiplicative()?;
         while self.is_op(0, "+") || self.is_op(0, "-") {
             let op_tok = self.next_tok();
+            self.count_op(op_tok.line)?;
             let op: &'static str = if op_tok.value == "+" { "+" } else { "-" };
             let right = self.parse_multiplicative()?;
             left = Expr::Bin(op, Box::new(left), Box::new(right), op_tok.line);
@@ -1152,6 +1216,7 @@ impl ExprParser {
         let mut left = self.parse_unary()?;
         while self.is_op(0, "*") || self.is_op(0, "/") || self.is_op(0, "%") {
             let op_tok = self.next_tok();
+            self.count_op(op_tok.line)?;
             let op: &'static str = match op_tok.value.as_str() {
                 "*" => "*",
                 "/" => "/",
@@ -1217,11 +1282,13 @@ impl ExprParser {
         loop {
             if self.is_op(0, "[") {
                 let t = self.next_tok();
+                self.count_op(t.line)?;
                 let idx = self.parse_ternary()?;
                 self.expect_op("]")?;
                 expr = Expr::Index(Box::new(expr), Box::new(idx), t.line);
             } else if self.is_op(0, ".") {
-                let _dot = self.next_tok();
+                let dot = self.next_tok();
+                self.count_op(dot.line)?;
                 let prop = self.expect_id()?;
                 if prop.value == "length" {
                     expr = Expr::Len(Box::new(expr), prop.line);
@@ -1281,7 +1348,9 @@ impl ExprParser {
                     let sub_toks = tokenize_js(&item.text, item.line, true)?;
                     let mut sub = ExprParser::new(sub_toks);
                     sub.depth = self.depth;
+                    sub.ops = self.ops;
                     parsed_exprs.push(sub.parse_full_expr()?);
+                    self.ops = sub.ops;
                 }
                 Ok(Expr::Tpl(quasis, parsed_exprs, t.line))
             }
@@ -1536,7 +1605,7 @@ impl BlockParser {
     }
 
     fn parse(mut self) -> IuiDoc {
-        if self.chars.len() > MAX_SOURCE_CHARS {
+        if self.chars.iter().map(|c| c.len_utf16()).sum::<usize>() > MAX_SOURCE_CHARS {
             return IuiDoc {
                 status: IuiStatus::Error,
                 decls: Vec::new(),
@@ -2093,7 +2162,10 @@ impl BlockParser {
             }
 
             if self.chars[self.pos] != '=' {
-                raw_props.push((prop_name, PropAst::Expr(Expr::Bool(true, prop_line), prop_line)));
+                raw_props.push((
+                    prop_name,
+                    PropAst::Expr(Expr::Bool(true, prop_line), prop_line),
+                ));
                 continue;
             }
             self.pos += 1; // '='
@@ -2171,7 +2243,7 @@ impl BlockParser {
         let mut props = BTreeMap::new();
         let mut table_cols = None;
         for (rp_name, rp_val) in raw_props {
-            let Some(p_spec) = spec.props.get(&rp_name) else {
+            let Some(p_spec) = spec.prop(&rp_name) else {
                 self.warnings.push(format!("unknown-prop {tag}.{rp_name}"));
                 continue;
             };
@@ -2357,6 +2429,15 @@ impl BlockParser {
                 element
                     .children
                     .push(ChildAst::Text(normalize_jsx_text(&raw_text)));
+            } else if !raw_text.is_empty()
+                && raw_text.chars().all(|c| c == ' ' || c == '\t')
+                && matches!(&spec.children, CatalogChildren::Mode(m) if m != "none")
+                && matches!(element.children.last(), Some(ChildAst::Expr(_)))
+                && self.chars.get(self.pos) == Some(&'{')
+            {
+                // `{n} {unit}`: JSX keeps a space between two values of one line (and drops blank
+                // text with a line break). Without it, `{5} {3}` would show 53.
+                element.children.push(ChildAst::Text(raw_text));
             }
             if hit_trailing_lt {
                 return Err(InternalErr::Incomplete(self.line));
@@ -2742,7 +2823,8 @@ impl BlockParser {
         while self.pos < n && depth > 0 {
             let ch = self.chars[self.pos];
             if ch == '"' || ch == '\'' {
-                let (_, next, nl) = scan_quoted_string(&self.chars, self.pos, self.line, self.closed)?;
+                let (_, next, nl) =
+                    scan_quoted_string(&self.chars, self.pos, self.line, self.closed)?;
                 self.pos = next;
                 self.line = nl;
                 continue;
@@ -2803,7 +2885,7 @@ impl BlockParser {
     ) -> Result<PropAst, InternalErr> {
         let is_action = catalog_components()
             .get(tag)
-            .and_then(|c| c.props.get(prop_name))
+            .and_then(|c| c.prop(prop_name))
             .is_some_and(|p| p.kind == "action");
         if is_action {
             Ok(PropAst::Action(parse_action_string(content, line)?, line))
@@ -3043,9 +3125,10 @@ impl BlockParser {
         match expr {
             Expr::Arr(items, _) => Some(items.len()),
             Expr::Id(name, _) => self.scope.get(name).and_then(|e| e.list_len),
-            Expr::Tern(_, yes, no, _) => {
-                Some(self.static_list_length(yes)?.max(self.static_list_length(no)?))
-            }
+            Expr::Tern(_, yes, no, _) => Some(
+                self.static_list_length(yes)?
+                    .max(self.static_list_length(no)?),
+            ),
             _ => None,
         }
     }
@@ -3189,7 +3272,9 @@ fn eval_expr(expr: &Expr, env: &HashMap<String, Val>, budget: &mut EvalBudget) -
         Expr::Bool(b, _) => Val::Bool(*b),
         Expr::Null(_) => Val::Null,
         Expr::Id(name, _) => env.get(name).cloned().unwrap_or(Val::Na),
-        Expr::Arr(items, _) => Val::List(items.iter().map(|i| eval_expr(i, env, budget)).collect()),
+        Expr::Arr(items, _) => Val::List(Arc::new(
+            items.iter().map(|i| eval_expr(i, env, budget)).collect(),
+        )),
         Expr::Tpl(quasis, exprs, _) => {
             let mut out = quasis.first().cloned().unwrap_or_default();
             if char_len(&out) > MAX_TEXT_CHARS {
@@ -3347,9 +3432,9 @@ fn eval_expr(expr: &Expr, env: &HashMap<String, Val>, budget: &mut EvalBudget) -
             match o {
                 Val::List(items) => items.get(ix).cloned().unwrap_or(Val::Na),
                 Val::Str(s) => s
-                    .chars()
+                    .encode_utf16()
                     .nth(ix)
-                    .map(|c| Val::Str(c.to_string()))
+                    .map(|unit| Val::Str(String::from_utf16_lossy(&[unit])))
                     .unwrap_or(Val::Na),
                 _ => Val::Na,
             }
@@ -3465,7 +3550,10 @@ fn collect_identities(nodes: &[EvalNode], out: &mut Vec<(String, String)>) {
     }
 }
 
-fn render_snapshot_lines(nodes: &[EvalNode], tabs_out: &mut Option<&mut Vec<TabInfo>>) -> Vec<String> {
+fn render_snapshot_lines(
+    nodes: &[EvalNode],
+    tabs_out: &mut Option<&mut Vec<TabInfo>>,
+) -> Vec<String> {
     let mut lines = Vec::new();
     for node in nodes {
         visit_snapshot(node, &mut lines, tabs_out);
@@ -3551,7 +3639,11 @@ fn visit_snapshot(
             lines.push(format!("{label}: {val} ({min} to {max})"));
         }
         "Tabs" => {
-            let current = p.get("value").map(PropVal::as_str).unwrap_or("").to_string();
+            let current = p
+                .get("value")
+                .map(PropVal::as_str)
+                .unwrap_or("")
+                .to_string();
             let options = match p.get("options") {
                 Some(PropVal::List(opts)) => opts.clone(),
                 _ => Vec::new(),
@@ -3744,12 +3836,7 @@ impl Runtime {
             return String::new();
         }
         let mut dummy_self_actions = self.actions.clone();
-        let (nodes, _) = evaluate_doc(
-            doc,
-            &self.state,
-            &mut dummy_self_actions,
-            false,
-        );
+        let (nodes, _) = evaluate_doc(doc, &self.state, &mut dummy_self_actions, false);
         let mut tabs_info = Vec::new();
         let base_lines = {
             let mut slot = Some(&mut tabs_info);
@@ -3768,8 +3855,7 @@ impl Runtime {
                 }
                 let mut sim_state = self.state.clone();
                 self.apply_action(doc, &mut sim_state, action, Val::Str(opt.clone()));
-                let (sim_nodes, _) =
-                    evaluate_doc(doc, &sim_state, &mut dummy_self_actions, false);
+                let (sim_nodes, _) = evaluate_doc(doc, &sim_state, &mut dummy_self_actions, false);
                 let mut none_slot: Option<&mut Vec<TabInfo>> = None;
                 let sim_lines = render_snapshot_lines(&sim_nodes, &mut none_slot);
                 let header = format!("[{opt}]");
@@ -3876,7 +3962,16 @@ fn evaluate_doc(
     let nodes = doc
         .elements
         .iter()
-        .map(|el| eval_element(el, &env, &mut budget, actions, record_actions, &mut warnings))
+        .map(|el| {
+            eval_element(
+                el,
+                &env,
+                &mut budget,
+                actions,
+                record_actions,
+                &mut warnings,
+            )
+        })
         .collect();
     (nodes, warnings)
 }
@@ -3893,7 +3988,7 @@ fn eval_element(
     let mut props = BTreeMap::new();
 
     for (k, prop_ast) in &el.props {
-        let Some(p_spec) = spec.props.get(k) else {
+        let Some(p_spec) = spec.prop(k) else {
             continue;
         };
         match prop_ast {
@@ -3933,7 +4028,7 @@ fn eval_element(
                         let items = match raw {
                             Val::List(arr) => {
                                 let lim = p_spec.max_items.unwrap_or(arr.len());
-                                arr.into_iter()
+                                arr.iter()
                                     .take(lim)
                                     .map(|item| item.format_value())
                                     .collect()
@@ -3946,7 +4041,7 @@ fn eval_element(
                         let mut pairs = Vec::new();
                         if let Val::List(arr) = raw {
                             let lim = p_spec.max_items.unwrap_or(arr.len());
-                            for entry in arr.into_iter().take(lim) {
+                            for entry in arr.iter().take(lim) {
                                 if let Val::List(pair) = entry
                                     && pair.len() == 2
                                 {
@@ -4077,10 +4172,7 @@ where
 
         let fence_len = trimmed_start.chars().take_while(|&c| c == fc).count();
         let after_fence = trimmed_start[fence_len..].trim_start_matches([' ', '\t']);
-        let lang = after_fence
-            .split_whitespace()
-            .next()
-            .unwrap_or("");
+        let lang = after_fence.split_whitespace().next().unwrap_or("");
 
         let mut j = i + 1;
         while j < lines.len() {

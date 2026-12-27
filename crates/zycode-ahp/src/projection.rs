@@ -2226,77 +2226,182 @@ impl TurnTrack {
     }
 }
 
-#[derive(Debug, Clone, Default)]
-enum IuiFilterMode {
-    #[default]
-    Normal,
-    InIuiFence {
-        fence_char: char,
-        fence_len: usize,
-    },
-    InOtherFence {
-        fence_char: char,
-        fence_len: usize,
-    },
+/// A container that a line of Markdown can be in: a quote, or a list item whose content starts
+/// `width` columns to the right of where the item's line starts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MdContainer {
+    Quote,
+    Item { width: usize },
 }
 
-/// Incremental Markdown filter for the Agents window (spec §8.6).
-/// Holds back at most one line (and zero characters on ordinary prose lines once
-/// the first non-whitespace, non-`>` byte cannot start a CommonMark fence) until
-/// it knows whether the line opens an `iui` fence.
+/// What the filter knows of the start of a line.
+struct LineStart {
+    /// How many of the open containers the line is still in.
+    kept: usize,
+    /// The containers that the line opens itself.
+    opened: Vec<MdContainer>,
+    /// Columns of white space before the content (4 or more: an indented code block, no fence).
+    indent: usize,
+    /// The byte where the content starts. `None`: only markers and white space so far.
+    content: Option<usize>,
+}
+
+/// Read the markers at the start of `line`, given the containers that are open (CommonMark's
+/// block structure, as much of it as decides where a fence starts and ends). `complete`: the
+/// line has ended, so `-` alone is a list marker. `in_fence`: a fence is open in the containers;
+/// a line that is still in them is code, and its markers are text.
+fn read_line_start(line: &str, open: &[MdContainer], in_fence: bool, complete: bool) -> LineStart {
+    let bytes = line.as_bytes();
+    // White space from `at`: the byte after it and its width in columns. `column` counts from
+    // the start of the line, for the tab stops.
+    let white = |mut at: usize, mut column: usize| {
+        let from = column;
+        while let Some(b) = bytes.get(at) {
+            match b {
+                b' ' => column += 1,
+                b'\t' => column += 4 - column % 4,
+                _ => break,
+            }
+            at += 1;
+        }
+        (at, column - from)
+    };
+    let (mut at, mut column) = (0, 0);
+    // Columns of white space that a container has not used yet, before `at`.
+    let mut indent;
+    (at, indent) = white(at, column);
+    column += indent;
+    let mut kept = 0;
+    for container in open {
+        match *container {
+            MdContainer::Quote if indent <= 3 && bytes.get(at) == Some(&b'>') => {
+                at += 1;
+                column += 1;
+                let (next, width) = white(at, column);
+                (at, column) = (next, column + width);
+                indent = width.saturating_sub(1);
+            }
+            MdContainer::Item { width } if indent >= width => indent -= width,
+            // An empty line does not end a list item.
+            MdContainer::Item { .. } if at == bytes.len() => indent = 0,
+            _ => break,
+        }
+        kept += 1;
+    }
+    let mut opened = Vec::new();
+    let is_code = in_fence && kept == open.len();
+    while !is_code && indent <= 3 {
+        let Some(&first) = bytes.get(at) else { break };
+        if first == b'>' {
+            at += 1;
+            column += 1;
+            let (next, width) = white(at, column);
+            (at, column) = (next, column + width);
+            indent = width.saturating_sub(1);
+            opened.push(MdContainer::Quote);
+            continue;
+        }
+        let digits = bytes[at..]
+            .iter()
+            .take_while(|b| b.is_ascii_digit())
+            .count();
+        let marker = match bytes.get(at + digits) {
+            Some(b'-' | b'*' | b'+') if digits == 0 => 1,
+            Some(b'.' | b')') if (1..=9).contains(&digits) => digits + 1,
+            // `12` may still become `12.`
+            None if (1..=9).contains(&digits) && !complete => {
+                return LineStart {
+                    kept,
+                    opened,
+                    indent,
+                    content: None,
+                };
+            }
+            _ => break,
+        };
+        let after = at + marker;
+        match bytes.get(after) {
+            Some(b' ' | b'\t') => {}
+            None if !complete => {
+                return LineStart {
+                    kept,
+                    opened,
+                    indent,
+                    content: None,
+                };
+            }
+            None => {}
+            Some(_) => break,
+        }
+        let (next, width) = white(after, column + marker);
+        // One to four columns belong to the marker. More: the item starts with indented code.
+        let own = if next == bytes.len() || width > 4 {
+            1
+        } else {
+            width
+        };
+        opened.push(MdContainer::Item {
+            width: indent + marker + own,
+        });
+        at = next;
+        column += marker + width;
+        indent = width.saturating_sub(own);
+    }
+    LineStart {
+        kept,
+        opened,
+        indent,
+        content: (at < bytes.len()).then_some(at),
+    }
+}
+
+/// An open fenced code block.
+#[derive(Debug, Clone, Copy)]
+struct OpenFence {
+    mark: char,
+    len: usize,
+    iui: bool,
+}
+
+/// What happens with the rest of a line whose start is known.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum RestOfLine {
+    /// Nothing is known yet: the start is in `line_buf`.
+    #[default]
+    Held,
+    Pass,
+    Drop,
+}
+
+/// Incremental Markdown filter for the Agents window (spec section 8.6): one line in place of
+/// each `iui` block. It holds back at most one line, and of a line of prose only the markers at
+/// its start. As in CommonMark, a block that is not closed ends with the list item or the quote
+/// that it is in, so the text after it stays.
 #[derive(Debug, Clone, Default)]
 struct IuiMarkdownFilter {
-    mode: IuiFilterMode,
+    containers: Vec<MdContainer>,
+    fence: Option<OpenFence>,
     line_buf: String,
-    passthrough_line: bool,
+    rest: RestOfLine,
+    /// The last line of the open `iui` block is empty. If the block ends with its list item, the
+    /// empty line stays: it keeps the text after the item out of the item.
+    empty_line_dropped: bool,
 }
 
 impl IuiMarkdownFilter {
     fn push(&mut self, chunk: &str) -> String {
         let mut out = String::new();
         for ch in chunk.chars() {
-            if self.passthrough_line {
-                out.push(ch);
-                if ch == '\n' {
-                    self.passthrough_line = false;
-                }
-                continue;
-            }
             if ch == '\n' {
-                let line = std::mem::take(&mut self.line_buf);
-                self.finish_line(&line, "\n", &mut out);
+                self.end_line("\n", &mut out);
                 continue;
             }
-            self.line_buf.push(ch);
-            match self.mode {
-                IuiFilterMode::Normal => {
-                    let rest = strip_fence_prefix(&self.line_buf);
-                    if !rest.is_empty() {
-                        let first = rest.as_bytes()[0];
-                        if (first != b'`' && first != b'~')
-                            || (self.line_buf.len() > 256
-                                && parse_opening_fence(rest)
-                                    .is_none_or(|(_, _, lang)| lang != "iui"))
-                        {
-                            out.push_str(&self.line_buf);
-                            self.line_buf.clear();
-                            self.passthrough_line = true;
-                        }
-                    }
-                }
-                IuiFilterMode::InOtherFence { fence_char, .. } => {
-                    let rest = strip_fence_prefix(&self.line_buf);
-                    if !rest.is_empty() && rest.as_bytes()[0] != fence_char as u8 {
-                        out.push_str(&self.line_buf);
-                        self.line_buf.clear();
-                        self.passthrough_line = true;
-                    }
-                }
-                IuiFilterMode::InIuiFence { .. } => {
-                    // Never emit body lines; cap pathological single-line buffer so memory stays bounded.
-                    if self.line_buf.len() > 4096 {
-                        self.line_buf.clear();
-                    }
+            match self.rest {
+                RestOfLine::Pass => out.push(ch),
+                RestOfLine::Drop => {}
+                RestOfLine::Held => {
+                    self.line_buf.push(ch);
+                    self.try_release(&mut out);
                 }
             }
         }
@@ -2305,70 +2410,104 @@ impl IuiMarkdownFilter {
 
     fn finish(&mut self) -> String {
         let mut out = String::new();
-        self.passthrough_line = false;
-        let line = std::mem::take(&mut self.line_buf);
-        if !line.is_empty() {
-            self.finish_line(&line, "", &mut out);
-        }
-        self.mode = IuiFilterMode::Normal;
+        self.end_line("", &mut out);
+        *self = Self::default();
         out
     }
 
-    fn finish_line(&mut self, line: &str, eol: &str, out: &mut String) {
-        let (content, cr) = match line.strip_suffix('\r') {
-            Some(stripped) => (stripped, "\r"),
-            None => (line, ""),
+    /// Let the held start of a line go as soon as it cannot be part of a fence.
+    fn try_release(&mut self, out: &mut String) {
+        let start = read_line_start(
+            &self.line_buf,
+            &self.containers,
+            self.fence.is_some(),
+            false,
+        );
+        let Some(content) = start.content else {
+            return;
         };
-        let prefix_len = content.len() - strip_fence_prefix(content).len();
-        let prefix = &content[..prefix_len];
-        let rest = &content[prefix_len..];
+        let text = &self.line_buf[content..];
+        let fence = self.fence.filter(|_| start.kept == self.containers.len());
+        let mark = fence.map_or_else(|| text.chars().next(), |f| Some(f.mark));
+        let mark = mark.filter(|m| matches!(m, '`' | '~'));
+        // A line that starts with the mark of a fence waits for its end: only then is it known
+        // if the fence opens or closes (`` ```a`b`` is text). Fewer than three marks are not one.
+        let may_be_fence = mark.is_some_and(|mark| {
+            let run = text.chars().take_while(|&c| c == mark).count();
+            start.indent <= 3 && run > 0 && (run >= 3 || run == text.len())
+        });
+        if may_be_fence {
+            return;
+        }
+        if fence.is_none() {
+            self.enter(&start, out);
+        }
+        if fence.is_some_and(|f| f.iui) {
+            self.empty_line_dropped = false;
+            self.rest = RestOfLine::Drop;
+        } else {
+            self.rest = RestOfLine::Pass;
+            out.push_str(&self.line_buf);
+        }
+        self.line_buf.clear();
+    }
 
-        match self.mode {
-            IuiFilterMode::Normal => {
-                if let Some((fence_char, fence_len, lang)) = parse_opening_fence(rest) {
-                    if lang == "iui" {
-                        self.mode = IuiFilterMode::InIuiFence {
-                            fence_char,
-                            fence_len,
-                        };
-                        out.push_str(prefix);
-                        out.push_str(IUI_FALLBACK_LINE);
-                        out.push_str(cr);
-                        out.push_str(eol);
-                        return;
-                    }
-                    self.mode = IuiFilterMode::InOtherFence {
-                        fence_char,
-                        fence_len,
-                    };
-                }
-                out.push_str(line);
+    /// The line is not in the open fence (any more): the containers are those of the line.
+    fn enter(&mut self, start: &LineStart, out: &mut String) {
+        if std::mem::take(&mut self.empty_line_dropped) {
+            out.push('\n');
+        }
+        self.fence = None;
+        self.containers.truncate(start.kept);
+        self.containers.extend_from_slice(&start.opened);
+    }
+
+    fn end_line(&mut self, eol: &str, out: &mut String) {
+        match std::mem::take(&mut self.rest) {
+            RestOfLine::Pass => return out.push_str(eol),
+            RestOfLine::Drop => return,
+            RestOfLine::Held => {}
+        }
+        let line = std::mem::take(&mut self.line_buf);
+        let (text, cr) = match line.strip_suffix('\r') {
+            Some(text) => (text, "\r"),
+            None => (line.as_str(), ""),
+        };
+        let start = read_line_start(text, &self.containers, self.fence.is_some(), true);
+        if let Some(fence) = self.fence
+            && start.kept == self.containers.len()
+        {
+            if start.indent <= 3
+                && start
+                    .content
+                    .is_some_and(|at| is_closing_fence(&text[at..], fence.mark, fence.len))
+            {
+                self.fence = None;
+            }
+            self.empty_line_dropped = fence.iui && start.content.is_none();
+            if !fence.iui {
+                out.push_str(&line);
                 out.push_str(eol);
             }
-            IuiFilterMode::InIuiFence {
-                fence_char,
-                fence_len,
-            } => {
-                if is_closing_fence(rest, fence_char, fence_len) {
-                    self.mode = IuiFilterMode::Normal;
-                }
-            }
-            IuiFilterMode::InOtherFence {
-                fence_char,
-                fence_len,
-            } => {
-                if is_closing_fence(rest, fence_char, fence_len) {
-                    self.mode = IuiFilterMode::Normal;
-                }
-                out.push_str(line);
+            return;
+        }
+        self.enter(&start, out);
+        if let Some(at) = start.content.filter(|_| start.indent <= 3)
+            && let Some((mark, len, lang)) = parse_opening_fence(&text[at..])
+        {
+            let iui = lang == "iui";
+            self.fence = Some(OpenFence { mark, len, iui });
+            if iui {
+                out.push_str(&text[..at]);
+                out.push_str(IUI_FALLBACK_LINE);
+                out.push_str(cr);
                 out.push_str(eol);
+                return;
             }
         }
+        out.push_str(&line);
+        out.push_str(eol);
     }
-}
-
-fn strip_fence_prefix(s: &str) -> &str {
-    s.trim_start_matches([' ', '\t', '>'])
 }
 
 fn parse_opening_fence(rest: &str) -> Option<(char, usize, &str)> {
@@ -4471,6 +4610,73 @@ mod tests {
                 "> Interactive view (open this chat in VS Code)\n",
             )
         );
+    }
+
+    /// As in CommonMark, a block that is not closed ends with the quote or the list item that it
+    /// is in: the text after it stays. A block can also be the first thing in a list item.
+    #[test]
+    fn an_iui_block_ends_with_its_quote_or_list_item_and_can_start_one() {
+        let line = IUI_FALLBACK_LINE;
+        for (markdown, expected) in [
+            (
+                "> ```iui\n> <Text>a</Text>\n\nAfter\n",
+                format!("> {line}\n\nAfter\n"),
+            ),
+            (
+                "- x\n  ```iui\n  <Text>a\n\nAfter\n",
+                format!("- x\n  {line}\n\nAfter\n"),
+            ),
+            (
+                "- ```iui\n  <Text>a</Text>\n\n  <Text>b</Text>\n  ```\n- next\n",
+                format!("- {line}\n- next\n"),
+            ),
+            (
+                "1. ```iui\n   <Text>a</Text>\n   ```\nAfter\n",
+                format!("1. {line}\nAfter\n"),
+            ),
+            // A quoted fence that is not closed does not hide the block after the quote.
+            (
+                "> ```ts\n> x\n\n```iui\n<Text>a</Text>\n```\nEnd",
+                format!("> ```ts\n> x\n\n{line}\nEnd"),
+            ),
+            // Code: four columns of white space, and a marker inside another fence.
+            ("    ```iui\n    x\n", "    ```iui\n    x\n".to_owned()),
+            (
+                "```md\n- ```iui\n  x\n```\nEnd",
+                "```md\n- ```iui\n  x\n```\nEnd".to_owned(),
+            ),
+            // Inline code is not a fence.
+            ("``` a`b\ntext\n", "``` a`b\ntext\n".to_owned()),
+        ] {
+            assert_eq!(filter_iui_markdown(markdown), expected, "{markdown:?}");
+            let mut filter = IuiMarkdownFilter::default();
+            let mut streamed = String::new();
+            for ch in markdown.chars() {
+                streamed.push_str(&filter.push(&ch.to_string()));
+            }
+            streamed.push_str(&filter.finish());
+            assert_eq!(streamed, expected, "one character at a time: {markdown:?}");
+        }
+    }
+
+    /// Prose shows as it comes: only the markers at the start of a line wait.
+    #[test]
+    fn prose_does_not_wait_for_the_end_of_its_line() {
+        for (markdown, shown) in [
+            ("- it", "- it"),
+            ("12. it", "12. it"),
+            ("12", ""),
+            ("2026 was", "2026 was"),
+            ("`code` is", "`code` is"),
+            ("-1 is", "-1 is"),
+            ("```ts", ""),
+        ] {
+            assert_eq!(
+                IuiMarkdownFilter::default().push(markdown),
+                shown,
+                "{markdown:?}"
+            );
+        }
     }
 
     #[test]

@@ -844,7 +844,8 @@ pub struct PythonAcpWorker {
 pub struct OpenOptions {
     /// `session/load` of a saved chat, not `session/new`.
     pub load_existing: bool,
-    /// The session has no Plan mode (register item X7, `planMode`): a remote client opens it.
+    /// A remote client opens the session: it has no Plan mode (register item X7, `planMode`)
+    /// and writes no `iui` views (X18, `intelligentUi`).
     pub no_plan: bool,
 }
 
@@ -959,6 +960,9 @@ impl PythonAcpWorker {
         }
         if no_plan {
             session_meta.insert("planMode".to_owned(), json!(false));
+            // X18: the daemon announces `iui` for all its clients, but the chat gateway cannot
+            // draw a view, so a session that a remote client opens does not write one.
+            session_meta.insert("intelligentUi".to_owned(), json!(false));
         }
         let open_resp = if load_existing {
             match worker
@@ -3221,7 +3225,8 @@ fn daemon_client_capabilities() -> Value {
                 "btw": true,
                 // X17: a local client can open the page of an MCP tool.
                 "mcpApps": true,
-                // X18: all daemon clients now handle `iui` (Desktop, VS Code, zypi, Agents fallback).
+                // X18: the desktop app and `zypi` draw `iui`; the Agents window and the chat
+                // gateway show one line in its place (design section 8.6).
                 "intelligentUi": zycode_protocol::intelligent_ui::intelligent_ui_full_client_cap(),
             }
         }
