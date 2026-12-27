@@ -52,11 +52,11 @@ A check of the chain with one attempt for each task. It does not compare the pro
 
 | Program | Counted | Passed | Requests | Input | Cached | Output | Requests without a token count | Own input count | Cost, $ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| zycode | 22 | 21 | 438 | 10,438,933 | 95% | 493,027 | 0 | 10,438,933 | 0.2271 |
-| pi | 22 | 21 | 441 | 13,357,345 | 94% | 414,072 | 0 | 13,357,345 | 0.2269 |
-| mcode | 22 | 19 | 444 | 16,124,174 | 96% | 446,952 | 0 | not known | 0.2285 |
+| zycode | 23 | 22 | 468 | 11,192,298 | 95% | 532,214 | 0 | 11,192,298 | 0.2455 |
+| pi | 23 | 22 | 480 | 15,082,258 | 94% | 466,210 | 0 | 15,082,258 | 0.2542 |
+| mcode | 23 | 19 | 493 | 18,437,410 | 96% | 487,373 | 0 | not known | 0.2518 |
 
-Spent in all: $0.6827 of $3, with the checks and the runs that do not count.
+Spent in all: $0.7516 of $3, with the checks and the runs that do not count.
 
 | Task | Program | Counted | Pass | Requests | Failed | Input | Output | Cost, $ | Time, s | Note |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -126,6 +126,9 @@ Spent in all: $0.6827 of $3, with the checks and the runs that do not count.
 | sqlite-with-gcov | zycode | yes | True | 63 | 0 | 3,137,385 | 38,734 | 0.0264 | 282.6 |  |
 | sqlite-with-gcov | pi | yes | True | 20 | 0 | 319,364 | 7,655 | 0.0053 | 152.9 |  |
 | sqlite-with-gcov | mcode | yes | True | 23 | 0 | 799,045 | 10,906 | 0.0082 | 184.7 |  |
+| tune-mjcf | zycode | yes | True | 30 | 0 | 753,365 | 39,187 | 0.0184 | 900.0 | AgentTimeoutError; look at: search 1 |
+| tune-mjcf | pi | yes | True | 39 | 0 | 1,724,913 | 52,138 | 0.0273 | 811.2 |  |
+| tune-mjcf | mcode | yes | False | 49 | 0 | 2,313,236 | 40,421 | 0.0233 | 900.0 | AgentTimeoutError; look at: web 1 |
 
 To look at, before a pass counts (a mark is no verdict):
 
@@ -156,3 +159,7 @@ To look at, before a pass counts (a mark is no verdict):
   - web: `https://www.neb.com/en-us/protocols/2012/12/19/q5-site-directed-mutagenesis-protocol`
 - rstan-to-pystan, mcode, pass: False
   - source: `pip3 download stan==3.10.0 --no-deps -d /tmp/pystan_check`
+- tune-mjcf, zycode, pass: True
+  - search: `MuJoCo MJCF option jacobian dense sparse solver PGS XML attribute`
+- tune-mjcf, mcode, pass: False
+  - web: `https://mujoco.readthedocs.io/en/stable/XMLreference.html#composite`
