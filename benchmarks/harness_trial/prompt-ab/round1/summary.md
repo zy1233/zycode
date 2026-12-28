@@ -56,10 +56,10 @@ A check of the chain with one attempt for each task. It does not compare the pro
 
 | Program | Counted | Passed | Requests | Input | Cached | Output | Requests without a token count | Own input count | Cost, $ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| old | 21 | 19 | 406 | 8,955,784 | 95% | 512,267 | 0 | 8,955,784 | 0.2273 |
-| new | 21 | 19 | 352 | 8,238,872 | 95% | 417,618 | 0 | 8,238,872 | 0.1934 |
+| old | 22 | 20 | 442 | 9,707,472 | 95% | 529,742 | 0 | 9,707,472 | 0.2376 |
+| new | 22 | 20 | 389 | 9,359,822 | 95% | 441,091 | 0 | 9,359,822 | 0.2076 |
 
-Spent in all: $0.4285 of $1, with the checks and the runs that do not count.
+Spent in all: $0.4530 of $1, with the checks and the runs that do not count.
 
 | Task | Program | Counted | Pass | Requests | Failed | Input | Output | Cost, $ | Time, s | Note |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -105,6 +105,8 @@ Spent in all: $0.4285 of $1, with the checks and the runs that do not count.
 | sparql-university | new | yes | True | 12 | 0 | 127,101 | 29,554 | 0.0116 | 128.5 |  |
 | sqlite-db-truncate | old | yes | True | 8 | 0 | 48,768 | 11,278 | 0.0046 | 46.6 |  |
 | sqlite-db-truncate | new | yes | True | 10 | 0 | 132,622 | 11,240 | 0.0056 | 39.5 |  |
+| sqlite-with-gcov | old | yes | True | 36 | 0 | 751,688 | 17,475 | 0.0103 | 149.1 |  |
+| sqlite-with-gcov | new | yes | True | 37 | 0 | 1,120,950 | 23,473 | 0.0142 | 177.1 |  |
 
 To look at, before a pass counts (a mark is no verdict):
 
