@@ -7,33 +7,6 @@ on:
 permissions:
   contents: read
 jobs:
-  windows:
-    runs-on: windows-latest
-    timeout-minutes: 25
-    defaults: { run: { shell: bash } }
-    steps:
-      - uses: actions/checkout@v7
-        with: { persist-credentials: false }
-      - uses: actions/setup-node@v7
-        with: { node-version: 22 }
-      - name: VS Code and the extension
-        run: |
-          curl -fsSL -o code.zip "https://update.code.visualstudio.com/latest/win32-x64-archive/stable"
-          7z x -y -oC:/vsc code.zip >/dev/null
-          ls /c/vsc | head -30
-          "/c/vsc/bin/code.cmd" --version
-          "/c/vsc/bin/code.cmd" --extensions-dir 'C:\ext' --user-data-dir 'C:\ud0' --install-extension zycode.zycode@1.32.0
-          ls /c/ext/* /c/ext/*/bin | head -40
-      - name: Real VS Code
-        if: always()
-        run: |
-          cp -r /c/ext /c/extfix
-          cd vscode && npm ci >/dev/null && npm i --no-save playwright-core >/dev/null && npm run build
-          cp dist/*.js /c/extfix/zycode.zycode-1.32.0*/dist/
-          node scripts/tmp/drive.mjs
-      - uses: actions/upload-artifact@v6
-        if: always()
-        with: { name: shots, path: 'C:\shots', retention-days: 3 }
   webview-test:
     runs-on: ubuntu-24.04
     defaults: { run: { working-directory: vscode } }
@@ -42,8 +15,4 @@ jobs:
         with: { persist-credentials: false, fetch-depth: 0 }
       - uses: actions/setup-node@v7
         with: { node-version: 22 }
-      - run: npm ci >/dev/null && npm run build && npx vitest run test/webview.test.ts -t "around it|MCP tool"
-      - name: The same test with the page of 1.32.0 (must fail)
-        run: |
-          git show 016bf2f5:vscode/src/webview/main.ts > src/webview/main.ts && npm run build
-          ! npx vitest run test/webview.test.ts -t "around it"
+      - run: npm ci >/dev/null && npm run build && npm run check
