@@ -56,10 +56,10 @@ A check of the chain with one attempt for each task. It does not compare the pro
 
 | Program | Counted | Passed | Requests | Input | Cached | Output | Requests without a token count | Own input count | Cost, $ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| old | 19 | 17 | 388 | 8,799,204 | 95% | 471,321 | 0 | 8,799,204 | 0.2110 |
-| new | 19 | 17 | 330 | 7,979,149 | 95% | 376,824 | 0 | 7,979,149 | 0.1762 |
+| old | 20 | 18 | 398 | 8,907,016 | 95% | 500,989 | 0 | 8,907,016 | 0.2226 |
+| new | 20 | 18 | 342 | 8,106,250 | 95% | 406,378 | 0 | 8,106,250 | 0.1879 |
 
-Spent in all: $0.3951 of $1, with the checks and the runs that do not count.
+Spent in all: $0.4183 of $1, with the checks and the runs that do not count.
 
 | Task | Program | Counted | Pass | Requests | Failed | Input | Output | Cost, $ | Time, s | Note |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -101,6 +101,8 @@ Spent in all: $0.3951 of $1, with the checks and the runs that do not count.
 | pytorch-model-cli | new | yes | True | 30 | 0 | 971,957 | 41,761 | 0.0205 | 192.2 | look at: web 4 |
 | rstan-to-pystan | old | yes | True | 28 | 0 | 720,161 | 23,167 | 0.0125 | 544.6 |  |
 | rstan-to-pystan | new | yes | True | 32 | 0 | 1,102,355 | 35,062 | 0.0187 | 713.5 |  |
+| sparql-university | old | yes | True | 10 | 0 | 107,812 | 29,668 | 0.0116 | 101.1 |  |
+| sparql-university | new | yes | True | 12 | 0 | 127,101 | 29,554 | 0.0116 | 128.5 |  |
 
 To look at, before a pass counts (a mark is no verdict):
 
