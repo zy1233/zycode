@@ -23,6 +23,7 @@ A note is a line `- <text> (YYYY-MM-DD)` in the section `## Remembered`. Every s
 
 - **`/remember <text>`** saves the words of the user as they are. No model runs. The prompt is not written to the session, as with `/compact`.
 - **The tool `remember`** has `action` (`save`, `replace`, `delete`), `text` and `old_text`. It declares `destructiveHint: false, openWorldHint: false`: the form is the question, and a second one would add nothing.
+- **Note or check:** the guideline of the tool sends a rule about the code to the skill `correction-to-check`, because a test holds better than a note. A rule about how the agent works ("ask me before you push") is a note: no test can hold it.
 - **The form** is the one of `ask_user_question` (`pi/questions`). It has the options "All projects", "This project" and "Do not save". The user can type another text: the form then comes back with that text, and only a yes to it saves it. A replacement shows the old and the new text; a deletion asks as well.
 - **No yes, no change.** A closed form, a client that fails and `session/cancel` save nothing. After a no, the tool does not ask again about the same text in that session.
 - **What is refused:** more than 200 characters, more than 50 notes in a file, characters that cannot be seen (the form would not show what is saved), a text that looks like a password, a token or a key, a file that is not UTF-8, and an `AGENTS.md` that is a link to a file outside the project.

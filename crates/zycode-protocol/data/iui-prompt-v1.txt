@@ -17,6 +17,7 @@ const total = Math.round(n * 122)
 </Card>
 - The first value of a state is a constant. A quoted prop is plain text; use {`${n} g`} to put a value in it.
 - One button can set more than one value: `onClick={() => { setN(7); setDays(30) }}`.
+- Round up a count that must be enough: `const boxes = Math.ceil(n / 12)`. `Math.round` can give one too few.
 - Expressions: numbers, strings, templates, arrays, `+ - * / %`, comparisons, `&& || !`, `a ? b : c`, `Math.round floor ceil abs sqrt pow log2 log10 min max`, `x.toFixed(d)`, `x.toLocaleString()`, `list[i]`, `list.length`.
 - Other elements: {{components}}.
 - `variant` of Text: body, muted, bold, mono, heading. `variant` of Button: primary, secondary, ghost. `tone`: default, ok, warn, danger, accent.

@@ -244,7 +244,7 @@ The setting is for writing new blocks. A client draws the blocks of old sessions
 
 ## 10. Prompt
 
-`iui-prompt-v1.txt` is about 2,400 characters with all components (#279 has about 1,500). The gap `{{components}}` gets the `prompt` text of each component from the catalog. Both engines use the same two files. An engine leaves out `ask_user_question` when the session does not have it. It says, in this order: when to use a block, the rules (text first, no TeX because VS Code shows it as source, controls change only the view, only what is shown works), one example that uses most of the language, the rest of the language and of the components. Tests parse the example and run the button that sets two values.
+`iui-prompt-v1.txt` is about 2,600 characters with all components (#279 has about 1,500). The gap `{{components}}` gets the `prompt` text of each component from the catalog. Both engines use the same two files. An engine leaves out `ask_user_question` when the session does not have it. It says, in this order: when to use a block, the rules (text first, no TeX because VS Code shows it as source, controls change only the view, only what is shown works), one example that uses most of the language, the rest of the language (two setters in one button, `Math.ceil` for a count that must be enough) and of the components. Tests parse the example, and run the button that sets two values and the count that is rounded up.
 
 Use a block for: a sizing or cost calculation, a trade-off, measured numbers side by side. Do not use it for: status, plans, lists, code changes, questions (`ask_user_question`), a table that nothing changes. At most one block in a reply.
 
