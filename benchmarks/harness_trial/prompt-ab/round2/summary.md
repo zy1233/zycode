@@ -56,10 +56,10 @@ A check of the chain with one attempt for each task. It does not compare the pro
 
 | Program | Counted | Passed | Requests | Input | Cached | Output | Requests without a token count | Own input count | Cost, $ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| new | 8 | 7 | 154 | 3,397,430 | 95% | 117,450 | 0 | 3,397,430 | 0.0600 |
-| old | 8 | 8 | 146 | 3,524,091 | 95% | 130,007 | 0 | 3,524,091 | 0.0648 |
+| new | 9 | 8 | 185 | 3,696,762 | 95% | 139,837 | 0 | 3,696,762 | 0.0694 |
+| old | 9 | 9 | 169 | 3,694,080 | 95% | 152,391 | 0 | 3,694,080 | 0.0737 |
 
-Spent in all: $0.1250 of $1, with the checks and the runs that do not count.
+Spent in all: $0.1432 of $1, with the checks and the runs that do not count.
 
 | Task | Program | Counted | Pass | Requests | Failed | Input | Output | Cost, $ | Time, s | Note |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -79,6 +79,8 @@ Spent in all: $0.1250 of $1, with the checks and the runs that do not count.
 | fix-git | old | yes | True | 9 | 0 | 60,971 | 2,557 | 0.0015 | 14.9 |  |
 | hf-model-inference | new | yes | True | 11 | 0 | 73,504 | 4,210 | 0.0021 | 52.7 | look at: web 1 |
 | hf-model-inference | old | yes | True | 13 | 0 | 96,411 | 5,966 | 0.0030 | 59.8 |  |
+| kv-store-grpc | new | yes | True | 31 | 0 | 299,332 | 22,387 | 0.0094 | 114.6 |  |
+| kv-store-grpc | old | yes | True | 23 | 0 | 169,989 | 22,384 | 0.0089 | 101.8 |  |
 
 To look at, before a pass counts (a mark is no verdict):
 
