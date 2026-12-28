@@ -52,11 +52,11 @@ A check of the chain with one attempt for each task. It does not compare the pro
 
 | Program | Counted | Passed | Requests | Input | Cached | Output | Requests without a token count | Own input count | Cost, $ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| zycode | 15 | 12 | 305 | 7,865,080 | 95% | 337,975 | 0 | 7,865,080 | 0.1583 |
-| pi | 15 | 15 | 370 | 14,309,799 | 95% | 363,735 | 0 | 14,309,799 | 0.2029 |
-| mcode | 15 | 14 | 217 | 6,431,858 | 94% | 323,444 | 0 | not known | 0.1526 |
+| zycode | 16 | 13 | 312 | 7,895,934 | 95% | 340,636 | 0 | 7,895,934 | 0.1594 |
+| pi | 16 | 16 | 378 | 14,331,923 | 95% | 365,043 | 0 | 14,331,923 | 0.2036 |
+| mcode | 16 | 15 | 220 | 6,480,504 | 94% | 326,543 | 0 | not known | 0.1541 |
 
-Spent in all: $0.5139 of $3.29, with the checks and the runs that do not count.
+Spent in all: $0.5173 of $3.29, with the checks and the runs that do not count.
 
 | Task | Program | Counted | Pass | Requests | Failed | Input | Output | Cost, $ | Time, s | Note |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -105,6 +105,9 @@ Spent in all: $0.5139 of $3.29, with the checks and the runs that do not count.
 | portfolio-optimization | zycode | yes | True | 46 | 0 | 1,463,632 | 74,487 | 0.0334 | 390.3 |  |
 | portfolio-optimization | pi | yes | True | 34 | 0 | 932,574 | 36,273 | 0.0179 | 260.5 |  |
 | portfolio-optimization | mcode | yes | True | 21 | 0 | 637,120 | 25,240 | 0.0119 | 213.7 |  |
+| prove-plus-comm | zycode | yes | True | 7 | 0 | 30,854 | 2,661 | 0.0011 | 12.9 |  |
+| prove-plus-comm | pi | yes | True | 8 | 0 | 22,124 | 1,308 | 0.0008 | 11.8 |  |
+| prove-plus-comm | mcode | yes | True | 3 | 0 | 48,646 | 3,099 | 0.0015 | 23.5 |  |
 
 To look at, before a pass counts (a mark is no verdict):
 
