@@ -52,11 +52,11 @@ A check of the chain with one attempt for each task. It does not compare the pro
 
 | Program | Counted | Passed | Requests | Input | Cached | Output | Requests without a token count | Own input count | Cost, $ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| zycode | 17 | 14 | 324 | 7,987,225 | 95% | 348,035 | 0 | 7,987,225 | 0.1628 |
-| pi | 17 | 17 | 394 | 14,457,004 | 95% | 370,099 | 0 | 14,457,004 | 0.2067 |
-| mcode | 17 | 16 | 238 | 6,884,334 | 94% | 335,836 | 0 | not known | 0.1592 |
+| zycode | 18 | 14 | 359 | 9,308,639 | 95% | 387,802 | 0 | 8,937,211 | 0.1836 |
+| pi | 18 | 17 | 450 | 17,407,298 | 95% | 417,690 | 0 | 17,407,298 | 0.2355 |
+| mcode | 18 | 17 | 254 | 7,283,248 | 94% | 348,432 | 0 | not known | 0.1657 |
 
-Spent in all: $0.5288 of $3.29, with the checks and the runs that do not count.
+Spent in all: $0.5850 of $3.29, with the checks and the runs that do not count.
 
 | Task | Program | Counted | Pass | Requests | Failed | Input | Output | Cost, $ | Time, s | Note |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -111,6 +111,9 @@ Spent in all: $0.5288 of $3.29, with the checks and the runs that do not count.
 | pypi-server | zycode | yes | True | 12 | 0 | 91,291 | 7,399 | 0.0035 | 48.2 |  |
 | pypi-server | pi | yes | True | 16 | 0 | 125,081 | 5,056 | 0.0030 | 42.1 |  |
 | pypi-server | mcode | yes | True | 18 | 0 | 403,830 | 9,293 | 0.0050 | 82.9 |  |
+| pytorch-model-cli | zycode | yes | False | 35 | 0 | 1,321,414 | 39,767 | 0.0208 | 900.0 | AgentTimeoutError; look at: web 1 |
+| pytorch-model-cli | pi | yes | False | 56 | 0 | 2,950,294 | 47,591 | 0.0289 | 268.6 | look at: web 2 |
+| pytorch-model-cli | mcode | yes | True | 16 | 0 | 398,914 | 12,596 | 0.0065 | 92.0 |  |
 
 To look at, before a pass counts (a mark is no verdict):
 
@@ -140,3 +143,8 @@ To look at, before a pass counts (a mark is no verdict):
   - web: `https://huggingface.co`
 - hf-model-inference, pi, pass: True
   - web: `https://huggingface.co/distilbert-base-uncased-finetuned-sst-2-english`
+- pytorch-model-cli, zycode, pass: False
+  - web: `https://storage.googleapis.com/tensorflow/tf-keras-datasets/mnist.npz`
+- pytorch-model-cli, pi, pass: False
+  - web: `https://ossci-datasets.s3.amazonaws.com/mnist/$f`
+  - web: `https://storage.googleapis.com/tensorflow/tf-keras-datasets/$f`
