@@ -272,7 +272,7 @@ export function buildMenuSections(
         {
           label: t("menu.daemon.keepInTray"),
           checked: store.minimizeToTray(),
-          onSelect: () => store.minimizeToTray.update((v) => !v),
+          onSelect: () => store.setMinimizeToTray(!store.minimizeToTray()),
         },
       ],
     },
@@ -447,7 +447,7 @@ export function buildTrayMenu(
     {
       label: t("tray.keepInTray"),
       checked: store.minimizeToTray(),
-      onSelect: () => store.minimizeToTray.update((v) => !v),
+      onSelect: () => store.setMinimizeToTray(!store.minimizeToTray()),
     },
     { type: "separator" },
     {

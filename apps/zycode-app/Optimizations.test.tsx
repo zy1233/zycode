@@ -26,6 +26,7 @@ import {
   contextCellTooltip,
   contextGridRows,
 } from "./src/ade/contextBreakdown";
+import { MINIMIZE_TO_TRAY_STORAGE_KEY, resolveWindowCloseAction } from "./src/ade/store";
 
 const DESKTOP = { width: 1280, height: 860, platform: "linux" as const };
 const HARNESS = "./src/ade/OptimizationsHarness.tsx";
@@ -831,3 +832,58 @@ describe("Context card grid and tooltips", () => {
   });
 });
 
+describe("Window close behavior", () => {
+  test("hides to tray by default on user close, quits when switched to quit or on OS shutdown", () => {
+    expect(resolveWindowCloseAction(true, "closeButton")).toBe("hide");
+    expect(resolveWindowCloseAction(true, "shortcut")).toBe("hide");
+    expect(resolveWindowCloseAction(true, undefined)).toBe("hide");
+    expect(resolveWindowCloseAction(false, "closeButton")).toBe("quit");
+    expect(resolveWindowCloseAction(true, "system")).toBe("quit");
+  });
+
+  test("defaults to Hide to System Tray in Settings, switches to Quit App, and persists across restarts", async () => {
+    const app = await open("./App.tsx", DESKTOP);
+    await app.waitFor("id:nav-ade-settings");
+    await app.press("id:nav-ade-settings");
+    await app.waitFor("id:settings-window-close-card");
+
+    // Default behavior is Hide to System Tray.
+    expect(app.shows("id:settings-close-tray")).toBe(true);
+    expect(app.shows("id:settings-close-quit")).toBe(true);
+    expect(app.texts()).toContain("Window Close: Hide to Tray");
+
+    // Switch to Quit App in Settings and verify storage persistence and Daemon button sync.
+    await app.press("id:settings-close-quit");
+    await app.waitUntil(
+      () => app.storage()[MINIMIZE_TO_TRAY_STORAGE_KEY] === "false",
+      { timeout: 5000 },
+    );
+    await app.waitUntil(
+      () => app.texts().includes("Window Close: Quit & Stop Daemon"),
+      { timeout: 5000 },
+    );
+
+    // Restores Quit App preference from storage on next launch and can switch back to tray.
+    const restored = await open("./App.tsx", {
+      ...DESKTOP,
+      storage: { [MINIMIZE_TO_TRAY_STORAGE_KEY]: "false" },
+    });
+    await restored.waitFor("id:nav-ade-settings");
+    await restored.press("id:nav-ade-settings");
+    await restored.waitFor("id:settings-window-close-card");
+    await restored.waitUntil(
+      () => restored.texts().includes("Window Close: Quit & Stop Daemon"),
+      { timeout: 5000 },
+    );
+
+    await restored.press("id:settings-close-tray");
+    await restored.waitUntil(
+      () => restored.storage()[MINIMIZE_TO_TRAY_STORAGE_KEY] === "true",
+      { timeout: 5000 },
+    );
+    await restored.waitUntil(
+      () => restored.texts().includes("Window Close: Hide to Tray"),
+      { timeout: 5000 },
+    );
+  });
+});

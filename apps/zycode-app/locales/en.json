@@ -678,6 +678,13 @@
       "fr": "Français",
       "es": "Español"
     },
+    "windowClose": {
+      "title": "Window Close Behavior",
+      "description": "Choose what happens when you click the window close button. Hiding to the system tray keeps zycode running in the background by default.",
+      "tray": "Hide to System Tray",
+      "quit": "Quit App",
+      "ariaLabel": "Window close behavior: %{label}"
+    },
     "summary": {
       "title": "Model Configuration & Skills",
       "editSetup": "Edit Model Setup",

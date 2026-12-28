@@ -678,6 +678,13 @@
       "es": "Español",
       "ariaLabel": "Langue : %{label}"
     },
+    "windowClose": {
+      "title": "Fermeture de la fenêtre",
+      "description": "Choisissez l'action du bouton de fermeture. Par défaut, zycode se réduit dans la zone de notification et continue en arrière-plan.",
+      "tray": "Réduire dans la zone de notification",
+      "quit": "Quitter l'application",
+      "ariaLabel": "Fermeture de la fenêtre : %{label}"
+    },
     "summary": {
       "title": "Configuration des modèles et compétences",
       "editSetup": "Modifier le modèle",

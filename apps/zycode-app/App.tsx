@@ -11,6 +11,7 @@ import {
 import { ResizablePanel, ResizablePanelGroup, Scrollbar } from "nsh/base";
 import {
   Application,
+  type CloseReason,
   isAvailable as desktopAvailable,
   Menu,
   Tray,
@@ -36,7 +37,7 @@ import { SettingsPanel } from "./src/ade/SettingsPanel";
 import { SetupWizard } from "./src/ade/SetupWizard";
 import { Sidebar } from "./src/ade/Sidebar";
 import { SpikeLab } from "./src/ade/SpikeLab";
-import { createAdeStore } from "./src/ade/store";
+import { createAdeStore, resolveWindowCloseAction } from "./src/ade/store";
 import { SwarmBoard } from "./src/ade/SwarmBoard";
 import type { AdeTab } from "./src/ade/types";
 import { createUpdater } from "./src/ade/updater";
@@ -98,8 +99,8 @@ function ZycodeAdeRoot() {
     })();
   };
 
-  const handleWindowClosePress = () => {
-    if (store.minimizeToTray()) {
+  const handleWindowClosePress = (event?: { reason?: CloseReason }) => {
+    if (resolveWindowCloseAction(store.minimizeToTray(), event?.reason) === "hide") {
       hideMainWindow();
       return;
     }

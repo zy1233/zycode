@@ -678,6 +678,13 @@
       "es": "Español",
       "ariaLabel": "언어: %{label}"
     },
+    "windowClose": {
+      "title": "창 닫기 동작",
+      "description": "창 닫기 버튼을 눌렀을 때의 동작을 선택합니다. 기본값은 시스템 트레이로 숨겨 백그라운드에서 계속 실행하는 것입니다.",
+      "tray": "시스템 트레이로 숨기기",
+      "quit": "앱 종료",
+      "ariaLabel": "창 닫기 동작: %{label}"
+    },
     "summary": {
       "title": "모델 구성 및 스킬",
       "editSetup": "모델 설정 편집",

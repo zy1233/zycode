@@ -678,6 +678,13 @@
       "fr": "Français",
       "es": "Español"
     },
+    "windowClose": {
+      "title": "关闭窗口行为",
+      "description": "选择点击窗口右上角关闭按钮时的操作。默认隐藏到系统托盘并在后台运行，点击托盘图标可恢复窗口。",
+      "tray": "隐藏到系统托盘",
+      "quit": "退出软件",
+      "ariaLabel": "关闭窗口行为：%{label}"
+    },
     "summary": {
       "title": "模型配置与技能",
       "editSetup": "编辑模型设置",

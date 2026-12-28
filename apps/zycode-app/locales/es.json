@@ -678,6 +678,13 @@
       "es": "Español",
       "ariaLabel": "Idioma: %{label}"
     },
+    "windowClose": {
+      "title": "Al cerrar la ventana",
+      "description": "Elige qué ocurre al pulsar el botón de cerrar. Por defecto se oculta en la bandeja del sistema y sigue ejecutándose en segundo plano.",
+      "tray": "Ocultar en la bandeja",
+      "quit": "Salir de la aplicación",
+      "ariaLabel": "Al cerrar la ventana: %{label}"
+    },
     "summary": {
       "title": "Configuración de modelos y habilidades",
       "editSetup": "Editar modelo",

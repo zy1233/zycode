@@ -108,6 +108,20 @@ function nextClientId(prefix: string): string {
 
 export type ColorSchemePref = "system" | "light" | "dark";
 
+export const MINIMIZE_TO_TRAY_STORAGE_KEY = "zycode.minimizeToTray";
+
+/**
+ * Decides what happens when the main window receives a close request.
+ * System shutdown/logout (`"system"`) always quits; otherwise the user's tray preference decides.
+ */
+export function resolveWindowCloseAction(
+  minimizeToTray: boolean,
+  reason?: string,
+): "hide" | "quit" {
+  if (reason === "system") return "quit";
+  return minimizeToTray ? "hide" : "quit";
+}
+
 export interface ConnectParams {
   home?: string;
   mockEngine?: boolean;
@@ -226,7 +240,7 @@ export function createAdeStore() {
   const setupError = signal<string | null>(null);
   const computerUseMessage = signal<string | null>(null);
   const computerUseError = signal<string | null>(null);
-  const minimizeToTray = signal(false);
+  const minimizeToTray = signal(true);
   const colorSchemePref = signal<ColorSchemePref>("system");
   const localePref = signal<LocalePref>("system");
 
@@ -2216,6 +2230,21 @@ export function createAdeStore() {
     })
     .catch(() => {});
 
+  const setMinimizeToTray = (enabled: boolean) => {
+    minimizeToTray.set(enabled);
+    void Storage.setItem(MINIMIZE_TO_TRAY_STORAGE_KEY, enabled ? "true" : "false").catch(() => {});
+  };
+
+  void Storage.getItem(MINIMIZE_TO_TRAY_STORAGE_KEY)
+    .then((saved) => {
+      if (saved === "true") {
+        minimizeToTray.set(true);
+      } else if (saved === "false") {
+        minimizeToTray.set(false);
+      }
+    })
+    .catch(() => {});
+
   const setSidebarCollapsed = (collapsed: boolean) => {
     sidebarCollapsed.set(collapsed);
     void Storage.setItem(SIDEBAR_COLLAPSED_KEY, collapsed ? "true" : "false").catch(() => {});
@@ -2347,6 +2376,7 @@ export function createAdeStore() {
     mcpApps,
     iui,
     minimizeToTray,
+    setMinimizeToTray,
     colorSchemePref,
     setAppearance,
     localePref,
