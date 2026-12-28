@@ -276,6 +276,16 @@ describe("intelligent-ui v1 conformance (tests/conformance/iui/iui-v1.json)", ()
     expect(rt.snapshot()).toBe("7/30");
   });
 
+  it("runs the count of the prompt that is rounded up (Section 10)", () => {
+    const count = /Round up a count that must be enough: `(const boxes = .+?)`/.exec(readFileSync(promptPath, "utf8"))?.[1];
+    expect(count, "the prompt shows a count that is rounded up").toBeDefined();
+
+    const rt = new IntelligentUiRuntime();
+    const view = rt.update(`const [n, setN] = useState(13)\n${count}\n<Text>{boxes}</Text>`, true);
+    expect(view.error).toBeNull();
+    expect(rt.snapshot()).toBe("2");
+  });
+
   it("marks closed vs open fences in parseMarkdown and replaces iui fences with snapshots", () => {
     const openMd = "Intro.\n\n```iui\n<Text>hi</Text>";
     const openBlocks = parseMarkdown(openMd);
