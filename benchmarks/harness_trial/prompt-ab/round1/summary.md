@@ -56,10 +56,10 @@ A check of the chain with one attempt for each task. It does not compare the pro
 
 | Program | Counted | Passed | Requests | Input | Cached | Output | Requests without a token count | Own input count | Cost, $ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| old | 13 | 12 | 255 | 6,491,302 | 96% | 298,425 | 0 | 6,491,302 | 0.1369 |
-| new | 13 | 11 | 197 | 4,728,023 | 95% | 196,421 | 0 | 4,728,023 | 0.0941 |
+| old | 14 | 13 | 270 | 6,582,452 | 96% | 321,945 | 0 | 6,582,452 | 0.1459 |
+| new | 14 | 12 | 208 | 4,777,767 | 95% | 236,148 | 0 | 4,777,767 | 0.1084 |
 
-Spent in all: $0.2389 of $1, with the checks and the runs that do not count.
+Spent in all: $0.2621 of $1, with the checks and the runs that do not count.
 
 | Task | Program | Counted | Pass | Requests | Failed | Input | Output | Cost, $ | Time, s | Note |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -89,6 +89,8 @@ Spent in all: $0.2389 of $1, with the checks and the runs that do not count.
 | model-extraction-relu-logits | new | yes | True | 23 | 0 | 272,846 | 50,378 | 0.0197 | 203.4 |  |
 | nginx-request-logging | old | yes | True | 9 | 0 | 72,197 | 10,304 | 0.0044 | 43.8 |  |
 | nginx-request-logging | new | yes | True | 11 | 0 | 77,708 | 6,941 | 0.0031 | 33.4 |  |
+| polyglot-c-py | old | yes | True | 15 | 0 | 91,150 | 23,520 | 0.0089 | 104.8 |  |
+| polyglot-c-py | new | yes | True | 11 | 0 | 49,744 | 39,727 | 0.0143 | 149.9 |  |
 
 To look at, before a pass counts (a mark is no verdict):
 
