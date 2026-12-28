@@ -5,7 +5,8 @@
     "brand": "zycode",
     "trayOnline": "zycode — Daemon Online (PID %{pid})",
     "trayOffline": "zycode — Daemon Offline",
-    "trayApprovals": "zycode — %{count} approval(s) waiting"
+    "trayApprovals": "zycode — %{count} approval(s) waiting",
+    "trayWaiting": "zycode — %{count} item(s) waiting for you"
   },
   "tabs": {
     "chat": {
@@ -142,7 +143,8 @@
     "connectDaemon": "Connect Daemon",
     "keepInTray": "Keep in Tray on Window Close",
     "quit": "Quit zycode",
-    "pendingApprovals": "Review Pending Approvals (%{count})"
+    "pendingApprovals": "Review Pending Approvals (%{count})",
+    "pendingQuestions": "Answer the Agent's Questions (%{count})"
   },
   "titlebar": {
     "migrateBtn": "Migrate ~/.pi-python",
@@ -1182,6 +1184,8 @@
     "trayHiddenTitle": "zycode is running in the system tray",
     "trayHiddenBody": "Click the tray icon to reopen, or switch Window Close Behavior to Quit App in Settings.",
     "approvalTitle": "zycode needs your approval",
-    "approvalBody": "Action waiting for approval: %{tool}"
+    "approvalBody": "Action waiting for approval: %{tool}",
+    "questionTitle": "zycode has a question for you",
+    "questionBody": "The agent waits for your answer."
   }
 }

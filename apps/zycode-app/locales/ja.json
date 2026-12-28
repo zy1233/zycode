@@ -5,7 +5,8 @@
     "brand": "zycode",
     "trayOnline": "zycode — デーモン接続中（PID %{pid}）",
     "trayOffline": "zycode — デーモン未接続",
-    "trayApprovals": "zycode — %{count} 件の承認待ち"
+    "trayApprovals": "zycode — %{count} 件の承認待ち",
+    "trayWaiting": "zycode — %{count} 件が対応待ち"
   },
   "tabs": {
     "chat": {
@@ -142,7 +143,8 @@
     "connectDaemon": "デーモンに接続",
     "keepInTray": "ウィンドウを閉じてもトレイに常駐",
     "quit": "zycode を終了",
-    "pendingApprovals": "保留中の承認を確認（%{count}）"
+    "pendingApprovals": "保留中の承認を確認（%{count}）",
+    "pendingQuestions": "エージェントの質問に回答（%{count}）"
   },
   "titlebar": {
     "migrateBtn": "~/.pi-python を移行",
@@ -1182,6 +1184,8 @@
     "trayHiddenTitle": "zycode はシステムトレイで実行中です",
     "trayHiddenBody": "トレイアイコンをクリックして再表示するか、設定で閉じる動作を「アプリを終了」に変更できます。",
     "approvalTitle": "zycode が承認を待っています",
-    "approvalBody": "承認待ちの操作：%{tool}"
+    "approvalBody": "承認待ちの操作：%{tool}",
+    "questionTitle": "zycode から質問があります",
+    "questionBody": "エージェントが回答を待っています。"
   }
 }

@@ -803,6 +803,8 @@ export function createAdeStore() {
       const liveIds = new Set(sessions().map((s) => s.session_id));
       if (prevEpoch && prevEpoch !== hs.daemon_epoch) {
         batch(() => {
+          // The questions of the old daemon ended with it.
+          pendingQuestions.set({});
           snapshots.update((prev) => {
             const next: Record<string, SessionStateSnapshot> = {};
             for (const [sid, snap] of Object.entries(prev)) {
@@ -1872,6 +1874,25 @@ export function createAdeStore() {
     return out;
   };
 
+  /** The agent's open form questions of all sessions, oldest first. */
+  const allPendingQuestions = (): PendingQuestion[] => {
+    // A deleted session has no snapshot any more. Its questions wait for nobody.
+    const map = snapshots();
+    const out = Object.entries(pendingQuestions()).flatMap(([sid, list]) => (map[sid] ? list : []));
+    out.sort((a, b) => a.requested_at_ms - b.requested_at_ms);
+    return out;
+  };
+
+  /** Show the chat that holds a question: the given one, or the oldest when it is not open. */
+  const openPendingQuestion = (requestId?: string) => {
+    const open = allPendingQuestions();
+    const question = open.find((q) => q.request_id === requestId) ?? open[0];
+    if (!question) return;
+    setupWizardOpen.set(false);
+    activeTab.set("chat");
+    if (activeSessionId() !== question.session_id) void selectSession(question.session_id);
+  };
+
   const pendingApprovalCountForSession = (sessionId: string): number =>
     snapshots()[sessionId]?.pending_approvals.length ?? 0;
 
@@ -2380,6 +2401,8 @@ export function createAdeStore() {
     activeCommittedMessages,
     activeHasMoreHistory,
     allPendingApprovals,
+    allPendingQuestions,
+    openPendingQuestion,
     pendingApprovalCountForSession,
     resolvedApprovals,
     btwOpen,

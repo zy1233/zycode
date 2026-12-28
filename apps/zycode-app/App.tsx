@@ -36,6 +36,7 @@ import {
 import { DiffWorkbench } from "./src/ade/DiffWorkbench";
 import { APP_FONT_FAMILIES } from "./src/ade/fonts";
 import { t } from "./src/ade/i18n";
+import { alertTarget, type PendingAlert, pendingAlerts } from "./src/ade/pendingAlerts";
 import { SettingsPanel } from "./src/ade/SettingsPanel";
 import { SetupWizard } from "./src/ade/SetupWizard";
 import { Sidebar } from "./src/ade/Sidebar";
@@ -69,7 +70,11 @@ function ZycodeAdeRoot() {
   let quitting = false;
   const mainWindowHidden = signal(false);
 
-  const sendDesktopNotification = async (id: string, title: string, body: string) => {
+  /** The approvals and the agent's questions that wait for the user, in all sessions. */
+  const waitingAlerts = () =>
+    pendingAlerts(store.allPendingApprovals(), store.allPendingQuestions());
+
+  const sendDesktopNotification = async ({ id, title, body }: PendingAlert) => {
     try {
       let perm = await Notifications.permission();
       if (perm === "default") {
@@ -134,21 +139,16 @@ function ZycodeAdeRoot() {
     );
     if (action === "hide") {
       hideMainWindow();
-      const pending = store.allPendingApprovals();
-      if (pending.length > 0) {
-        const first = pending[0]!;
-        void sendDesktopNotification(
-          `approval:${first.request_id}`,
-          t("notifications.approvalTitle"),
-          t("notifications.approvalBody", { tool: first.tool_name }),
-        );
+      const first = waitingAlerts()[0];
+      if (first) {
+        void sendDesktopNotification(first);
       } else if (!store.trayHideNotified()) {
         store.markTrayHideNotified();
-        void sendDesktopNotification(
-          "tray-hidden",
-          t("notifications.trayHiddenTitle"),
-          t("notifications.trayHiddenBody"),
-        );
+        void sendDesktopNotification({
+          id: "tray-hidden",
+          title: t("notifications.trayHiddenTitle"),
+          body: t("notifications.trayHiddenBody"),
+        });
       }
       return;
     }
@@ -282,37 +282,36 @@ function ZycodeAdeRoot() {
     try {
       Notifications.on("press", ({ id }) => {
         showMainWindow();
-        if (id.startsWith("approval:")) {
+        const target = alertTarget(id);
+        if (target?.kind === "approval") {
           store.setupWizardOpen.set(false);
           store.activeTab.set("approvals");
+        } else if (target?.kind === "question") {
+          store.openPendingQuestion(target.requestId);
         }
       });
     } catch {
       // Ignore on hosts without notification support.
     }
 
-    const notifiedApprovalIds = new Set<string>();
+    const notifiedIds = new Set<string>();
     effect(() => {
-      const pending = store.allPendingApprovals();
-      const currentIds = new Set(pending.map((ap) => ap.request_id));
-      for (const prevId of Array.from(notifiedApprovalIds)) {
+      const pending = waitingAlerts();
+      const currentIds = new Set(pending.map((alert) => alert.id));
+      for (const prevId of Array.from(notifiedIds)) {
         if (!currentIds.has(prevId)) {
-          notifiedApprovalIds.delete(prevId);
-          void Notifications.close(`approval:${prevId}`).catch(() => {});
+          notifiedIds.delete(prevId);
+          void Notifications.close(prevId).catch(() => {});
         }
       }
       void Notifications.setBadge(pending.length).catch(() => {});
 
       const inBackground = mainWindowHidden() || lifecycle() !== "active";
-      for (const ap of pending) {
-        if (notifiedApprovalIds.has(ap.request_id)) continue;
-        notifiedApprovalIds.add(ap.request_id);
+      for (const alert of pending) {
+        if (notifiedIds.has(alert.id)) continue;
+        notifiedIds.add(alert.id);
         if (inBackground) {
-          void sendDesktopNotification(
-            `approval:${ap.request_id}`,
-            t("notifications.approvalTitle"),
-            t("notifications.approvalBody", { tool: ap.tool_name }),
-          );
+          void sendDesktopNotification(alert);
           const win = mainWindowRef ?? Window.get("main");
           win?.requestAttention({ critical: true });
         }
@@ -321,10 +320,11 @@ function ZycodeAdeRoot() {
 
     effect(() => {
       const status = store.daemonStatus();
-      const pendingCount = store.allPendingApprovals().length;
+      const questionCount = store.allPendingQuestions().length;
+      const pendingCount = store.allPendingApprovals().length + questionCount;
       const tooltip =
         pendingCount > 0
-          ? t("app.trayApprovals", { count: pendingCount })
+          ? t(questionCount > 0 ? "app.trayWaiting" : "app.trayApprovals", { count: pendingCount })
           : store.connected()
             ? t("app.trayOnline", { pid: status?.pid ?? "?" })
             : t("app.trayOffline");

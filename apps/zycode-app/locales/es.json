@@ -5,7 +5,8 @@
     "brand": "zycode",
     "trayOnline": "zycode — Demonio en línea (PID %{pid})",
     "trayOffline": "zycode — Demonio desconectado",
-    "trayApprovals": "zycode — %{count} aprobación(es) pendiente(s)"
+    "trayApprovals": "zycode — %{count} aprobación(es) pendiente(s)",
+    "trayWaiting": "zycode — %{count} elemento(s) esperan tu respuesta"
   },
   "tabs": {
     "chat": {
@@ -142,7 +143,8 @@
     "connectDaemon": "Conectar demonio",
     "keepInTray": "Mantener en bandeja al cerrar",
     "quit": "Salir de zycode",
-    "pendingApprovals": "Revisar aprobaciones pendientes (%{count})"
+    "pendingApprovals": "Revisar aprobaciones pendientes (%{count})",
+    "pendingQuestions": "Responder a las preguntas del agente (%{count})"
   },
   "titlebar": {
     "migrateBtn": "Migrar ~/.pi-python",
@@ -1182,6 +1184,8 @@
     "trayHiddenTitle": "zycode sigue ejecutándose en la bandeja",
     "trayHiddenBody": "Haz clic en el icono de la bandeja para volver a abrirlo, o cambia el cierre a Salir en Ajustes.",
     "approvalTitle": "zycode necesita tu aprobación",
-    "approvalBody": "Acción pendiente de aprobación: %{tool}"
+    "approvalBody": "Acción pendiente de aprobación: %{tool}",
+    "questionTitle": "zycode tiene una pregunta para ti",
+    "questionBody": "El agente espera tu respuesta."
   }
 }

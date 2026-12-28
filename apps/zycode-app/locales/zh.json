@@ -5,7 +5,8 @@
     "brand": "zycode",
     "trayOnline": "zycode — 守护进程在线（PID %{pid}）",
     "trayOffline": "zycode — 守护进程离线",
-    "trayApprovals": "zycode — 有 %{count} 项审批等待处理"
+    "trayApprovals": "zycode — 有 %{count} 项审批等待处理",
+    "trayWaiting": "zycode — 有 %{count} 项等待你处理"
   },
   "tabs": {
     "chat": {
@@ -142,7 +143,8 @@
     "connectDaemon": "连接守护进程",
     "keepInTray": "关闭窗口时保留在托盘",
     "quit": "退出 zycode",
-    "pendingApprovals": "查看待处理审批（%{count}）"
+    "pendingApprovals": "查看待处理审批（%{count}）",
+    "pendingQuestions": "回答智能体的提问（%{count}）"
   },
   "titlebar": {
     "migrateBtn": "迁移 ~/.pi-python",
@@ -1182,6 +1184,8 @@
     "trayHiddenTitle": "zycode 已隐藏到系统托盘",
     "trayHiddenBody": "点击托盘图标可重新打开窗口，也可在设置中将关闭窗口行为改为“退出软件”。",
     "approvalTitle": "zycode 正在等待你的审批",
-    "approvalBody": "等待审批的操作：%{tool}"
+    "approvalBody": "等待审批的操作：%{tool}",
+    "questionTitle": "zycode 有问题要问你",
+    "questionBody": "智能体正在等待你的回答。"
   }
 }

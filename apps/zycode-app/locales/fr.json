@@ -5,7 +5,8 @@
     "brand": "zycode",
     "trayOnline": "zycode — Démon en ligne (PID %{pid})",
     "trayOffline": "zycode — Démon hors ligne",
-    "trayApprovals": "zycode — %{count} approbation(s) en attente"
+    "trayApprovals": "zycode — %{count} approbation(s) en attente",
+    "trayWaiting": "zycode — %{count} élément(s) en attente de votre réponse"
   },
   "tabs": {
     "chat": {
@@ -142,7 +143,8 @@
     "connectDaemon": "Connecter le démon",
     "keepInTray": "Garder dans la zone de notification",
     "quit": "Quitter zycode",
-    "pendingApprovals": "Examiner les approbations en attente (%{count})"
+    "pendingApprovals": "Examiner les approbations en attente (%{count})",
+    "pendingQuestions": "Répondre aux questions de l'agent (%{count})"
   },
   "titlebar": {
     "migrateBtn": "Migrer ~/.pi-python",
@@ -1182,6 +1184,8 @@
     "trayHiddenTitle": "zycode continue dans la zone de notification",
     "trayHiddenBody": "Cliquez sur l'icône pour rouvrir la fenêtre, ou choisissez Quitter l'application dans les paramètres.",
     "approvalTitle": "zycode attend votre approbation",
-    "approvalBody": "Action en attente d'approbation : %{tool}"
+    "approvalBody": "Action en attente d'approbation : %{tool}",
+    "questionTitle": "zycode a une question pour vous",
+    "questionBody": "L'agent attend votre réponse."
   }
 }

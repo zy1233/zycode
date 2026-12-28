@@ -27,6 +27,7 @@ import {
   contextGridRows,
 } from "./src/ade/contextBreakdown";
 import { buildTrayMenu } from "./src/ade/DesktopChrome";
+import { alertTarget, pendingAlerts } from "./src/ade/pendingAlerts";
 import {
   createAdeStore,
   MINIMIZE_TO_TRAY_STORAGE_KEY,
@@ -907,6 +908,120 @@ describe("Window close behavior", () => {
       },
     });
     expect(labels()[0]).toBe("Review Pending Approvals (1)");
+  });
+
+  test("surfaces the agent's open questions in the tray menu, and opens the chat that asks", () => {
+    const store = createAdeStore();
+    let shown = 0;
+    const actions = {
+      showMainWindow: () => {
+        shown += 1;
+      },
+      hideMainWindow: () => {},
+      toggleSidebar: () => {},
+      quitApp: () => {},
+    };
+    const questionItem = () =>
+      buildTrayMenu(store, actions).find(
+        (x): x is { label: string; onSelect: () => void } =>
+          typeof x === "object" &&
+          x !== null &&
+          "label" in x &&
+          typeof x.label === "string" &&
+          x.label.startsWith("Answer the Agent's Questions"),
+      );
+    const snapshot = (sessionId: string) => ({
+      snapshot_seq: 1,
+      daemon_epoch: "epoch-1",
+      committed_messages: [],
+      in_flight_assistant: null,
+      running_tools: [],
+      pending_approvals: [],
+      pending_steers: [],
+      session_meta: {
+        session_id: sessionId,
+        cwd: "/tmp",
+        status: "busy" as const,
+        engine: "rust",
+        thinking_level: "off",
+        permission_mode: "ask",
+      },
+    });
+    const question = (sessionId: string, requestId: string, at: number) => ({
+      request_id: requestId,
+      session_id: sessionId,
+      params: {},
+      requested_at_ms: at,
+    });
+
+    expect(questionItem()).toBe(undefined);
+
+    store.snapshots.set({ s1: snapshot("s1"), s2: snapshot("s2") });
+    store.pendingQuestions.set({
+      s1: [question("s1", "q-new", 20)],
+      s2: [question("s2", "q-old", 10)],
+      // A deleted session: no snapshot, so its question counts no more.
+      gone: [question("gone", "q-gone", 1)],
+    });
+    store.activeSessionId.set("s1");
+    store.activeTab.set("settings");
+    expect(store.allPendingQuestions().map((q) => q.request_id)).toEqual(["q-old", "q-new"]);
+    expect(questionItem()?.label).toBe("Answer the Agent's Questions (2)");
+
+    // The menu item shows the window and the chat with the oldest question.
+    questionItem()!.onSelect();
+    expect(shown).toBe(1);
+    expect(store.activeTab()).toBe("chat");
+    expect(store.activeSessionId()).toBe("s2");
+
+    // A pressed notification names its question.
+    store.openPendingQuestion("q-new");
+    expect(store.activeSessionId()).toBe("s1");
+
+    store.pendingQuestions.set({});
+    expect(questionItem()).toBe(undefined);
+  });
+
+  test("notifies of approvals and questions, oldest first, without the text of a question", () => {
+    const alerts = pendingAlerts(
+      [
+        {
+          request_id: "ap-1",
+          session_id: "s1",
+          tool_name: "bash",
+          summary: "echo hi",
+          payload: {},
+          requested_at_ms: 20,
+          seq: 1,
+          options: [],
+        },
+      ],
+      [
+        {
+          request_id: "q-1",
+          session_id: "s2",
+          params: { message: "Which secret database?" },
+          requested_at_ms: 10,
+        },
+      ],
+    );
+    expect(alerts).toEqual([
+      {
+        id: "question:q-1",
+        title: "zycode has a question for you",
+        body: "The agent waits for your answer.",
+      },
+      {
+        id: "approval:ap-1",
+        title: "zycode needs your approval",
+        body: "Action waiting for approval: bash",
+      },
+    ]);
+    expect(alerts.map((alert) => alertTarget(alert.id))).toEqual([
+      { kind: "question", requestId: "q-1" },
+      { kind: "approval", requestId: "ap-1" },
+    ]);
+    expect(alertTarget("tray-hidden")).toBe(null);
   });
 
   test("defaults to Hide to System Tray in Settings, switches to Quit App, and persists across restarts", async () => {
