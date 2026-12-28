@@ -67,7 +67,7 @@ export const links = {
   design: `${repo}/blob/main/docs/DESIGN.md`,
   tuiGuide: `${repo}/blob/main/docs/TUI-AND-CODE-AGENT.md`,
   windows: `${repo}/blob/main/docs/WINDOWS.md`,
-  benchmark: `${repo}/blob/main/docs/benchmarks/FRONTIER-HARNESS-30-EVAL-REPORT.md`,
+  benchmark: `${repo}/blob/main/docs/benchmarks/HARNESS-COMPARE-2026-12-28.md`,
   acp: 'https://agentclientprotocol.com',
   pi: 'https://github.com/earendil-works/pi',
   grokBuild: 'https://github.com/xai-org/grok-build',
@@ -170,3 +170,13 @@ async def main():
 
 asyncio.run(main())`,
 } as const;
+
+/**
+ * The results in the section "Evidence". They must be equal to the table in
+ * docs/benchmarks/HARNESS-COMPARE-2026-12-28.md and in the README.
+ */
+export const benchmarkResults = [
+  { name: 'zycode', version: '1.10.0', passed: '83 / 96', rate: '86.5%', cost: '$0.0130' },
+  { name: 'pi', version: '1.12.0', passed: '90 / 96', rate: '93.8%', cost: '$0.0143' },
+  { name: 'MiniMax Code', version: '0.9.2', passed: '81 / 96', rate: '84.4%', cost: '$0.0126' },
+] as const;
