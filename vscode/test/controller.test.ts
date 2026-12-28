@@ -578,6 +578,27 @@ describe("chat", () => {
     expect(host.log.lines.some((l) => l.startsWith("error The agent exited"))).toBe(true);
   });
 
+  it("writes to the log how each start ended, and that a restart was asked for", async () => {
+    const { controller, host } = setup();
+    await controller.start();
+    expect(host.log.lines.at(-1)).toBe("info chat ready (pi-agent-cli 0.8.0)");
+    await controller.restart(true);
+    expect(host.log.lines.filter((l) => l.startsWith("info stopping the agent (pid "))).toHaveLength(1);
+
+    restoreEnv = withEnv({ FAKE_AUTH_MARKER: path.join(tempDir(dirs, "marker-"), "none"), FAKE_AUTH_MESSAGE: "BOOM" });
+    const noModel = setup();
+    await noModel.controller.start();
+    expect(noModel.controller.currentStatus).toBe("needs-setup");
+    expect(noModel.host.log.lines.some((l) => l.startsWith("info agent ready: "))).toBe(true);
+
+    restoreEnv();
+    restoreEnv = withEnv({ FAKE_AGENT_NAME: "something-else" });
+    const failed = setup();
+    await failed.controller.start();
+    expect(failed.controller.currentStatus).toBe("error");
+    expect(failed.host.log.lines).toContain(`error ${failed.controller.stateMessage().detail}`);
+  });
+
   it("starts again after a crash, with an empty chat only on request", async () => {
     const { controller, messages } = setup();
     await controller.start();

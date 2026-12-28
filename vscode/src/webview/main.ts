@@ -3123,11 +3123,22 @@ transcript.addEventListener("click", (event) => {
   handleMarkdownContainerClick(event);
 });
 
+/**
+ * Whether a message comes from a frame inside this page. VS Code deletes `window.parent` in the page
+ * of a webview, so this cannot ask "is it my parent": it goes up from the sender. `parent` of a
+ * frame that is gone is `null`, and such a frame was inside.
+ */
+function isFromInside(source: MessageEventSource): boolean {
+  let at = source as Window | null;
+  while (at && at !== window && at.parent !== at) at = at.parent;
+  return at === window || at === null;
+}
+
 window.addEventListener("message", (event: MessageEvent<unknown>) => {
   // VS Code posts from the page around this one. The page of an MCP server is two frames down and
   // can post here too: it must not pass for the extension.
   const { source } = event;
-  if (source === null || source === window || source === window.parent) onHostMessage(event.data as HostMessage);
+  if (source === null || source === window || !isFromInside(source)) onHostMessage(event.data as HostMessage);
   else onFrameMessage(event);
 });
 const restored = loadPersistedState();

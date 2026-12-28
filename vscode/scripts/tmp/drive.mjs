@@ -15,13 +15,13 @@ const model = `[model]\nprovider = "openai"\nid = "m"\nbase_url = "http://127.0.
 mkdirSync("C:\\shots", { recursive: true });
 const walk = (d) => readdirSync(d).flatMap((f) => { const p = path.join(d, f); return statSync(p).isDirectory() ? walk(p) : [p]; });
 let port = 9300;
-for (const [name, engine, toml, ext = "C:\\ext"] of [["python", "python", model], ["rust", "rust", model], ["old130", "python", model, "C:\\ext130"]]) {
+for (const [name, engine, toml, ext = "C:\\ext"] of [["fixed", "python", model, "C:\\extfix"], ["fixedrust", "rust", model, "C:\\extfix"], ["broken", "python", model]]) {
   const root = `C:\\t-${name}`, home = `${root}\\home`, ud = `${root}\\ud`, proj = `${root}\\proj`;
   for (const d of [home, `${ud}\\User`, proj]) mkdirSync(d, { recursive: true });
   if (toml) writeFileSync(`${home}\\agent.toml`, toml);
   writeFileSync(`${ud}\\User\\settings.json`, JSON.stringify({ "zycode.agentsWindow.enabled": true, "zycode.engine": engine, "security.workspace.trust.enabled": false, "workbench.startupEditor": "none", "chat.disableAIFeatures": true, "update.mode": "none", "extensions.autoUpdate": false }));
   port++;
-  const child = spawn("C:\\vsc\\Code.exe", [`--remote-debugging-port=${port}`, `--user-data-dir=${ud}`, `--extensions-dir=${ext}`, "--disable-workspace-trust", "--skip-welcome", "--skip-release-notes", "--disable-gpu", proj], { env: { ...process.env, ZYCODE_HOME: home, PI_HOME: home, K: "x" }, stdio: "ignore" });
+  spawn("C:\\vsc\\Code.exe", [`--remote-debugging-port=${port}`, `--user-data-dir=${ud}`, `--extensions-dir=${ext}`, "--disable-workspace-trust", "--skip-welcome", "--skip-release-notes", "--disable-gpu", proj], { env: { ...process.env, ZYCODE_HOME: home, PI_HOME: home, K: "x" }, stdio: "ignore" });
   try {
     let browser; for (let i = 0; i < 40 && !browser; i++) { await sleep(1000); browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`).catch(() => undefined); }
     let page; for (let i = 0; i < 30 && !page; i++) { page = browser.contexts().flatMap((c) => c.pages()).find((p) => p.url().includes("workbench")); await sleep(500); }
@@ -31,7 +31,7 @@ for (const [name, engine, toml, ext = "C:\\ext"] of [["python", "python", model]
     const cmd = async (text) => { await page.keyboard.press("F1"); await sleep(800); await page.keyboard.type(text); await sleep(1500); await page.keyboard.press("Enter"); };
     await cmd("zycode: Open chat"); await sleep(12000);
     await page.screenshot({ path: `C:\\shots\\${name}-1.png` });
-    const dump = async () => { for (const f of page.frames()) { const t = await f.evaluate(() => { const r = document.getElementById("root"); return r ? `parent=${typeof window.parent} status=${r.innerText}` : undefined; }).catch(() => undefined); if (t) console.log(`[${name} view] ${JSON.stringify(t.slice(0, 1500))}`); } };
+    const dump = async () => { for (const f of page.frames()) { const t = await f.evaluate(() => { const r = document.getElementById("root"); return r ? `parent=${String(window.parent)} own=${Object.hasOwn(window, 'parent')} same=${window.parent === window} origin=${location.origin} status=${r.innerText}` : undefined; }).catch(() => undefined); if (t) console.log(`[${name} view] ${JSON.stringify(t.slice(0, 1500))}`); } };
     await dump();
     await page.keyboard.type("hello"); await page.keyboard.press("Enter"); await sleep(6000);
     await page.screenshot({ path: `C:\\shots\\${name}-2.png` }); await dump();
