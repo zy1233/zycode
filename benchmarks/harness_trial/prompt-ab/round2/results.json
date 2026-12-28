@@ -708,7 +708,69 @@
    "tool_calls": 21,
    "signs": [],
    "whole_seconds": 122.4
+  },
+  {
+   "run": "large-scale-text-editing--new--20261228-130851",
+   "task": "large-scale-text-editing",
+   "program": "new",
+   "version": "new",
+   "counted": true,
+   "passed": true,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 696.6,
+   "setup_seconds": 0.7,
+   "requests": 31,
+   "tries": 31,
+   "input": 763558,
+   "cached": 725388,
+   "output": 48069,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.020947,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 763558,
+    "cached": 725388,
+    "output": 48069
+   },
+   "tool_calls": 31,
+   "signs": [],
+   "whole_seconds": 757.0
+  },
+  {
+   "run": "large-scale-text-editing--old--20261228-132128",
+   "task": "large-scale-text-editing",
+   "program": "old",
+   "version": "old",
+   "counted": true,
+   "passed": true,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 434.7,
+   "setup_seconds": 0.6,
+   "requests": 23,
+   "tries": 23,
+   "input": 284963,
+   "cached": 264684,
+   "output": 30528,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.012634,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 284963,
+    "cached": 264684,
+    "output": 30528
+   },
+   "tool_calls": 22,
+   "signs": [],
+   "whole_seconds": 514.5
   }
  ],
- "spent": 0.143249
+ "spent": 0.176829
 }
