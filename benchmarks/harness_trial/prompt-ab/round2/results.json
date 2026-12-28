@@ -770,7 +770,69 @@
    "tool_calls": 22,
    "signs": [],
    "whole_seconds": 514.5
+  },
+  {
+   "run": "log-summary-date-ranges--new--20261228-133005",
+   "task": "log-summary-date-ranges",
+   "program": "new",
+   "version": "new",
+   "counted": true,
+   "passed": true,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 24.1,
+   "setup_seconds": 0.8,
+   "requests": 10,
+   "tries": 10,
+   "input": 91894,
+   "cached": 81800,
+   "output": 3967,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.002259,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 91894,
+    "cached": 81800,
+    "output": 3967
+   },
+   "tool_calls": 9,
+   "signs": [],
+   "whole_seconds": 51.5
+  },
+  {
+   "run": "log-summary-date-ranges--old--20261228-133056",
+   "task": "log-summary-date-ranges",
+   "program": "old",
+   "version": "old",
+   "counted": true,
+   "passed": true,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 15.0,
+   "setup_seconds": 0.8,
+   "requests": 6,
+   "tries": 6,
+   "input": 52831,
+   "cached": 43960,
+   "output": 3606,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.001971,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 52831,
+    "cached": 43960,
+    "output": 3606
+   },
+   "tool_calls": 6,
+   "signs": [],
+   "whole_seconds": 39.7
   }
  ],
- "spent": 0.176829
+ "spent": 0.181059
 }

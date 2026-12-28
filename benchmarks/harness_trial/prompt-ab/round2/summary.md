@@ -56,10 +56,10 @@ A check of the chain with one attempt for each task. It does not compare the pro
 
 | Program | Counted | Passed | Requests | Input | Cached | Output | Requests without a token count | Own input count | Cost, $ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| new | 10 | 9 | 216 | 4,460,320 | 95% | 187,906 | 0 | 4,460,320 | 0.0903 |
-| old | 10 | 10 | 192 | 3,979,043 | 95% | 182,919 | 0 | 3,979,043 | 0.0863 |
+| new | 11 | 10 | 226 | 4,552,214 | 95% | 191,873 | 0 | 4,552,214 | 0.0926 |
+| old | 11 | 11 | 198 | 4,031,874 | 95% | 186,525 | 0 | 4,031,874 | 0.0883 |
 
-Spent in all: $0.1768 of $1, with the checks and the runs that do not count.
+Spent in all: $0.1811 of $1, with the checks and the runs that do not count.
 
 | Task | Program | Counted | Pass | Requests | Failed | Input | Output | Cost, $ | Time, s | Note |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -83,6 +83,8 @@ Spent in all: $0.1768 of $1, with the checks and the runs that do not count.
 | kv-store-grpc | old | yes | True | 23 | 0 | 169,989 | 22,384 | 0.0089 | 101.8 |  |
 | large-scale-text-editing | new | yes | True | 31 | 0 | 763,558 | 48,069 | 0.0209 | 696.6 |  |
 | large-scale-text-editing | old | yes | True | 23 | 0 | 284,963 | 30,528 | 0.0126 | 434.7 |  |
+| log-summary-date-ranges | new | yes | True | 10 | 0 | 91,894 | 3,967 | 0.0023 | 24.1 |  |
+| log-summary-date-ranges | old | yes | True | 6 | 0 | 52,831 | 3,606 | 0.0020 | 15.0 |  |
 
 To look at, before a pass counts (a mark is no verdict):
 
