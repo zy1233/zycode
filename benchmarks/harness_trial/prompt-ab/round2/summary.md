@@ -56,10 +56,10 @@ A check of the chain with one attempt for each task. It does not compare the pro
 
 | Program | Counted | Passed | Requests | Input | Cached | Output | Requests without a token count | Own input count | Cost, $ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| new | 13 | 12 | 259 | 5,419,613 | 94% | 256,793 | 0 | 5,419,613 | 0.1220 |
-| old | 13 | 13 | 280 | 8,493,469 | 96% | 325,750 | 0 | 8,493,469 | 0.1538 |
+| new | 14 | 13 | 272 | 5,486,147 | 94% | 283,860 | 0 | 5,486,147 | 0.1321 |
+| old | 14 | 14 | 302 | 8,710,644 | 96% | 389,133 | 0 | 8,710,644 | 0.1775 |
 
-Spent in all: $0.2760 of $1, with the checks and the runs that do not count.
+Spent in all: $0.3098 of $1, with the checks and the runs that do not count.
 
 | Task | Program | Counted | Pass | Requests | Failed | Input | Output | Cost, $ | Time, s | Note |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -89,6 +89,8 @@ Spent in all: $0.2760 of $1, with the checks and the runs that do not count.
 | model-extraction-relu-logits | old | yes | True | 75 | 0 | 4,403,777 | 123,824 | 0.0593 | 900.0 | AgentTimeoutError |
 | nginx-request-logging | new | yes | True | 7 | 0 | 48,860 | 7,284 | 0.0032 | 30.7 |  |
 | nginx-request-logging | old | yes | True | 7 | 0 | 57,818 | 15,401 | 0.0062 | 60.7 |  |
+| polyglot-c-py | new | yes | True | 13 | 0 | 66,534 | 27,067 | 0.0100 | 117.0 |  |
+| polyglot-c-py | old | yes | True | 22 | 0 | 217,175 | 63,383 | 0.0237 | 261.1 |  |
 
 To look at, before a pass counts (a mark is no verdict):
 

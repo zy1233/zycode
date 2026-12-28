@@ -956,7 +956,69 @@
    "tool_calls": 6,
    "signs": [],
    "whole_seconds": 83.6
+  },
+  {
+   "run": "polyglot-c-py--new--20261228-135625",
+   "task": "polyglot-c-py",
+   "program": "new",
+   "version": "new",
+   "counted": true,
+   "passed": true,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 117.0,
+   "setup_seconds": 0.6,
+   "requests": 13,
+   "tries": 13,
+   "input": 66534,
+   "cached": 60132,
+   "output": 27067,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.010042,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 66534,
+    "cached": 60132,
+    "output": 27067
+   },
+   "tool_calls": 13,
+   "signs": [],
+   "whole_seconds": 141.7
+  },
+  {
+   "run": "polyglot-c-py--old--20261228-135846",
+   "task": "polyglot-c-py",
+   "program": "old",
+   "version": "old",
+   "counted": true,
+   "passed": true,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 261.1,
+   "setup_seconds": 0.6,
+   "requests": 22,
+   "tries": 22,
+   "input": 217175,
+   "cached": 200696,
+   "output": 63383,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.023739,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 217175,
+    "cached": 200696,
+    "output": 63383
+   },
+   "tool_calls": 21,
+   "signs": [],
+   "whole_seconds": 288.9
   }
  ],
- "spent": 0.275994
+ "spent": 0.309774
 }
