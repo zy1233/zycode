@@ -336,7 +336,69 @@
    "tool_calls": 7,
    "signs": [],
    "whole_seconds": 42.8
+  },
+  {
+   "run": "dna-insert--old--20261228-062053",
+   "task": "dna-insert",
+   "program": "old",
+   "version": "old",
+   "counted": true,
+   "passed": true,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 171.0,
+   "setup_seconds": 0.5,
+   "requests": 32,
+   "tries": 32,
+   "input": 770801,
+   "cached": 723328,
+   "output": 38281,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.018168,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 770801,
+    "cached": 723328,
+    "output": 38281
+   },
+   "tool_calls": 31,
+   "signs": [],
+   "whole_seconds": 193.7
+  },
+  {
+   "run": "dna-insert--new--20261228-062407",
+   "task": "dna-insert",
+   "program": "new",
+   "version": "new",
+   "counted": true,
+   "passed": true,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 114.4,
+   "setup_seconds": 0.5,
+   "requests": 17,
+   "tries": 17,
+   "input": 199736,
+   "cached": 181812,
+   "output": 25127,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.010413,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 199736,
+    "cached": 181812,
+    "output": 25127
+   },
+   "tool_calls": 16,
+   "signs": [],
+   "whole_seconds": 138.6
   }
  ],
- "spent": 0.078765
+ "spent": 0.107346
 }
