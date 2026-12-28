@@ -230,9 +230,20 @@ zycode 也可接入 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-h
 
 ## 基准评估
 
-项目在 **FrontierHarness 30**（21 道 Terminal-Bench + 9 道 DeepSWE 工业任务，覆盖 Windows 本地与 WSL2 Docker 沙箱运行时）上进行了评测，并附带与官方 Pi 的对比及评测方法局限说明。
+**zycode、pi 和 MiniMax Code：同题、同模型对比（2026-12-28）。** FrontierHarness Arena Lite 题集的 24 题，每题 4 次，用同一个模型（Muse Ember 1.1）。测试由我们自己跑。
 
-完整报告：[FRONTIER-HARNESS-30-EVAL-REPORT.md](docs/benchmarks/FRONTIER-HARNESS-30-EVAL-REPORT.md)。
+| 程序 | 通过 | 每次通过的花费 |
+| --- | ---: | ---: |
+| zycode 1.10.0（`pi-rust`） | 83 / 96（86.5%） | $0.0130 |
+| pi 1.12.0 | 90 / 96（93.8%） | $0.0143 |
+| MiniMax Code 0.9.2 | 81 / 96（84.4%） | $0.0126 |
+
+- **花费：** 没有证明 zycode 更省。每次通过的花费是 MiniMax Code 的 1.03 倍（95% 区间 0.85 到 1.24），是 pi 的 0.91 倍（0.77 到 1.11）。两个区间都包含 1。
+- **通过率：** pi 通过得最多。它比 zycode 高 7.3 个百分点（95% 区间 0.0 到 14.6），在这次测试能证明的边缘。zycode 和 MiniMax Code 分不出高低。
+
+规则、每题结果、失败原因、局限和 zycode 要看的优化点：[HARNESS-COMPARE-2026-12-28.md](docs/benchmarks/HARNESS-COMPARE-2026-12-28.md)。
+
+**早先的测试：FrontierHarness 30**（21 道 Terminal-Bench + 9 道 DeepSWE）。它用 Python 引擎，和官方 Pi 用的模型也不同，所以不能和上表比较：[FRONTIER-HARNESS-30-EVAL-REPORT.md](docs/benchmarks/FRONTIER-HARNESS-30-EVAL-REPORT.md)。
 
 ## 开发与测试
 
@@ -264,6 +275,7 @@ cd vscode && npm run check
 | [**MCP Apps**](docs/MCP-APPS.md)（英文） | 在桌面 App 和 VS Code 里显示 MCP 工具的界面（默认关闭）：开启方法、页面能做什么、限制 |
 | [**DeepSeek Harness 集成指南**](docs/DEEPSEEK-HARNESS.md) | 在 DeepSeek Harness 中运行 zycode（子智能体与社区 ACP 适配器） |
 | [Windows 使用说明](docs/WINDOWS.md) | Windows 配置、WSL2 下 TUI 构建与启动说明 |
+| [与 pi、MiniMax Code 的对比](docs/benchmarks/HARNESS-COMPARE-2026-12-28.md) | Arena 24 题、同一个模型：通过率、花费、失败原因和局限（2026-12-28） |
 | [基准评估报告](docs/benchmarks/FRONTIER-HARNESS-30-EVAL-REPORT.md) | FrontierHarness 30 任务评测与 Pi 对比 |
 | [架构与设计规格](docs/DESIGN.md) | 项目整体架构；各阶段规格见 `docs/specs/`，审计记录见 `docs/AUDIT/` |
 | [AGENTS.md](AGENTS.md) | 项目概览、模块表、命令，以及检查抓不到的规则（其余规则是 `scripts/tests/test_repo_policy.py` 中的测试） |

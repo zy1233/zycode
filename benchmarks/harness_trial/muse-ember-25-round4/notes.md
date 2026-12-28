@@ -24,7 +24,7 @@
 | pytorch-model-cli | zycode | 900 秒超时，预测值不符 |
 | pytorch-model-cli | pi | 预测值不符 |
 | video-processing | zycode | 起跳帧 241，要求 219 到 223 |
-| kv-store-grpc | mcode | `SetValRequest` 的字段写成 `val`（四轮里第三次） |
+| kv-store-grpc | mcode | `SetValRequest` 的字段写成 `val`（四轮每次都这样，见各轮 `results.json`） |
 | rstan-to-pystan | mcode | 没有写出 `/app/alpha_est.csv` |
 
 zycode 本轮有三次 900 秒超时（chess-best-move、pytorch-model-cli、tune-mjcf），其中 chess-best-move
@@ -43,7 +43,7 @@ zycode 本轮有三次 900 秒超时（chess-best-move、pytorch-model-cli、tun
 
 - 与前三轮相同：4 核、15 GB 内存，`--parallel 1`，模型 `meta/muse-ember-1.1`，只用 Meta。
 - 最慢的几次：caffe-cifar-10 zycode 2334 秒、caffe-cifar-10 pi 1088 秒，以及 zycode 的三次 900 秒超时。
-- 第 2 到第 4 轮合计花费 $2.5736，在用户定的 $5 以内。
+- 第 2 到第 4 轮合计花费 $2.5736。
 - 原始记录没有提交。
 
-四轮合起来的结果见 `../muse-ember-25-summary.md`。
+四轮合起来的结果见 `docs/benchmarks/HARNESS-COMPARE-2026-12-28.md`。

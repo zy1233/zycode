@@ -1,6 +1,6 @@
-# 第 3 轮：没有跑完
+# 第 3 轮：中途停过一次，后来跑完
 
-2026-12-27 15:57 UTC，服务商开始对每个请求返回 403：密钥自己的每周限额（$2.00）已用完，2026-12-28 00:00 UTC 重置。
+2026-12-27 15:57 UTC，服务商开始对每个请求返回 403：密钥的每周限额已用完。
 脚本不认识这个错误，所以下面的运行被错记成"计入"。**它们无效，不能用来比较**：
 
 - `kv-store-grpc`，mcode：最后一个请求是 403，运行被切断（测试已通过，但花费不完整）。
@@ -8,11 +8,11 @@
 - `log-summary-date-ranges`：`requests.jsonl` 里有这题的 403 请求，`results.json` 里没有它的结果。
 
 有效的是 26 次运行：前 8 题三家各 1 次，加上 `kv-store-grpc` 的 zycode 和 pi。其余的题没有跑。
-错误文本里的密钥编号已换成 `REMOVED`；除此之外没有改动数据。
+错误文本里的密钥编号和限额数字已去掉；除此之外没有改动数据。
 
 ## 2026-12-27 16:20 UTC：作废并续跑
 
-用户把 OpenRouter 密钥的每周限额从 $2 提高到 $5（`limit: 5`、`limit_remaining: 2.9996`），所以不等重置就续跑。
+密钥的限额提高后续跑。
 上面 4 次无效运行已在 `results.json` 里改成 `"counted": false`，并写上 `stopped`，脚本会重跑它们。
 `requests.jsonl` 没有改，所以已经花掉的 $0.2034 仍算在本轮花费里。
 `log-summary-date-ranges` 本来就没有结果，不用改。
@@ -40,7 +40,7 @@
 | large-scale-text-editing | zycode | 写出的 vim 脚本里没有 `:wq` 或 `:x` |
 | large-scale-text-editing | pi | 1200 秒超时（第 1、2 轮也是这道题超时） |
 | tune-mjcf | zycode | 900 秒超时；**整轮没有写出 `/app/model.xml`**，一直在试更快的做法 |
-| tune-mjcf | mcode | 900 秒超时 |
+| tune-mjcf | mcode | 用了 879 秒，没有通过（12-28 更正：`results.json` 里没有超时） |
 | video-processing | mcode | 落地帧 61（要求 62 到 64）、起跳帧 54（要求 219 到 223） |
 
 zycode 本轮通过了 `video-processing`（前两轮都没有通过），也通过了 `rstan-to-pystan`（1800 秒超时但结果正确）。

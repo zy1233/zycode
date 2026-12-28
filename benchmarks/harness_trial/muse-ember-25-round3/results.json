@@ -953,7 +953,7 @@
    "counted": false,
    "passed": false,
    "error": "NonZeroAgentExitCodeError",
-   "error_text": "Command failed (exit 1): bash /opt/zycode/drive.sh /opt/zycode/pi-rust /logs/agent/zycode /tmp/zycode-prompt.json /logs/agent stdout: zycode: the model failed HTTP 403: {\\\"error\\\": {\\\"message\\\": \\\"{\\\\\\\"error\\\\\\\":{\\\\\\\"message\\\\\\\":\\\\\\\"Key limit exceeded (weekly limit). Manage it using https://openrouter.ai/workspaces/default/keys/REMOVED $2.00",
+   "error_text": "Command failed (exit 1): bash /opt/zycode/drive.sh /opt/zycode/pi-rust /logs/agent/zycode /tmp/zycode-prompt.json /logs/agent stdout: zycode: the model failed HTTP 403: {\\\"error\\\": {\\\"message\\\": \\\"{\\\\\\\"error\\\\\\\":{\\\\\\\"message\\\\\\\":\\\\\\\"Key limit exceeded (weekly limit). Manage it using https://openrouter.ai/workspaces/default/keys/REMOVED",
    "stopped": "the provider refused the key (403): weekly limit",
    "agent_seconds": 0.6,
    "setup_seconds": 9.5,

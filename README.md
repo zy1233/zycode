@@ -228,9 +228,20 @@ zycode can also run inside [DeepSeek Harness](https://github.com/deepseek-ai/dee
 
 ## Benchmark
 
-Evaluated on **FrontierHarness 30** (21 Terminal-Bench + 9 DeepSWE tasks across Windows local and WSL2 Docker sandbox runtimes), including a side-by-side comparison with official Pi and documented methodology caveats.
+**zycode, pi and MiniMax Code: same tasks, same model (2026-12-28).** 24 tasks of the FrontierHarness Arena Lite set, 4 attempts for each, with one model (Muse Ember 1.1). We ran the test ourselves.
 
-Full report: [FRONTIER-HARNESS-30-EVAL-REPORT.md](docs/benchmarks/FRONTIER-HARNESS-30-EVAL-REPORT.md).
+| Program | Passed | Cost for each pass |
+| --- | ---: | ---: |
+| zycode 1.10.0 (`pi-rust`) | 83 / 96 (86.5%) | $0.0130 |
+| pi 1.12.0 | 90 / 96 (93.8%) | $0.0143 |
+| MiniMax Code 0.9.2 | 81 / 96 (84.4%) | $0.0126 |
+
+- **Cost:** the test does not show that zycode is cheaper. The cost for each pass is 1.03 times that of MiniMax Code (95% interval 0.85 to 1.24) and 0.91 times that of pi (0.77 to 1.11). Both intervals include 1.
+- **Pass rate:** pi passed most often. Its lead over zycode is 7.3 points (95% interval 0.0 to 14.6), at the edge of what this test can show. zycode and MiniMax Code cannot be told apart.
+
+Rules, the result of each task, failures, limits and what we will look at in zycode: [HARNESS-COMPARE-2026-12-28.md](docs/benchmarks/HARNESS-COMPARE-2026-12-28.md) (in Chinese).
+
+**Earlier test: FrontierHarness 30** (21 Terminal-Bench + 9 DeepSWE tasks), with the Python engine and another model than official Pi, so the numbers cannot be compared with the table above: [FRONTIER-HARNESS-30-EVAL-REPORT.md](docs/benchmarks/FRONTIER-HARNESS-30-EVAL-REPORT.md).
 
 ## Development & Testing
 
@@ -262,6 +273,7 @@ For real-LLM regression tests, the weekly provider matrix, and smoke scripts, se
 | [**MCP Apps**](docs/MCP-APPS.md) | The pages of MCP tools in the desktop app and in VS Code (off by default): how to turn them on, what a page can do, limits |
 | [**DeepSeek Harness guide**](docs/DEEPSEEK-HARNESS.md) | Running zycode in DeepSeek Harness (subagent and community ACP adapter) |
 | [Windows notes](docs/WINDOWS.md) | Windows setup, WSL2 TUI build, spawn/config notes |
+| [Comparison with pi and MiniMax Code](docs/benchmarks/HARNESS-COMPARE-2026-12-28.md) | 24 Arena tasks, same model: pass rate, cost, failures, limits (2026-12-28) |
 | [Benchmark report](docs/benchmarks/FRONTIER-HARNESS-30-EVAL-REPORT.md) | FrontierHarness 30-task evaluation & Pi comparison |
 | [Architecture & specs](docs/DESIGN.md) | Project-wide architecture; detailed phase specs in `docs/specs/` and audits in `docs/AUDIT/` |
 | [AGENTS.md](AGENTS.md) | Project overview, module map, commands, and the rules that no check catches (the others are tests in `scripts/tests/test_repo_policy.py`) |
