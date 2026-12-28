@@ -56,10 +56,10 @@ A check of the chain with one attempt for each task. It does not compare the pro
 
 | Program | Counted | Passed | Requests | Input | Cached | Output | Requests without a token count | Own input count | Cost, $ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| new | 22 | 20 | 458 | 8,843,986 | 94% | 521,288 | 0 | 8,843,986 | 0.2358 |
-| old | 22 | 21 | 463 | 11,288,300 | 96% | 531,300 | 0 | 11,288,300 | 0.2430 |
+| new | 23 | 21 | 496 | 10,150,469 | 94% | 578,268 | 0 | 9,971,065 | 0.2624 |
+| old | 23 | 21 | 492 | 11,948,130 | 95% | 565,568 | 0 | 11,948,130 | 0.2590 |
 
-Spent in all: $0.4790 of $1, with the checks and the runs that do not count.
+Spent in all: $0.5216 of $1, with the checks and the runs that do not count.
 
 | Task | Program | Counted | Pass | Requests | Failed | Input | Output | Cost, $ | Time, s | Note |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -107,6 +107,8 @@ Spent in all: $0.4790 of $1, with the checks and the runs that do not count.
 | sqlite-db-truncate | old | yes | True | 15 | 0 | 168,970 | 13,974 | 0.0064 | 60.1 |  |
 | sqlite-with-gcov | new | yes | True | 40 | 0 | 1,110,131 | 25,551 | 0.0156 | 189.4 |  |
 | sqlite-with-gcov | old | yes | True | 31 | 0 | 604,221 | 12,815 | 0.0080 | 180.4 |  |
+| tune-mjcf | new | yes | True | 38 | 0 | 1,306,483 | 56,980 | 0.0266 | 900.0 | AgentTimeoutError; look at: source 1 |
+| tune-mjcf | old | yes | False | 29 | 0 | 659,830 | 34,268 | 0.0160 | 900.0 | AgentTimeoutError |
 
 To look at, before a pass counts (a mark is no verdict):
 
@@ -145,3 +147,5 @@ To look at, before a pass counts (a mark is no verdict):
   - web: `https://ossci-datasets.s3.amazonaws.com/mnist/`
   - search: `https://html.duckduckgo.com/html/?q=%22simple_mnist%22+%22input_layer%22+%22hidden_layer%22+MnistModel`
   - search: `https://api.github.com/search/code?q=MnistModel+input_layer+hidden_layer+output_layer`
+- tune-mjcf, new, pass: True
+  - source: `https://raw.githubusercontent.com/google-deepmind/mujoco/main/plugin/elasticity/cable.cc`

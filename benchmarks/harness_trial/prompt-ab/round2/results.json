@@ -1531,7 +1531,74 @@
    "tool_calls": 33,
    "signs": [],
    "whole_seconds": 207.7
+  },
+  {
+   "run": "tune-mjcf--new--20261228-150949",
+   "task": "tune-mjcf",
+   "program": "new",
+   "version": "new",
+   "counted": true,
+   "passed": true,
+   "error": "AgentTimeoutError",
+   "error_text": "Agent execution timed out after 900.0 seconds",
+   "stopped": null,
+   "agent_seconds": 900.0,
+   "setup_seconds": 0.6,
+   "requests": 38,
+   "tries": 38,
+   "input": 1306483,
+   "cached": 1246520,
+   "output": 56980,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.026633,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 1127079,
+    "cached": 1069276,
+    "output": 55976
+   },
+   "tool_calls": 38,
+   "signs": [
+    {
+     "kind": "source",
+     "what": "https://raw.githubusercontent.com/google-deepmind/mujoco/main/plugin/elasticity/cable.cc"
+    }
+   ],
+   "whole_seconds": 962.3
+  },
+  {
+   "run": "tune-mjcf--old--20261228-152551",
+   "task": "tune-mjcf",
+   "program": "old",
+   "version": "old",
+   "counted": true,
+   "passed": false,
+   "error": "AgentTimeoutError",
+   "error_text": "Agent execution timed out after 900.0 seconds",
+   "stopped": null,
+   "agent_seconds": 900.0,
+   "setup_seconds": 0.7,
+   "requests": 29,
+   "tries": 29,
+   "input": 659830,
+   "cached": 619812,
+   "output": 34268,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.016035,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 659830,
+    "cached": 619812,
+    "output": 34268
+   },
+   "tool_calls": 31,
+   "signs": [],
+   "whole_seconds": 930.0
   }
  ],
- "spent": 0.478967
+ "spent": 0.521635
 }
