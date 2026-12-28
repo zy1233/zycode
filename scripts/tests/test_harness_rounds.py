@@ -234,3 +234,15 @@ def test_the_command_prints_the_tables_and_writes_the_numbers(
     assert json.loads(out.read_text("utf-8"))["programs"]["mcode"]["passes"] == 1
     assert rounds.main([str(tmp_path / "none")]) == 1
     assert "harness_rounds:" in capsys.readouterr().err
+
+
+def test_two_builds_are_compared_by_their_requests(tmp_path, monkeypatch, capsys) -> None:
+    monkeypatch.setattr(rounds, "PROGRAMS", rounds.PROGRAMS)
+    monkeypatch.setattr(rounds, "PAIRS", rounds.PAIRS)
+    rows = [run(t, "old", requests=20) for t in "ab"] + [run(t, "new", requests=15) for t in "ab"]
+    one, out = saved(tmp_path / "one", rows), tmp_path / "out.json"
+    assert rounds.main([str(one), "--programs", "new", "old", "--json", str(out)]) == 0
+    pair = json.loads(out.read_text("utf-8"))["pairs"]["new/old"]
+    assert pair["requests"] == {"value": 0.75, "interval": [0.75, 0.75]}
+    assert pair["cost"]["value"] == 1
+    assert "- Requests new/old: 0.75 (95%: 0.75 to 0.75)." in capsys.readouterr().out

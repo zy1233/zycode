@@ -5,6 +5,7 @@ Docker, Harbor and the provider are not used here.
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import json
 import sys
@@ -295,3 +296,23 @@ def test_the_summary_leaves_out_what_does_not_count(mod, tmp_path):
     text = mod.summary({"facts": {}, "runs": [good, bad]})
     assert "| pi | 1 | 1 | 1 | 100 | 50% | 5 | 0 | 90 | 0.0000 |" in text
     assert text.count("| a | pi |") == 2
+
+
+def test_local_builds_take_the_place_of_the_programs(mod, tmp_path, capsys):
+    files = [tmp_path / name for name in ("a", "b")]
+    for file in files:
+        file.write_text(file.name, encoding="utf-8")
+    chosen = mod.local_builds([f"old={files[0]}", f"new={files[1]}"])
+    assert list(chosen) == ["old", "new"]
+    for wrong in (["old=/no/file"], [f"old={files[0]}"], [f"old={files[0]}", f"old={files[1]}"]):
+        with pytest.raises(mod.Problem):
+            mod.local_builds(wrong)
+    mod.PROGRAMS.clear()
+    mod.PROGRAMS.update(chosen)
+    argv = _command(mod, "new", tmp_path)
+    assert f"program={files[1]}" in argv
+    assert f"sha256={hashlib.sha256(b'b').hexdigest()}" in argv
+    assert argv[argv.index("--agent") + 1] == "arena_zycode_agent:CustomAgent"
+    assert mod.missing({"runs": []}, ["t"]) == [("t", ["old", "new"])]
+    assert mod.main(["check", "--model", "m", "--build", "old=/no/file"]) == 1
+    assert "PROBLEM: --build needs" in capsys.readouterr().out
