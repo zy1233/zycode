@@ -56,10 +56,10 @@ A check of the chain with one attempt for each task. It does not compare the pro
 
 | Program | Counted | Passed | Requests | Input | Cached | Output | Requests without a token count | Own input count | Cost, $ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| old | 16 | 15 | 319 | 7,522,051 | 96% | 413,957 | 0 | 7,522,051 | 0.1829 |
-| new | 16 | 14 | 257 | 5,818,538 | 95% | 295,171 | 0 | 5,818,538 | 0.1343 |
+| old | 17 | 16 | 335 | 7,645,903 | 95% | 422,829 | 0 | 7,645,903 | 0.1870 |
+| new | 17 | 15 | 268 | 5,904,837 | 95% | 300,001 | 0 | 5,904,837 | 0.1370 |
 
-Spent in all: $0.3251 of $1, with the checks and the runs that do not count.
+Spent in all: $0.3318 of $1, with the checks and the runs that do not count.
 
 | Task | Program | Counted | Pass | Requests | Failed | Input | Output | Cost, $ | Time, s | Note |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -95,6 +95,8 @@ Spent in all: $0.3251 of $1, with the checks and the runs that do not count.
 | portfolio-optimization | new | yes | True | 40 | 0 | 1,006,163 | 56,087 | 0.0246 | 617.6 |  |
 | prove-plus-comm | old | yes | True | 7 | 0 | 27,014 | 2,156 | 0.0010 | 16.6 |  |
 | prove-plus-comm | new | yes | True | 9 | 0 | 34,608 | 2,936 | 0.0013 | 16.0 |  |
+| pypi-server | old | yes | True | 16 | 0 | 123,852 | 8,872 | 0.0040 | 53.5 |  |
+| pypi-server | new | yes | True | 11 | 0 | 86,299 | 4,830 | 0.0027 | 45.0 |  |
 
 To look at, before a pass counts (a mark is no verdict):
 
