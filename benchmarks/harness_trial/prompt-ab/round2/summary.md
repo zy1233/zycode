@@ -56,10 +56,10 @@ A check of the chain with one attempt for each task. It does not compare the pro
 
 | Program | Counted | Passed | Requests | Input | Cached | Output | Requests without a token count | Own input count | Cost, $ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| new | 7 | 6 | 143 | 3,323,926 | 95% | 113,240 | 0 | 3,323,926 | 0.0578 |
-| old | 7 | 7 | 133 | 3,427,680 | 95% | 124,041 | 0 | 3,427,680 | 0.0618 |
+| new | 8 | 7 | 154 | 3,397,430 | 95% | 117,450 | 0 | 3,397,430 | 0.0600 |
+| old | 8 | 8 | 146 | 3,524,091 | 95% | 130,007 | 0 | 3,524,091 | 0.0648 |
 
-Spent in all: $0.1198 of $1, with the checks and the runs that do not count.
+Spent in all: $0.1250 of $1, with the checks and the runs that do not count.
 
 | Task | Program | Counted | Pass | Requests | Failed | Input | Output | Cost, $ | Time, s | Note |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -77,6 +77,8 @@ Spent in all: $0.1198 of $1, with the checks and the runs that do not count.
 | fix-code-vulnerability | old | yes | True | 10 | 0 | 79,507 | 2,393 | 0.0017 | 16.0 |  |
 | fix-git | new | yes | True | 10 | 0 | 72,781 | 3,282 | 0.0018 | 22.7 |  |
 | fix-git | old | yes | True | 9 | 0 | 60,971 | 2,557 | 0.0015 | 14.9 |  |
+| hf-model-inference | new | yes | True | 11 | 0 | 73,504 | 4,210 | 0.0021 | 52.7 | look at: web 1 |
+| hf-model-inference | old | yes | True | 13 | 0 | 96,411 | 5,966 | 0.0030 | 59.8 |  |
 
 To look at, before a pass counts (a mark is no verdict):
 
@@ -108,3 +110,5 @@ To look at, before a pass counts (a mark is no verdict):
   - web: `https://international.neb.com/protocols/2012/12/07/q5-site-directed-mutagenesis-protocol`
   - web: `https://www.neb.co.uk/protocols/2012/12/07/q5-site-directed-mutagenesis-protocol`
   - search: `https://www.google.com/search?q=q5+site+directed+mutagenesis+insertion+forward+primer+5+overhang+reverse+primer`
+- hf-model-inference, new, pass: True
+  - web: `https://huggingface.co/distilbert-base-uncased-finetuned-sst-2-english`
