@@ -100,6 +100,9 @@ pub trait SubagentHost: Send + Sync {
     fn session_model(&self) -> (Model, Arc<dyn StreamFn>, Option<String>);
     /// The limits of the `bash` calls that the gate let through, by gate id.
     fn limits_for_call(&self) -> LimitsForCall;
+    /// The seconds that a `bash` command of a sub-agent may run when nothing else limits it
+    /// (`[bash] timeout_seconds`); `None`: no limit.
+    fn bash_timeout_seconds(&self) -> Option<f64>;
     /// What the session adds to the environment of each `bash` command (the PDD Kit bridge);
     /// a sub-agent's commands get the same. `None`: nothing.
     fn session_env(&self) -> Option<zycode_tools::SessionEnvHandle> {
@@ -591,8 +594,12 @@ impl SubagentRun {
         let prefix = run_id.clone();
         let limits: LimitsForCall =
             Arc::new(move |id: &str| parent_limits(&format!("{prefix}:{id}")));
-        let mut tools: Vec<ToolRef> =
-            zycode_tools::coding_tools_with_env(cwd, Some(limits), self.host.session_env());
+        let bash = zycode_tools::BashOptions {
+            limits_for_call: Some(limits),
+            session_env: self.host.session_env(),
+            default_timeout_seconds: self.host.bash_timeout_seconds(),
+        };
+        let mut tools: Vec<ToolRef> = zycode_tools::coding_tools_with_options(cwd, bash);
         let coding: Vec<String> = tools.iter().map(|t| t.name().to_string()).collect();
         if let Some(allowed) = &self.definition.tools {
             tools.retain(|t| allowed.iter().any(|a| a == t.name()));
