@@ -52,11 +52,11 @@ A check of the chain with one attempt for each task. It does not compare the pro
 
 | Program | Counted | Passed | Requests | Input | Cached | Output | Requests without a token count | Own input count | Cost, $ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| zycode | 23 | 19 | 537 | 15,816,952 | 96% | 535,136 | 0 | 15,350,649 | 0.2637 |
-| pi | 23 | 22 | 580 | 21,551,295 | 95% | 529,908 | 0 | 21,551,295 | 0.3001 |
-| mcode | 23 | 21 | 373 | 11,454,528 | 95% | 439,675 | 0 | not known | 0.2165 |
+| zycode | 24 | 19 | 583 | 18,735,227 | 96% | 577,466 | 0 | 18,268,924 | 0.2909 |
+| pi | 24 | 23 | 636 | 26,196,050 | 95% | 594,449 | 0 | 26,196,050 | 0.3428 |
+| mcode | 24 | 22 | 404 | 13,096,402 | 95% | 472,785 | 0 | not known | 0.2363 |
 
-Spent in all: $0.7804 of $3.29, with the checks and the runs that do not count.
+Spent in all: $0.8702 of $3.29, with the checks and the runs that do not count.
 
 | Task | Program | Counted | Pass | Requests | Failed | Input | Output | Cost, $ | Time, s | Note |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -129,6 +129,9 @@ Spent in all: $0.7804 of $3.29, with the checks and the runs that do not count.
 | tune-mjcf | zycode | yes | True | 85 | 0 | 4,129,596 | 39,083 | 0.0285 | 900.0 | AgentTimeoutError; look at: search 1, source 7 |
 | tune-mjcf | pi | yes | True | 34 | 0 | 1,394,666 | 49,564 | 0.0254 | 710.7 |  |
 | tune-mjcf | mcode | yes | True | 39 | 0 | 1,602,262 | 33,265 | 0.0179 | 502.0 |  |
+| video-processing | zycode | yes | False | 46 | 0 | 2,918,275 | 42,330 | 0.0272 | 480.8 |  |
+| video-processing | pi | yes | True | 56 | 0 | 4,644,755 | 64,541 | 0.0427 | 380.1 |  |
+| video-processing | mcode | yes | True | 31 | 0 | 1,641,874 | 33,110 | 0.0199 | 158.7 |  |
 
 To look at, before a pass counts (a mark is no verdict):
 
