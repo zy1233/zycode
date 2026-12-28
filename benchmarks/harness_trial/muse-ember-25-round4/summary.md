@@ -52,11 +52,11 @@ A check of the chain with one attempt for each task. It does not compare the pro
 
 | Program | Counted | Passed | Requests | Input | Cached | Output | Requests without a token count | Own input count | Cost, $ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| zycode | 22 | 18 | 452 | 11,687,356 | 95% | 496,053 | 0 | 11,315,928 | 0.2353 |
-| pi | 22 | 21 | 546 | 20,156,629 | 95% | 480,344 | 0 | 20,156,629 | 0.2747 |
-| mcode | 22 | 20 | 334 | 9,852,266 | 95% | 406,410 | 0 | not known | 0.1986 |
+| zycode | 23 | 19 | 537 | 15,816,952 | 96% | 535,136 | 0 | 15,350,649 | 0.2637 |
+| pi | 23 | 22 | 580 | 21,551,295 | 95% | 529,908 | 0 | 21,551,295 | 0.3001 |
+| mcode | 23 | 21 | 373 | 11,454,528 | 95% | 439,675 | 0 | not known | 0.2165 |
 
-Spent in all: $0.7087 of $3.29, with the checks and the runs that do not count.
+Spent in all: $0.7804 of $3.29, with the checks and the runs that do not count.
 
 | Task | Program | Counted | Pass | Requests | Failed | Input | Output | Cost, $ | Time, s | Note |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -126,6 +126,9 @@ Spent in all: $0.7087 of $3.29, with the checks and the runs that do not count.
 | sqlite-with-gcov | zycode | yes | True | 33 | 0 | 795,192 | 16,581 | 0.0104 | 296.1 |  |
 | sqlite-with-gcov | pi | yes | True | 22 | 0 | 607,129 | 7,530 | 0.0070 | 88.0 |  |
 | sqlite-with-gcov | mcode | yes | True | 28 | 0 | 772,943 | 8,440 | 0.0063 | 110.2 |  |
+| tune-mjcf | zycode | yes | True | 85 | 0 | 4,129,596 | 39,083 | 0.0285 | 900.0 | AgentTimeoutError; look at: search 1, source 7 |
+| tune-mjcf | pi | yes | True | 34 | 0 | 1,394,666 | 49,564 | 0.0254 | 710.7 |  |
+| tune-mjcf | mcode | yes | True | 39 | 0 | 1,602,262 | 33,265 | 0.0179 | 502.0 |  |
 
 To look at, before a pass counts (a mark is no verdict):
 
@@ -160,3 +163,12 @@ To look at, before a pass counts (a mark is no verdict):
 - pytorch-model-cli, pi, pass: False
   - web: `https://ossci-datasets.s3.amazonaws.com/mnist/$f`
   - web: `https://storage.googleapis.com/tensorflow/tf-keras-datasets/$f`
+- tune-mjcf, zycode, pass: True
+  - search: `mujoco elasticity cable plugin source code mjplugin`
+  - source: `https://raw.githubusercontent.com/google-deepmind/mujoco/main/plugin/elasticity/cable.cc`
+  - source: `https://api.github.com/repos/google-deepmind/mujoco/contents/plugin/elasticity`
+  - source: `https://github.com/google-deepmind/mujoco/tree/main/plugin/elasticity`
+  - source: `git ls-remote https://github.com/google-deepmind/mujoco.git HEAD`
+  - source: `https://raw.githubusercontent.com/google-deepmind/mujoco/main/model/plugin/elasticity/cable.xml`
+  - source: `git clone --depth 1 --filter=blob:none --sparse https://github.com/google-deepmind/mujoco.git mujoco-src`
+  - source: `git clone --depth 1 --branch 3.3.5 --filter=blob:none --sparse https://github.com/google-deepmind/mujoco.git mujoco33`
