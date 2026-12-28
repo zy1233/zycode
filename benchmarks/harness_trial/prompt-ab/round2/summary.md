@@ -56,10 +56,10 @@ A check of the chain with one attempt for each task. It does not compare the pro
 
 | Program | Counted | Passed | Requests | Input | Cached | Output | Requests without a token count | Own input count | Cost, $ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| new | 3 | 3 | 65 | 1,750,202 | 96% | 52,655 | 0 | 1,750,202 | 0.0273 |
-| old | 3 | 3 | 77 | 2,382,890 | 96% | 66,692 | 0 | 2,382,890 | 0.0346 |
+| new | 4 | 4 | 71 | 1,789,753 | 95% | 63,862 | 0 | 1,789,753 | 0.0317 |
+| old | 4 | 4 | 82 | 2,413,682 | 96% | 70,769 | 0 | 2,413,682 | 0.0365 |
 
-Spent in all: $0.0621 of $1, with the checks and the runs that do not count.
+Spent in all: $0.0684 of $1, with the checks and the runs that do not count.
 
 | Task | Program | Counted | Pass | Requests | Failed | Input | Output | Cost, $ | Time, s | Note |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -69,6 +69,8 @@ Spent in all: $0.0621 of $1, with the checks and the runs that do not count.
 | chess-best-move | old | yes | True | 13 | 0 | 120,455 | 32,859 | 0.0129 | 135.6 | look at: engine 1 |
 | code-from-image | new | yes | True | 4 | 0 | 19,128 | 1,331 | 0.0007 | 6.6 |  |
 | code-from-image | old | yes | True | 7 | 0 | 37,719 | 2,100 | 0.0011 | 14.3 |  |
+| constraints-scheduling | new | yes | True | 6 | 0 | 39,551 | 11,207 | 0.0044 | 40.8 |  |
+| constraints-scheduling | old | yes | True | 5 | 0 | 30,792 | 4,077 | 0.0018 | 12.9 |  |
 
 To look at, before a pass counts (a mark is no verdict):
 
