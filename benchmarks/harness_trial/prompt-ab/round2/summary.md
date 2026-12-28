@@ -56,10 +56,10 @@ A check of the chain with one attempt for each task. It does not compare the pro
 
 | Program | Counted | Passed | Requests | Input | Cached | Output | Requests without a token count | Own input count | Cost, $ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| new | 11 | 10 | 226 | 4,552,214 | 95% | 191,873 | 0 | 4,552,214 | 0.0926 |
-| old | 11 | 11 | 198 | 4,031,874 | 95% | 186,525 | 0 | 4,031,874 | 0.0883 |
+| new | 12 | 11 | 252 | 5,370,753 | 94% | 249,509 | 0 | 5,370,753 | 0.1188 |
+| old | 12 | 12 | 273 | 8,435,651 | 96% | 310,349 | 0 | 8,435,651 | 0.1476 |
 
-Spent in all: $0.1811 of $1, with the checks and the runs that do not count.
+Spent in all: $0.2666 of $1, with the checks and the runs that do not count.
 
 | Task | Program | Counted | Pass | Requests | Failed | Input | Output | Cost, $ | Time, s | Note |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -85,6 +85,8 @@ Spent in all: $0.1811 of $1, with the checks and the runs that do not count.
 | large-scale-text-editing | old | yes | True | 23 | 0 | 284,963 | 30,528 | 0.0126 | 434.7 |  |
 | log-summary-date-ranges | new | yes | True | 10 | 0 | 91,894 | 3,967 | 0.0023 | 24.1 |  |
 | log-summary-date-ranges | old | yes | True | 6 | 0 | 52,831 | 3,606 | 0.0020 | 15.0 |  |
+| model-extraction-relu-logits | new | yes | True | 26 | 0 | 818,539 | 57,636 | 0.0262 | 361.3 |  |
+| model-extraction-relu-logits | old | yes | True | 75 | 0 | 4,403,777 | 123,824 | 0.0593 | 900.0 | AgentTimeoutError |
 
 To look at, before a pass counts (a mark is no verdict):
 
