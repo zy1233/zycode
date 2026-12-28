@@ -274,7 +274,69 @@
    "tool_calls": 3,
    "signs": [],
    "whole_seconds": 28.8
+  },
+  {
+   "run": "constraints-scheduling--old--20261228-061913",
+   "task": "constraints-scheduling",
+   "program": "old",
+   "version": "old",
+   "counted": true,
+   "passed": true,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 28.8,
+   "setup_seconds": 0.5,
+   "requests": 7,
+   "tries": 7,
+   "input": 48418,
+   "cached": 42412,
+   "output": 8615,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.00352,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 48418,
+    "cached": 42412,
+    "output": 8615
+   },
+   "tool_calls": 8,
+   "signs": [],
+   "whole_seconds": 54.9
+  },
+  {
+   "run": "constraints-scheduling--new--20261228-062008",
+   "task": "constraints-scheduling",
+   "program": "new",
+   "version": "new",
+   "counted": true,
+   "passed": true,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 17.7,
+   "setup_seconds": 0.5,
+   "requests": 5,
+   "tries": 5,
+   "input": 28577,
+   "cached": 24260,
+   "output": 5270,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.002195,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 28577,
+    "cached": 24260,
+    "output": 5270
+   },
+   "tool_calls": 7,
+   "signs": [],
+   "whole_seconds": 42.8
   }
  ],
- "spent": 0.07305
+ "spent": 0.078765
 }

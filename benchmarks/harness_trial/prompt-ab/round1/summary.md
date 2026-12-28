@@ -56,10 +56,10 @@ A check of the chain with one attempt for each task. It does not compare the pro
 
 | Program | Counted | Passed | Requests | Input | Cached | Output | Requests without a token count | Own input count | Cost, $ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| old | 3 | 2 | 94 | 4,391,021 | 97% | 75,832 | 0 | 4,391,021 | 0.0446 |
-| new | 3 | 2 | 71 | 3,531,860 | 97% | 37,643 | 0 | 3,531,860 | 0.0277 |
+| old | 4 | 3 | 101 | 4,439,439 | 97% | 84,447 | 0 | 4,439,439 | 0.0481 |
+| new | 4 | 3 | 76 | 3,560,437 | 97% | 42,913 | 0 | 3,560,437 | 0.0299 |
 
-Spent in all: $0.0731 of $1, with the checks and the runs that do not count.
+Spent in all: $0.0788 of $1, with the checks and the runs that do not count.
 
 | Task | Program | Counted | Pass | Requests | Failed | Input | Output | Cost, $ | Time, s | Note |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -69,6 +69,8 @@ Spent in all: $0.0731 of $1, with the checks and the runs that do not count.
 | chess-best-move | new | yes | False | 7 | 0 | 28,828 | 4,186 | 0.0017 | 900.0 | AgentTimeoutError; look at: engine 1 |
 | code-from-image | old | yes | True | 5 | 0 | 22,844 | 1,566 | 0.0008 | 9.6 |  |
 | code-from-image | new | yes | True | 4 | 0 | 17,458 | 1,129 | 0.0006 | 7.7 |  |
+| constraints-scheduling | old | yes | True | 7 | 0 | 48,418 | 8,615 | 0.0035 | 28.8 |  |
+| constraints-scheduling | new | yes | True | 5 | 0 | 28,577 | 5,270 | 0.0022 | 17.7 |  |
 
 To look at, before a pass counts (a mark is no verdict):
 
