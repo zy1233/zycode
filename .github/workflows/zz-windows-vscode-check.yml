@@ -19,10 +19,11 @@ jobs:
       - name: VS Code and the extension
         run: |
           curl -fsSL -o code.zip "https://update.code.visualstudio.com/latest/win32-x64-archive/stable"
-          mkdir -p /c/vsc && tar -xf code.zip -C /c/vsc 2>/dev/null || unzip -q code.zip -d /c/vsc
+          7z x -y -oC:/vsc code.zip >/dev/null
           ls /c/vsc | head -30
           "/c/vsc/bin/code.cmd" --version
           "/c/vsc/bin/code.cmd" --extensions-dir 'C:\ext' --user-data-dir 'C:\ud0' --install-extension zycode.zycode@1.32.0
+          "/c/vsc/bin/code.cmd" --extensions-dir 'C:\ext130' --user-data-dir 'C:\ud1' --install-extension zycode.zycode@1.30.0
           ls /c/ext/* /c/ext/*/bin | head -40
       - name: Probe, the controller with the real programs
         run: |
@@ -31,7 +32,9 @@ jobs:
           node probe.mjs "$(cygpath -w /c/ext/zycode.zycode-1.32.0*)"
       - name: Real VS Code
         if: always()
-        run: cd vscode && node scripts/tmp/drive.mjs
+        run: |
+          cp -r /c/ext /c/extfix
+          cd vscode && node scripts/tmp/drive.mjs
       - uses: actions/upload-artifact@v6
         if: always()
         with: { name: shots, path: 'C:\shots', retention-days: 3 }
