@@ -1469,7 +1469,69 @@
    "tool_calls": 14,
    "signs": [],
    "whole_seconds": 83.2
+  },
+  {
+   "run": "sqlite-with-gcov--new--20261228-150242",
+   "task": "sqlite-with-gcov",
+   "program": "new",
+   "version": "new",
+   "counted": true,
+   "passed": true,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 189.4,
+   "setup_seconds": 0.6,
+   "requests": 40,
+   "tries": 40,
+   "input": 1110131,
+   "cached": 1045024,
+   "output": 25551,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.01559,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 1110131,
+    "cached": 1045024,
+    "output": 25551
+   },
+   "tool_calls": 41,
+   "signs": [],
+   "whole_seconds": 217.6
+  },
+  {
+   "run": "sqlite-with-gcov--old--20261228-150619",
+   "task": "sqlite-with-gcov",
+   "program": "old",
+   "version": "old",
+   "counted": true,
+   "passed": true,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 180.4,
+   "setup_seconds": 0.6,
+   "requests": 31,
+   "tries": 31,
+   "input": 604221,
+   "cached": 569868,
+   "output": 12815,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.00803,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 604221,
+    "cached": 569868,
+    "output": 12815
+   },
+   "tool_calls": 33,
+   "signs": [],
+   "whole_seconds": 207.7
   }
  ],
- "spent": 0.455347
+ "spent": 0.478967
 }
