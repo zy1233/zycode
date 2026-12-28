@@ -351,9 +351,14 @@ describe("Phase 1 Desktop ADE E2E (real zycode-daemon over Local IPC)", () => {
         );
         expect(app.texts().some((t) => t.includes("sk-e2e-never-leak-999"))).toBe(false);
 
-        // 5. Verify tray-on-close setting toggles cleanly (defaults to Quit & Stop Daemon).
-        expect(app.texts().some((t) => t.includes("Window Close: Quit & Stop Daemon"))).toBe(true);
+        // 5. Verify tray-on-close setting defaults to Hide to Tray and toggles cleanly to Quit & Stop Daemon.
+        expect(app.texts().some((t) => t.includes("Window Close: Hide to Tray"))).toBe(true);
         await app.press("id:settings-tray-toggle-btn");
+        await app.waitUntil(
+          () => app.texts().some((t) => t.includes("Window Close: Quit & Stop Daemon")),
+          { timeout: 5000 },
+        );
+        await app.press("id:settings-close-tray");
         await app.waitUntil(
           () => app.texts().some((t) => t.includes("Window Close: Hide to Tray")),
           { timeout: 5000 },

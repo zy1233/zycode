@@ -4,7 +4,9 @@
     "subtitle": "에이전트 개발 환경",
     "brand": "zycode",
     "trayOnline": "zycode — 데몬 온라인 (PID %{pid})",
-    "trayOffline": "zycode — 데몬 오프라인"
+    "trayOffline": "zycode — 데몬 오프라인",
+    "trayApprovals": "zycode — 승인 대기 %{count}건",
+    "trayWaiting": "zycode — 응답 대기 %{count}건"
   },
   "tabs": {
     "chat": {
@@ -140,7 +142,9 @@
     "stopDaemonSafe": "데몬 안전하게 중지",
     "connectDaemon": "데몬 연결",
     "keepInTray": "창 닫기 시 트레이에 유지",
-    "quit": "zycode 종료"
+    "quit": "zycode 종료",
+    "pendingApprovals": "대기 중인 승인 보기 (%{count})",
+    "pendingQuestions": "에이전트의 질문에 답하기 (%{count})"
   },
   "titlebar": {
     "migrateBtn": "~/.pi-python 마이그레이션",
@@ -528,7 +532,9 @@
       },
       "itemOne": "개",
       "itemMany": "개"
-    }
+    },
+    "tooltipPartWithWindow": "%{heading} · %{tokens} · 창의 %{windowPct}%(사용량의 %{usedShare})",
+    "tooltipWindowOnly": "%{heading} · %{tokens} · 창의 %{windowPct}%"
   },
   "diff": {
     "refreshDiff": "차이 새로고침",
@@ -677,6 +683,14 @@
       "fr": "Français",
       "es": "Español",
       "ariaLabel": "언어: %{label}"
+    },
+    "windowClose": {
+      "title": "창 닫기 동작",
+      "description": "창 닫기 버튼을 눌렀을 때의 동작을 선택합니다. 기본값은 시스템 트레이로 숨겨 백그라운드에서 계속 실행하는 것입니다.",
+      "tray": "시스템 트레이로 숨기기",
+      "quit": "앱 종료",
+      "ariaLabel": "창 닫기 동작: %{label}",
+      "noTrayNote": "시스템 트레이 호스트가 감지되지 않았습니다(예: AppIndicator 확장이 없는 GNOME). 창을 닫으면 숨기는 대신 최소화됩니다."
     },
     "summary": {
       "title": "모델 구성 및 스킬",
@@ -1165,5 +1179,13 @@
     "copy": "복사",
     "copyAll": "모두 복사",
     "copyMarkdown": "Markdown 복사"
+  },
+  "notifications": {
+    "trayHiddenTitle": "zycode가 시스템 트레이에서 실행 중입니다",
+    "trayHiddenBody": "트레이 아이콘을 클릭해 다시 열거나 설정에서 창 닫기 동작을 '앱 종료'로 바꿀 수 있습니다.",
+    "approvalTitle": "zycode가 승인을 기다리고 있습니다",
+    "approvalBody": "승인 대기 작업: %{tool}",
+    "questionTitle": "zycode가 질문을 보냈습니다",
+    "questionBody": "에이전트가 답변을 기다리고 있습니다."
   }
 }

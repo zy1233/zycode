@@ -3,7 +3,8 @@
 
 import { host, mount, Text, View } from "nsh";
 import { Button } from "nsh/base";
-import { ToolCallCard } from "./ChatWorkspace";
+import { ContextCardBody, ToolCallCard } from "./ChatWorkspace";
+import type { ContextCardView } from "./contextBreakdown";
 import { DiffWorkbench } from "./DiffWorkbench";
 import { OnboardingBanner } from "./SetupWizard";
 import { Sidebar } from "./Sidebar";
@@ -51,8 +52,31 @@ function makeConfigSummary(hasModel: boolean): ConfigSummary {
 
 function Harness() {
   const params = host.params as {
-    mode?: "sidebar" | "tool-overflow" | "onboarding-reactive" | "diff-refresh";
+    mode?: "sidebar" | "tool-overflow" | "onboarding-reactive" | "diff-refresh" | "context-card";
   };
+  if (params.mode === "context-card") {
+    const card: ContextCardView = {
+      header: "12.0k / 200k tokens (6.00%)",
+      cells: [...Array<string>(6).fill("tool_definitions"), ...Array<null>(94).fill(null)],
+      rows: [
+        { kind: "tool_definitions", label: "Tool definitions", tokens: "3.4k", share: "34%", detail: "12 tools" },
+        { kind: "free", label: "Free", tokens: "188k" },
+      ],
+      prefix: "Stable prefix: 5.0k tokens (50% of the estimate): system prompt, project files, skills, tools.",
+      counter: "Part sizes are estimates (4 characters ≈ 1 token).",
+      count: "local",
+    };
+    return (
+      <View class="flex-1 bg-background p-4">
+        <View
+          testID="context-card-shell"
+          class="w-full max-w-3xl self-center rounded-lg border border-border bg-card px-4 py-3 min-w-0"
+        >
+          <ContextCardBody card={card} />
+        </View>
+      </View>
+    );
+  }
   if (params.mode === "onboarding-reactive") {
     const store = createAdeStore();
     store.homeInfo.set({
