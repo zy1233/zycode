@@ -1169,6 +1169,12 @@ fn move_setting_away_from_default(app: &mut AppView, key: crate::settings::Setti
                 app,
             );
         }
+        "render_iui" => {
+            let _ = dispatch(
+                Action::SetRenderIui(crate::appearance::RenderIui::Off),
+                app,
+            );
+        }
         "theme" => {
             let _ = dispatch(Action::SetTheme("tokyonight".to_owned()), app);
         }
@@ -2326,6 +2332,50 @@ fn set_render_mermaid_rollback_restores_cache() {
         RenderMermaid::Auto,
         "rollback must restore the cache mirror",
     );
+}
+/// `Action::SetRenderIui` updates the cache, emits `Effect::PersistSetting`,
+/// toasts on change, and is idempotent.
+#[test]
+fn set_render_iui_persists_and_is_idempotent() {
+    use crate::appearance::RenderIui;
+    crate::appearance::cache::set_render_iui(RenderIui::Auto);
+    let mut app = test_app_with_agent();
+    let effects = dispatch(Action::SetRenderIui(RenderIui::Off), &mut app);
+    assert_eq!(crate::appearance::cache::load_render_iui(), RenderIui::Off);
+    assert_eq!(effects.len(), 1, "got {effects:?}");
+    assert!(
+        matches!(
+            &effects[0],
+            Effect::PersistSetting {
+                key: "render_iui",
+                value: crate::settings::SettingValue::Enum("off"),
+                rollback_value: crate::settings::SettingValue::Enum("auto"),
+            }
+        ),
+        "unexpected effect: {:?}",
+        effects[0],
+    );
+    assert!(read_toast(&app).contains("Intelligent UI"));
+    app.agents.get_mut(&AgentId(0)).unwrap().toast = None;
+    let again = dispatch(Action::SetRenderIui(RenderIui::Off), &mut app);
+    assert!(again.is_empty());
+    assert!(app.agents[&AgentId(0)].toast.is_none());
+    assert_eq!(crate::appearance::cache::load_render_iui(), RenderIui::Off);
+}
+/// `apply_setting_rollback` restores the `render_iui` cache mirror.
+#[test]
+fn set_render_iui_rollback_restores_cache() {
+    use crate::appearance::RenderIui;
+    crate::appearance::cache::set_render_iui(RenderIui::Auto);
+    let mut app = test_app_with_agent();
+    let _ = dispatch(Action::SetRenderIui(RenderIui::Off), &mut app);
+    assert_eq!(crate::appearance::cache::load_render_iui(), RenderIui::Off);
+    let _ = apply_setting_rollback(
+        &mut app,
+        "render_iui",
+        &crate::settings::SettingValue::Enum("auto"),
+    );
+    assert_eq!(crate::appearance::cache::load_render_iui(), RenderIui::Auto);
 }
 /// `Action::SetScrollSpeed` updates the process-wide cache,
 /// recomputes `app.scroll_config`, and emits `Effect::PersistSetting`.

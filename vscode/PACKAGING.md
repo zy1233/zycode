@@ -28,7 +28,7 @@ From the first agent release after 1.3.0, `npm run pin-agent` also pins the `zyc
 
 ## The Rust agent
 
-From the first agent release after 1.10.0, `npm run pin-agent` also pins `pi-rust` of the release for all five targets (`targets.<target>.rust` in `agent-assets.json`). A release up to 1.10.0 gets no such pin, because its `pi-rust` has no MCP Apps page for VS Code. A package without it still has the setting `zycode.engine`; `rust` then says that the package has no Rust agent, and the extension does not start the other one instead. With a pin, the steps are the same as for the daemon: the download checks the sha256, part 4 of `THIRD-PARTY-NOTICES` also lists the crates of `pi-rust`, and the check of the VSIX wants `extension/bin/pi-rust` with its exec bit, size and sha256. The file is 17 to 22 MB (1.10.0). The size in the VSIX was not measured.
+From agent 1.11.0 (extension 1.32.0), `npm run pin-agent` also pins `pi-rust` of the release for all five targets (`targets.<target>.rust` in `agent-assets.json`). A release up to 1.10.0 gets no such pin, because its `pi-rust` has no MCP Apps page for VS Code. A package without it still has the setting `zycode.engine`; `rust` then says that the package has no Rust agent, and the extension does not start the other one instead. With a pin, the steps are the same as for the daemon: the download checks the sha256, part 4 of `THIRD-PARTY-NOTICES` also lists the crates of `pi-rust`, and the check of the VSIX wants `extension/bin/pi-rust` with its exec bit, size and sha256. The file is 17 to 22 MB (1.10.0). A VSIX of 1.32.0 is 8.1 to 8.8 MiB larger than one of 1.30.0, which had no `pi-rust`.
 
 ## Test a VSIX
 
@@ -52,7 +52,7 @@ To try a VSIX in VS Code: `code --install-extension out/zycode-linux-x64-*.vsix`
 
 A release goes out from the workflow `.github/workflows/vscode-extension.yml` (Trusted Publishing, started by hand on `main`). The steps, and what to do if the OIDC publish fails, are in `RELEASING.md`.
 
-Check before you upload a file made on your machine: `sha256sum -c out/SHA256SUMS`. The sha256 of a VSIX is not the same from build to build, so compare only with the `SHA256SUMS` of the same build. Each VSIX is between 48 and 65 MiB with agent and daemon 1.6.0 (extension 1.22.0; `darwin-x64` is the largest at 64.0 MiB, `linux-x64` is 49.2 MiB).
+Check before you upload a file made on your machine: `sha256sum -c out/SHA256SUMS`. The sha256 of a VSIX is not the same from build to build, so compare only with the `SHA256SUMS` of the same build. Each VSIX is between 56 and 74 MiB with agent, daemon and `pi-rust` 1.11.0 (extension 1.32.0; `darwin-x64` is the largest at 73.3 MiB, `linux-x64` is 58.1 MiB).
 
 ## Change the agent version
 

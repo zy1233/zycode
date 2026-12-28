@@ -222,6 +222,26 @@ const RENDER_MERMAID_CHOICES: &[EnumChoice] = &[
     },
 ];
 
+// Intelligent UI rendering catalog. SHELL-owned: persisted to `[ui].render_iui`,
+// with a pager-side process-wide cache mirror (`appearance::cache::*_render_iui`).
+const RENDER_IUI_CHOICES: &[EnumChoice] = &[
+    EnumChoice {
+        canonical: "auto",
+        display: "Auto",
+        description: "Draw closed ```iui blocks in assistant messages as a framed snapshot.",
+    },
+    EnumChoice {
+        canonical: "on",
+        display: "On",
+        description: "Same as auto: draw closed ```iui blocks as a framed snapshot.",
+    },
+    EnumChoice {
+        canonical: "off",
+        display: "Off",
+        description: "Show raw ```iui source without framing or the [Copy Source] row.",
+    },
+];
+
 // Scroll-input catalog. SHELL-owned, persisted to `[ui].scroll_mode`.
 // Canonical strings match `ScrollMode::as_canonical` (pinned by test).
 const SCROLL_MODE_CHOICES: &[EnumChoice] = &[
@@ -743,6 +763,25 @@ pub fn default_settings() -> Vec<SettingMeta> {
             kind: SettingKind::Enum {
                 default: "auto",
                 choices: RENDER_MERMAID_CHOICES,
+                supports_preview: false,
+            },
+            restart_required: false,
+            hidden_in_minimal: false,
+        },
+        // SHELL-owned: persisted to `[ui].render_iui`, with a pager-side
+        // process-wide cache mirror (like `render_mermaid`). Default pinned to
+        // "auto" by `defaults_match_ui_config_default`.
+        SettingMeta {
+            key: "render_iui",
+            category: SettingCategory::Appearance,
+            owner: SettingOwner::Shell,
+            label: "Render Intelligent UI",
+            description: "How ```iui code blocks in assistant messages are shown: auto/on draw \
+                          a framed snapshot with [Copy Source]; off shows the raw source.",
+            keywords: &["iui", "intelligent", "ui", "interactive", "snapshot", "render"],
+            kind: SettingKind::Enum {
+                default: "auto",
+                choices: RENDER_IUI_CHOICES,
                 supports_preview: false,
             },
             restart_required: false,

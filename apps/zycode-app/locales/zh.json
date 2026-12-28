@@ -333,6 +333,8 @@
     "steered": "已引导",
     "copiedCode": "已复制",
     "copyCode": "复制代码",
+    "copiedMessage": "已复制消息",
+    "copyMessage": "复制消息",
     "reasoningInline": "思考过程：%{text}",
     "reasoningHeader": "%{chevron} 思考过程（%{count} 字符）",
     "toggleReasoningA11y": "展开或收起思考过程",

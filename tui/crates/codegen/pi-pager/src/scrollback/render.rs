@@ -155,6 +155,8 @@ pub struct DiagramAffordancePlacement {
     pub screen_rect: ratatui::layout::Rect,
     /// Diagram source (the fence body); the data every button acts on.
     pub source: String,
+    /// When `true`, paints `◇ iui   [Copy Source]` instead of the Mermaid row.
+    pub is_iui: bool,
 }
 
 /// Result of rendering entries.
@@ -822,6 +824,7 @@ pub(crate) fn render_scrolled_entries_with_selection_boundaries(
                         height: 1,
                     },
                     source: aff.source,
+                    is_iui: aff.is_iui,
                 });
             }
         }

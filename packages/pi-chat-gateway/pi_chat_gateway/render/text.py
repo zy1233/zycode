@@ -31,6 +31,8 @@ from dataclasses import dataclass
 from markdown_it import MarkdownIt
 
 REDACTED = "[redacted]"
+# In place of an ``iui`` block (ACP item X18): the Agents window shows the same line.
+IUI_FALLBACK_LINE = "Interactive view (open this chat in VS Code)"
 _ZWSP = "​"
 # Values shorter than this are not replaced exactly: they would hit ordinary words.
 _MIN_SECRET_LENGTH = 8
@@ -47,6 +49,8 @@ _PATTERNS = [
     re.compile(r"\beyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}"),
 ]
 
+# Not only a line start: a block can be the first thing in a list item.
+_IUI_OPENING = re.compile(r"(?:`{3,}|~{3,})[ \t]*iui(?!\S)")
 _FENCE = re.compile(r"^(?P<indent> {0,3})(?P<fence>`{3,}|~{3,})(?P<info>[^\n]*)$")
 _TICKS = re.compile(r"`+")
 _BLANK_LINE = re.compile(r"\n[ \t]*\n")
@@ -280,6 +284,28 @@ def _sanitize_markdown(text: str) -> str:
     if prose:
         out.append(_neutralize_line_runs("\n".join(prose)))
     return "\n".join(out)
+
+
+def without_iui(text: str) -> str:
+    """*text* with each ``iui`` block (a view that only some clients can draw) as one line.
+
+    A chat of the desktop app or of ``zypi`` can go on here, so an answer can have one although
+    the agent of a chat session is not asked to write any. The parser finds the blocks: one can
+    be in a list or a quote, and one that is not closed ends with it.
+    """
+    if not _IUI_OPENING.search(text):
+        return text
+    lines = text.split("\n")
+    for token in reversed(_PARSER.parse(text)):
+        if token.type != "fence" or token.map is None or token.info.split()[:1] != ["iui"]:
+            continue
+        start, end = token.map
+        while end > start + 1 and not lines[end - 1].strip():
+            end -= 1  # a block with no closing line: the empty lines after it stay
+        opening = _IUI_OPENING.search(lines[start])
+        if opening is not None:
+            lines[start:end] = [lines[start][: opening.start()] + IUI_FALLBACK_LINE]
+    return "\n".join(lines)
 
 
 def utf8_len(text: str) -> int:

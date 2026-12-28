@@ -4,7 +4,7 @@ use crate::scrollback::block::BlockContent;
 use crate::scrollback::types::{AccentStyle, BlockContext, BlockOutput};
 
 use super::markdown_content::MarkdownContent;
-use super::mermaid_content::{self, MermaidContent};
+use super::mermaid_content::{self, IuiContent, MermaidContent};
 use crate::appearance::AppearanceConfig;
 
 /// Block displaying an agent message with streaming markdown support.
@@ -25,6 +25,8 @@ pub struct AgentMessageBlock {
     /// Detected ` ```mermaid ` diagrams + render skeleton, populated at
     /// construction/finish (never per streaming chunk) like the media refs.
     mermaid: MermaidContent,
+    /// Detected closed ` ```iui ` blocks, populated at construction/finish.
+    iui: IuiContent,
 }
 
 impl AgentMessageBlock {
@@ -33,23 +35,28 @@ impl AgentMessageBlock {
         let text = text.into();
         let image_refs = crate::prompt_images::extract_image_refs(&text);
         let video_refs = crate::prompt_images::extract_video_refs(&text);
-        let content = MarkdownContent::new(text);
+        let content = MarkdownContent::new_assistant(text);
         let mermaid = content.mermaid_content();
+        let iui = content.iui_content();
         Self {
             content,
             image_refs,
             video_refs,
             mermaid,
+            iui,
         }
     }
 
     /// Create an empty block for streaming.
     pub fn streaming() -> Self {
+        let mut content = MarkdownContent::streaming();
+        content.enable_iui();
         Self {
-            content: MarkdownContent::streaming(),
+            content,
             image_refs: Vec::new(),
             video_refs: Vec::new(),
             mermaid: MermaidContent::default(),
+            iui: IuiContent::default(),
         }
     }
 
@@ -82,6 +89,7 @@ impl AgentMessageBlock {
         // Detection runs once the render is final, after the renderer freezes —
         // never per streaming chunk.
         self.mermaid = self.content.mermaid_content();
+        self.iui = self.content.iui_content();
     }
 
     /// The detected Mermaid diagrams for this message (empty until finished or
@@ -132,77 +140,88 @@ impl AgentMessageBlock {
         )
     }
 
-    /// Build the block's output and the diagram affordance rows together so the
-    /// inserted rows (in the output) and the anchored placements (their offsets)
-    /// are always derived from the same layout.
-    ///
-    /// [`output`](Self::output) and [`diagram_affordances`](Self::diagram_affordances)
-    /// each call this independently (so it runs twice per frame for a diagram
-    /// message); it is deterministic for a given `ctx`, so the two calls produce
-    /// matching rows + offsets without a shared cache that could drift.
-    ///
-    /// Only callers that have already confirmed there are diagrams and we are
-    /// not in raw mode should reach here (so the common diagram-free path never
-    /// pays this build).
+    fn iui_display_mode(&self) -> mermaid_content::MermaidDisplay {
+        mermaid_content::iui_display_static(
+            crate::appearance::cache::load_render_iui(),
+            crate::terminal::image::scrollback_inline_overlay_forced_off(),
+        )
+    }
+
+    /// Build the block's output and the diagram/`iui` affordance rows together
+    /// so the inserted rows and anchored placements are always derived from the
+    /// same layout.
     fn rendered_output(
         &self,
         ctx: &BlockContext,
     ) -> (BlockOutput, Vec<mermaid_content::DiagramAffordance>) {
         let mut out = self.content.output(ctx.width as usize);
-        // Diagram pre-wrap ranges in document order. The fence count and order
-        // are width-invariant, so range index `idx` pairs positionally with the
-        // diagram's source (`self.mermaid.source(idx)`).
-        let ranges = self.content.mermaid_block_ranges();
-
-        match self.mermaid_display_mode() {
-            mermaid_content::MermaidDisplay::SourceOnly => (out, Vec::new()),
-            mermaid_content::MermaidDisplay::Affordances => {
-                let affordances =
-                    mermaid_content::apply_affordance_rows(&mut out, &ranges, |idx| {
-                        self.mermaid.source(idx).unwrap_or_default().to_string()
-                    });
-                (out, affordances)
+        let mut entries: Vec<(std::ops::Range<usize>, String, bool)> = Vec::new();
+        if !self.mermaid.is_empty()
+            && self.mermaid_display_mode() == mermaid_content::MermaidDisplay::Affordances
+        {
+            for (idx, range) in self.content.mermaid_block_ranges().into_iter().enumerate() {
+                entries.push((
+                    range,
+                    self.mermaid.source(idx).unwrap_or_default().to_string(),
+                    false,
+                ));
             }
         }
+        if !self.iui.is_empty()
+            && self.iui_display_mode() == mermaid_content::MermaidDisplay::Affordances
+        {
+            for (idx, range) in self.content.iui_block_ranges().into_iter().enumerate() {
+                entries.push((
+                    range,
+                    self.iui.source(idx).unwrap_or_default().to_string(),
+                    true,
+                ));
+            }
+        }
+        if entries.is_empty() {
+            return (out, Vec::new());
+        }
+        let affordances = mermaid_content::apply_affordance_entries(&mut out, &entries);
+        (out, affordances)
     }
 }
 
 impl BlockContent for AgentMessageBlock {
     fn output(&self, ctx: &BlockContext) -> BlockOutput {
-        // Common path: no diagrams (or raw mode) → plain markdown, no affordance
-        // machinery and no extra output rebuild.
-        if ctx.raw || self.mermaid.is_empty() {
+        // Common path: no diagrams or iui blocks (or raw mode).
+        if ctx.raw || (self.mermaid.is_empty() && self.iui.is_empty()) {
             return self.content.output(ctx.width as usize);
         }
         self.rendered_output(ctx).0
     }
 
     fn diagram_affordances(&self, ctx: &BlockContext) -> Vec<mermaid_content::DiagramAffordance> {
-        // Affordance rows exist only under the affordance display with diagrams;
-        // for every other (much more common) case, return without building
-        // output().
-        if ctx.raw
-            || self.mermaid.is_empty()
-            || self.mermaid_display_mode() != mermaid_content::MermaidDisplay::Affordances
-        {
+        let want_mermaid = !self.mermaid.is_empty()
+            && self.mermaid_display_mode() == mermaid_content::MermaidDisplay::Affordances;
+        let want_iui = !self.iui.is_empty()
+            && self.iui_display_mode() == mermaid_content::MermaidDisplay::Affordances;
+        if ctx.raw || (!want_mermaid && !want_iui) {
             return Vec::new();
         }
         self.rendered_output(ctx).1
     }
 
     fn estimate_extra_rows(&self) -> u16 {
-        // Each detected diagram inserts one treatment row (affordance row or
-        // fallback caption) into output() that the source-text estimate can't
-        // see. Count one per diagram (a safe over-estimate if a range is empty)
-        // so the off-screen estimate never under-reserves; raw mode and the
-        // `off` setting add no such row.
-        if self.mermaid.is_empty()
-            || self.content.is_raw()
-            || self.mermaid_display_mode() == mermaid_content::MermaidDisplay::SourceOnly
-        {
+        if self.content.is_raw() {
             return 0;
         }
-        self.mermaid.len() as u16
+        let mut extra = 0usize;
+        if !self.mermaid.is_empty()
+            && self.mermaid_display_mode() != mermaid_content::MermaidDisplay::SourceOnly
+        {
+            extra += self.mermaid.len();
+        }
+        if !self.iui.is_empty()
+            && self.iui_display_mode() != mermaid_content::MermaidDisplay::SourceOnly
+        {
+            extra += self.iui.len();
+        }
+        extra as u16
     }
 
     fn accent(&self, _ctx: &BlockContext) -> Option<AccentStyle> {
@@ -487,6 +506,85 @@ mod tests {
             // Both diagrams' sources remain visible as code blocks.
             assert!(shown_text(&out).contains("AAA-->BBB"));
             assert!(shown_text(&out).contains("CCC-->DDD"));
+        }
+
+        const IUI_MD: &str = "Intro.\n\n```iui\nconst [n, setN] = useState(7)\n<Card title=\"Dough\"><Metric label=\"Flour\" value={`${Math.round(n * 122)} g`} /></Card>\n```\n\nOutro.\n";
+
+        #[test]
+        fn agent_message_renders_iui_snapshot_and_affordance_by_setting() {
+            use crate::appearance::RenderIui;
+            crate::appearance::cache::set_render_iui(RenderIui::Auto);
+            let block = AgentMessageBlock::new(IUI_MD);
+            let auto_out = block.output(&ctx(60, false));
+            let auto_text = shown_text(&auto_out);
+            assert!(
+                auto_text.contains("Interactive view · changes only this view"),
+                "auto mode must frame snapshot: {auto_text:?}"
+            );
+            assert!(auto_text.contains("Flour: 854 g"), "got: {auto_text:?}");
+            let affs = block.diagram_affordances(&ctx(60, false));
+            assert_eq!(affs.len(), 1);
+            assert!(affs[0].is_iui);
+            assert!(affs[0].source.contains("useState(7)"));
+            assert!(matches!(
+                auto_out.lines[affs[0].row_offset as usize].selectable,
+                Selectable::None
+            ));
+
+            // Switching to Off live falls back to raw source and hides affordance row.
+            crate::appearance::cache::set_render_iui(RenderIui::Off);
+            let off_out = block.output(&ctx(60, false));
+            let off_text = shown_text(&off_out);
+            assert!(off_text.contains("useState(7)"), "got: {off_text:?}");
+            assert!(
+                !off_text.contains("Interactive view · changes only this view"),
+                "off mode must not frame snapshot: {off_text:?}"
+            );
+            assert!(block.diagram_affordances(&ctx(60, false)).is_empty());
+
+            // Switching back to On restores snapshot frame and affordance row.
+            crate::appearance::cache::set_render_iui(RenderIui::On);
+            let on_text = shown_text(&block.output(&ctx(60, false)));
+            assert!(on_text.contains("Flour: 854 g"), "got: {on_text:?}");
+            assert_eq!(block.diagram_affordances(&ctx(60, false)).len(), 1);
+            crate::appearance::cache::set_render_iui(RenderIui::Auto);
+        }
+
+        #[test]
+        fn thinking_block_never_renders_iui_even_when_on() {
+            use crate::appearance::RenderIui;
+            crate::appearance::cache::set_render_iui(RenderIui::On);
+            let thinking = crate::scrollback::blocks::ThinkingBlock::new(IUI_MD);
+            let out = thinking.output(&ctx(60, false));
+            let text = shown_text(&out);
+            assert!(
+                text.contains("useState(7)"),
+                "thinking must show raw source: {text:?}"
+            );
+            assert!(
+                !text.contains("Interactive view · changes only this view"),
+                "thinking must never interpret iui: {text:?}"
+            );
+            assert!(thinking.diagram_affordances(&ctx(60, false)).is_empty());
+            crate::appearance::cache::set_render_iui(RenderIui::Auto);
+        }
+
+        #[test]
+        fn mixed_mermaid_and_iui_affordances_keep_document_order() {
+            use crate::appearance::RenderIui;
+            crate::appearance::cache::set_render_mermaid(RenderMermaid::On);
+            crate::appearance::cache::set_render_iui(RenderIui::On);
+            let md = "```mermaid\nA-->B\n```\n\n```iui\nconst [x, setX] = useState(2)\n<Card title=\"T\"><Text>{x}</Text></Card>\n```\n\n```mermaid\nC-->D\n```\n";
+            let block = AgentMessageBlock::new(md);
+            let affs = block.diagram_affordances(&ctx(60, false));
+            assert_eq!(affs.len(), 3);
+            assert_eq!(
+                affs.iter().map(|a| a.is_iui).collect::<Vec<_>>(),
+                vec![false, true, false]
+            );
+            assert!(affs[0].row_offset < affs[1].row_offset);
+            assert!(affs[1].row_offset < affs[2].row_offset);
+            crate::appearance::cache::set_render_iui(RenderIui::Auto);
         }
     }
 }

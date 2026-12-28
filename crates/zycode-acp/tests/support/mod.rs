@@ -130,6 +130,11 @@ impl Client {
     pub fn spawn_with_env(home: &Path, permission_answer: Value, env: &[(&str, &str)]) -> Self {
         let mut child = Command::new(env!("CARGO_BIN_EXE_pi-rust"))
             .env_remove("PI_TRUST_PROJECT_EXTENSIONS")
+            // The search keys of the developer: `web_search` is in a session only with one.
+            .env_remove("BRAVE_API_KEY")
+            .env_remove("TAVILY_API_KEY")
+            .env_remove("SEARXNG_URL")
+            .env_remove("ATEVE_API_KEY")
             .envs(env.iter().copied())
             .env("PI_HOME", home)
             .env_remove("ZYCODE_HOME")

@@ -1,8 +1,8 @@
 """Prompt snippets and guidelines for goal-driven mode."""
 
-# The goal tools are registered in every session, so these guidelines are rendered into
-# every session's system prompt. Each line must therefore hold when no goal is active:
-# describe when the tools apply, never claim that goal mode is already on.
+# The goal tools stay registered after a goal has ended, so these guidelines are also in the
+# system prompt of a session with no active goal. Each line must therefore hold there too:
+# describe when the tools apply, never claim that goal mode is on.
 GOAL_SYSTEM_GUIDELINES = [
     "Goal mode starts only when the user runs /goal <description>. "
     "Call goal_update and goal_complete only while a goal is active.",

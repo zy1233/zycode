@@ -17,16 +17,22 @@ use ratatui::text::Line;
 use unicode_width::UnicodeWidthStr;
 use pi_markdown::MarkdownRenderView;
 
-use crate::appearance::RenderMermaid;
+use crate::appearance::{RenderIui, RenderMermaid};
 use crate::scrollback::types::{BlockLine, BlockOutput};
 use crate::theme::ThemeKind;
 
 /// Fence info string identifying a Mermaid diagram.
 pub const MERMAID_INFO: &str = "mermaid";
 
+/// Fence info string identifying an Intelligent UI block.
+pub const IUI_INFO: &str = "iui";
+
 /// Subtle `◇ mermaid` marker: the leading (dim, non-clickable) label on the
 /// affordance row.
 const MERMAID_LABEL: &str = "\u{25c7} mermaid";
+
+/// Subtle `◇ iui` marker for Intelligent UI affordance rows.
+pub(crate) const IUI_LABEL: &str = "\u{25c7} iui";
 
 /// Status hint shown in the affordance row while an on-click diagram render is
 /// in flight.
@@ -139,6 +145,62 @@ pub fn mermaid_block_ranges(view: &MarkdownRenderView) -> Vec<Range<usize>> {
     mermaid_spans(view)
         .map(|span| span.output_line_range.clone())
         .collect()
+}
+
+/// Whether a fence info string identifies an Intelligent UI (` ```iui `) block.
+pub fn is_iui_info(info: &str) -> bool {
+    info.split_whitespace().next() == Some(IUI_INFO)
+}
+
+fn iui_spans<'a>(
+    view: &'a MarkdownRenderView,
+) -> impl Iterator<Item = &'a pi_markdown::CodeBlockSpan> {
+    view.code_blocks
+        .iter()
+        .filter(|span| is_iui_info(&span.info))
+}
+
+/// Filter a rendered view's code-block spans down to closed ` ```iui ` fences.
+pub fn iui_blocks(view: &MarkdownRenderView) -> Vec<MermaidBlock> {
+    iui_spans(view)
+        .map(|span| MermaidBlock {
+            source: span.body.clone(),
+            prewrap_line_range: span.output_line_range.clone(),
+        })
+        .collect()
+}
+
+/// Pre-wrap line ranges of closed ` ```iui ` fences in document order.
+pub fn iui_block_ranges(view: &MarkdownRenderView) -> Vec<Range<usize>> {
+    iui_spans(view)
+        .map(|span| span.output_line_range.clone())
+        .collect()
+}
+
+/// Detected closed ` ```iui ` blocks for one assistant message.
+#[derive(Debug, Clone, Default)]
+pub struct IuiContent {
+    blocks: Vec<MermaidBlock>,
+}
+
+impl IuiContent {
+    pub fn from_view(view: &MarkdownRenderView) -> Self {
+        Self {
+            blocks: iui_blocks(view),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.blocks.is_empty()
+    }
+
+    pub fn len(&self) -> usize {
+        self.blocks.len()
+    }
+
+    pub fn source(&self, idx: usize) -> Option<&str> {
+        self.blocks.get(idx).map(|b| b.source.as_str())
+    }
 }
 
 /// Whether a theme renders diagrams on a dark surface.
@@ -300,6 +362,21 @@ pub fn mermaid_display_static(setting: RenderMermaid, static_commit: bool) -> Me
     }
 }
 
+/// Decide whether to reserve a clickable `◇ iui   [Copy Source]` row.
+///
+/// Mirrors [`mermaid_display_static`]: suppressed in static/minimal mode and
+/// when `render_iui = off`.
+pub fn iui_display_static(setting: RenderIui, static_commit: bool) -> MermaidDisplay {
+    if static_commit {
+        MermaidDisplay::SourceOnly
+    } else {
+        match setting {
+            RenderIui::Off => MermaidDisplay::SourceOnly,
+            RenderIui::Auto | RenderIui::On => MermaidDisplay::Affordances,
+        }
+    }
+}
+
 /// Which click action an affordance-row button triggers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum AffordanceKind {
@@ -376,6 +453,15 @@ pub(crate) fn affordance_row(rendering: bool) -> AffordanceRow {
     }
 }
 
+/// Layout of the single `[Copy Source]` button on a `◇ iui   [Copy Source]` row.
+pub(crate) fn iui_affordance_button() -> AffordanceButton {
+    AffordanceButton {
+        label: AFFORDANCE_COPY_SOURCE,
+        kind: AffordanceKind::CopySource,
+        col: UnicodeWidthStr::width(IUI_LABEL) as u16 + AFFORDANCE_GAP,
+    }
+}
+
 /// A diagram's clickable affordance row, anchored within a block's output.
 ///
 /// Carries no raster — only the row position plus the diagram source the
@@ -388,6 +474,8 @@ pub struct DiagramAffordance {
     pub row_offset: u16,
     /// Diagram source (the fence body); the data every button acts on.
     pub source: String,
+    /// When `true`, renders `◇ iui   [Copy Source]` instead of the Mermaid row.
+    pub is_iui: bool,
 }
 
 /// Post-wrap end row of every pre-wrap line, indexed by pre-wrap line number.
@@ -445,18 +533,37 @@ fn continuation_row(line: Line<'static>) -> BlockLine {
 /// caption. Each returned `row_offset` is the row's final post-wrap index,
 /// accounting for the rows inserted above it. `source_for` is invoked once per
 /// non-empty diagram to supply its Mermaid source.
+#[allow(dead_code)]
 pub(crate) fn apply_affordance_rows(
     output: &mut BlockOutput,
     prewrap_ranges: &[Range<usize>],
     mut source_for: impl FnMut(usize) -> String,
 ) -> Vec<DiagramAffordance> {
-    let inserts = diagram_insert_rows(&output.lines, prewrap_ranges);
+    let entries: Vec<(Range<usize>, String, bool)> = prewrap_ranges
+        .iter()
+        .enumerate()
+        .map(|(idx, r)| (r.clone(), source_for(idx), false))
+        .collect();
+    apply_affordance_entries(output, &entries)
+}
+
+/// Insert blank, non-selectable affordance rows for mixed Mermaid and `iui`
+/// entries. Entries are sorted by `range.start` so document order is preserved.
+pub(crate) fn apply_affordance_entries(
+    output: &mut BlockOutput,
+    entries: &[(Range<usize>, String, bool)],
+) -> Vec<DiagramAffordance> {
+    let mut sorted: Vec<&(Range<usize>, String, bool)> = entries.iter().collect();
+    sorted.sort_by_key(|(r, _, _)| r.start);
+    let ranges: Vec<Range<usize>> = sorted.iter().map(|(r, _, _)| r.clone()).collect();
+    let inserts = diagram_insert_rows(&output.lines, &ranges);
     let affordances: Vec<DiagramAffordance> = inserts
         .iter()
         .enumerate()
         .map(|(k, &(insert_at, idx))| DiagramAffordance {
             row_offset: (insert_at + k) as u16,
-            source: source_for(idx),
+            source: sorted[idx].1.clone(),
+            is_iui: sorted[idx].2,
         })
         .collect();
     for &(insert_at, _) in inserts.iter().rev() {

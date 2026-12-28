@@ -333,6 +333,8 @@
     "steered": "ステアリング済み",
     "copiedCode": "コピー済み",
     "copyCode": "コードをコピー",
+    "copiedMessage": "メッセージをコピー済み",
+    "copyMessage": "メッセージをコピー",
     "reasoningInline": "推論：%{text}",
     "reasoningHeader": "%{chevron} 推論（%{count} 文字）",
     "toggleReasoningA11y": "アシスタントの推論を切り替え",

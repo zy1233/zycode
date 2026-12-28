@@ -151,6 +151,7 @@ async def _session_system_prompt(
     client_name: str,
     client_capabilities: ClientCapabilities | None,
     plan_mode: bool = True,
+    session_meta: dict[str, Any] | None = None,
 ) -> tuple[Any, str]:
     home = tmp_path / "home"
     work = tmp_path / "work"
@@ -176,6 +177,7 @@ async def _session_system_prompt(
         client_capabilities=client_capabilities,
     )
     extra: dict[str, Any] = {} if plan_mode else {"planMode": False}
+    extra.update(session_meta or {})
     session = (await agent.new_session(cwd=str(work), **extra)).session_id
     await agent.prompt(session_id=session, prompt=[text_block("hello")])
     assert seen_prompts
@@ -267,3 +269,21 @@ async def test_chat_gateway_never_receives_intelligent_ui_prompt(tmp_path: Path)
         client_capabilities=_x18_caps(),
     )
     assert "```iui" not in prompt_gw
+
+
+@pytest.mark.asyncio
+async def test_a_session_opened_without_views_gets_no_prompt_although_the_client_announced_x18(
+    tmp_path: Path,
+):
+    """The daemon announces X18 once for all its clients. It opens the session of a remote client
+    (the chat gateway, which cannot draw a view) with ``_meta.intelligentUi: false``."""
+    _, prompt = await _session_system_prompt(
+        tmp_path / "remote",
+        enabled=True,
+        client_name="zycode-daemon",
+        client_capabilities=_x18_caps(),
+        plan_mode=False,
+        session_meta={"intelligentUi": False},
+    )
+    assert prompt
+    assert "```iui" not in prompt

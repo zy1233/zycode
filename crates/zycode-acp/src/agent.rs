@@ -82,7 +82,7 @@ struct SessionState {
     trust: SessionTrust,
     /// The system prompt, built at the first turn and kept for the session (a stable prefix
     /// for the provider's prompt cache), as the harness keeps it; a change of model, thinking
-    /// level or trust builds it again (`invalidate_system_prompt_cache`).
+    /// level or trust, and the first goal, build it again (`invalidate_system_prompt_cache`).
     system_prompt: tokio::sync::Mutex<Option<String>>,
     /// The skills of the session (`resources.skills`): loaded when it opens, again when the
     /// project becomes trusted. The system prompt, `/skill:` and the command list use them.
@@ -100,6 +100,9 @@ struct SessionState {
     /// The client opened the session with `_meta.planMode: false`: no Plan mode (the daemon, for
     /// a remote client).
     no_plan: bool,
+    /// The client opened the session with `_meta.intelligentUi: false` (X18): no `iui` views, also
+    /// when the client announced them (the daemon, for a remote client).
+    no_iui: bool,
     /// The notes that the user said no to ([`crate::memory`]).
     declined_notes: Arc<crate::memory::Declined>,
     /// X9: the steers of the running prompt, and where that prompt is.
@@ -114,6 +117,9 @@ struct SessionState {
     notices: Arc<NoticeGate>,
     /// `/goal` and its tools (`pi-goal-x`), taken back from the file when the session opens.
     goal: Arc<crate::goal::Goal>,
+    /// A search provider was set up when the session opened, so its requests carry `web_search`.
+    /// Looked at once: the tools of a session do not change by themselves (a stable prefix).
+    web_search: bool,
     /// The sub-agent definitions of `task`, loaded at the first prompt (once the question
     /// about the project is answered) and again when the project becomes trusted.
     agents: Mutex<Option<Arc<crate::agents::AgentDefinitions>>>,
@@ -334,6 +340,21 @@ impl SessionState {
     }
     fn thinking(&self) -> ThinkingLevel {
         *self.thinking.lock_ignore_poison()
+    }
+    /// The tools of `pi-goal-x` and `pi-web-access` that a request carries now: the goal tools
+    /// once the session had a goal, `web_search` only with a search provider. A turn, the
+    /// context card and `/btw` all take them from here, so they agree.
+    fn goal_and_web_tools(&self) -> Vec<ToolRef> {
+        let mut tools = Vec::new();
+        if self.goal.offered() {
+            tools.extend(self.goal.tools());
+        }
+        tools.extend(
+            zycode_web::web_tools()
+                .into_iter()
+                .filter(|tool| self.web_search || tool.name() != zycode_web::search::NAME),
+        );
+        tools
     }
     /// What the PDD Kit bridge adds to this session's commands, if it is on.
     fn pdd_env(&self) -> Option<zycode_tools::SessionEnvHandle> {
@@ -1156,6 +1177,10 @@ impl Agent {
                 .and_then(|m| m.get("planMode"))
                 .and_then(Value::as_bool)
                 == Some(false),
+            no_iui: meta
+                .and_then(|m| m.get(zycode_protocol::ACP_INTELLIGENT_UI_CAPABILITY))
+                .and_then(Value::as_bool)
+                == Some(false),
             declined_notes: Arc::default(),
             steers: Mutex::new(SteerState::default()),
             auto,
@@ -1163,6 +1188,7 @@ impl Agent {
             mcp_apps: Default::default(),
             notices,
             goal,
+            web_search: zycode_web::search::configured(),
             agents: Mutex::new(None),
             pdd,
         });
@@ -1233,7 +1259,7 @@ impl Agent {
     }
 
     /// Make a session (`session/new`). Of `meta`, `sessionId` (a UUID the client chose),
-    /// `yoloMode`, `autoMode` and `planMode` are read.
+    /// `yoloMode`, `autoMode`, `planMode` and `intelligentUi` are read.
     pub async fn create_session(
         &self,
         cwd: String,
@@ -2223,8 +2249,7 @@ impl Agent {
             Some(prompt) => prompt,
             None => {
                 let mut tools = zycode_tools::coding_tools(&state.cwd);
-                tools.extend(state.goal.tools());
-                tools.extend(zycode_web::web_tools());
+                tools.extend(state.goal_and_web_tools());
                 tools.extend(self.extra_tools.iter().cloned());
                 let tool_names: Vec<&str> = tools.iter().map(|t| t.name()).collect();
                 self.build_system_prompt(state, &tool_names).await?
@@ -2365,8 +2390,7 @@ impl Agent {
         // The tools of a turn (`run_turn`): the built-in ones, `pi-goal-x`, `pi-web-access`,
         // then those of the MCP servers that are ready.
         let mut tools = zycode_tools::coding_tools(&state.cwd);
-        tools.extend(state.goal.tools());
-        tools.extend(zycode_web::web_tools());
+        tools.extend(state.goal_and_web_tools());
         tools.extend(self.extra_tools.iter().cloned());
         tools.extend(state.mcp.tools());
         let tool_names: Vec<&str> = tools.iter().map(|t| t.name()).collect();
@@ -2482,6 +2506,7 @@ impl Agent {
     /// `/web_search` and `/fetch_url`, in the order their extensions load), then its skills as
     /// `/skill:<name>` commands, then `/btw` for a client that routes it, then `/compact`. The
     /// web commands are passthrough: the prompt goes to the model as it is, which calls the tool.
+    /// With no search provider, `/web_search` says how to set one up (no model call).
     fn advertise_commands(&self, state: &SessionState) {
         let commands = self.commands(state);
         self.update(
@@ -2705,7 +2730,19 @@ impl Agent {
                     self.config().auto.classifier,
                 )),
                 zycode_mcp::COMMAND => Some(state.mcp.command(args).await),
-                crate::goal::COMMAND => Some(state.goal.command(args)),
+                crate::goal::COMMAND => {
+                    let offered = state.goal.offered();
+                    let answer = state.goal.command(args);
+                    if state.goal.offered() != offered {
+                        // The first goal of the session brings the tools and their lines.
+                        *state.system_prompt.lock().await = None;
+                    }
+                    Some(answer)
+                }
+                // Sent to the model as it is when it has the tool (`zycode_web::COMMANDS`).
+                zycode_web::search::NAME if !state.web_search => {
+                    Some(zycode_web::search::NO_PROVIDER.to_string())
+                }
                 crate::swarm::COMMAND => {
                     let workers = self.config().swarm.workers;
                     match crate::swarm::parse_command(args) {
@@ -2787,8 +2824,7 @@ impl Agent {
                 bridge.clone(),
             )));
         }
-        tools.extend(state.goal.tools());
-        tools.extend(zycode_web::web_tools());
+        tools.extend(state.goal_and_web_tools());
         // `ask_user_question`: only for a client that can show a form question. A sub-agent
         // (`task`, a swarm worker) never gets it: its tools are not built here.
         if self.client_elicitation.load(Ordering::SeqCst) {
@@ -3280,20 +3316,22 @@ impl Agent {
         options.pdd_kit = state.pdd.as_ref().map(|pdd| {
             crate::pdd_kit::prompt_block(&pdd.status.lock_ignore_poison(), pdd.ast_grep)
         });
-        options.intelligent_ui =
-            if config.intelligent_ui && self.client_interactive.load(Ordering::SeqCst) {
-                self.client_intelligent_ui
-                    .lock_ignore_poison()
-                    .as_ref()
-                    .and_then(|cap| {
-                        zycode_protocol::render_intelligent_ui_prompt(
-                            &cap.components,
-                            tools.contains(&crate::ask::NAME),
-                        )
-                    })
-            } else {
-                None
-            };
+        options.intelligent_ui = if config.intelligent_ui
+            && self.client_interactive.load(Ordering::SeqCst)
+            && !state.no_iui
+        {
+            self.client_intelligent_ui
+                .lock_ignore_poison()
+                .as_ref()
+                .and_then(|cap| {
+                    zycode_protocol::render_intelligent_ui_prompt(
+                        &cap.components,
+                        tools.contains(&crate::ask::NAME),
+                    )
+                })
+        } else {
+            None
+        };
         if config.git_enabled && trusted {
             options.git_status = snapshot_git_context(
                 &cwd,

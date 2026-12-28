@@ -25,11 +25,11 @@
 | deny words (MvpAgent, acp_session_impl, SamplerActor, spawn_permission_manager) | ✅ | no occurrences under tui/crates |
 | residue ceilings (grok agent, leader, x.ai) | ✅ | grok agent 0/0, leader 157/157, x.ai 131/131 |
 | no session file reads in pi-pager, pi-pager-bin, pi-pager-render, pi-shared | ✅ | no production code reads or locates session files |
-| the pi-rust crates (zycode_*) only in in_process.rs, daemon.rs, daemon_map.rs | ✅ | no other code names them, and only pi-pager depends on them |
+| the pi-rust crates (zycode_*) only in in_process.rs, daemon.rs, daemon_map.rs, user_mcp.rs | ✅ | no other code names them, and only pi-pager depends on them |
 | no secret in the tracing calls of crates/ | ✅ | no call names a header, key, token, password, cookie or request body |
-| graph nodes x86_64-unknown-linux-gnu | ✅ | 825 packages (ceiling 825) |
+| graph nodes x86_64-unknown-linux-gnu | ✅ | 838 packages (ceiling 838) |
 
-Dependency graph (unique packages): x86_64-unknown-linux-gnu: 825
+Dependency graph (unique packages): x86_64-unknown-linux-gnu: 838
 
 Leftover words under `tui/crates` (lines): `grok agent` 0, `leader` 157, `x.ai` 131
 

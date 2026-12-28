@@ -1,17 +1,18 @@
 # Changelog
 
-## Unreleased
+## 1.32.0 (2026-12-27)
 
-For the first release that bundles an agent after 1.10.0. The version in `package.json` changes in that release.
+Stable release. It follows 1.30.0 and bundles agent 1.11.0 and `zycode-daemon` 1.11.0 (1.30.0 had 1.10.0 of both), and for the first time `pi-rust` 1.11.0. The workflow pins the agent of the release `v1.11.0` when it packages (`docs/RELEASING.md`, step 4). A user of 1.30.0 gets it as an update.
 
 ### New
 
 - **Two engines in the package, and a setting that picks one (`zycode.engine`; owner's decision, 2026-12-24)**: `python` (default) runs `zycode-agent` as before, `rust` runs the Rust agent `pi-rust` (alpha: no `workflow`, `codemode`, computer use or Python extensions). Both use the same settings, keys and chats. A change of the setting asks to restart the agent. When the package has no `pi-rust`, the chat says so and does not start the other engine. **Run setup** always uses the Python agent.
 - **The pages of MCP tools in the chat (MCP Apps, off by default)**: with `[mcp_apps] enabled = true` in `agent.toml`, the card of a call has an **Open page** button when its MCP server has a page for the tool. The page shows in the card, in a frame that cannot reach the chat, and a link in it opens only after you agree. It works with both engines. Guide: [`docs/MCP-APPS.md`](https://github.com/zy1233/zycode/blob/main/docs/MCP-APPS.md).
-- **Interactive views in assistant messages (Intelligent UI, ACP item X18; off by default)**: with `[intelligent_ui] enabled = true` in `agent.toml`, the extension advertises `{version: 1, components: [...]}` and renders `iui` fenced blocks in assistant messages inside a labelled frame (`Interactive view · changes only this view`) with **Source** and **Copy source** actions. Views run through a strict JSX-subset parser and safe evaluator with no `eval`, preserve slider DOM nodes and focus across streaming redraws (including inside growing lists and blockquotes), show raw source with a one-line reason on errors or stopped unclosed fences, and substitute plain-text snapshots when copying a message.
+- **Interactive views in assistant messages (Intelligent UI, ACP item X18; off by default)**: with `[intelligent_ui] enabled = true` in `agent.toml`, the extension advertises `{version: 1, components: [...]}` and renders `iui` fenced blocks in assistant messages inside a labelled frame (`Interactive view · changes only this view`) with **Source** and **Copy source** actions, plus **Use these values** (when controls differ from start values) and **Ask for a fix** (on block errors), inserting into the chat input box without sending (§8.4). Views run through a strict JSX-subset parser and safe evaluator with no `eval`, preserve slider DOM nodes and focus across streaming redraws (including inside growing lists and blockquotes), show raw source with a one-line reason on errors or stopped unclosed fences, and substitute plain-text snapshots when copying a message. The bundled `zycode-daemon` now also negotiates X18, with the §8.6 one-line fallback in the Agents window.
 
 ### Changed
 
+- **Bundles `zycode-agent` 1.11.0, `zycode-daemon` 1.11.0 and `pi-rust` 1.11.0** for `linux-x64`, `linux-arm64`, `darwin-arm64`, `darwin-x64`, and `win32-x64` (was 1.10.0, with no `pi-rust`). In a folder without trust, a session of the Agents window does not take `always-approve` from `agent.toml` any more: it asks. The full list of agent and daemon changes is in the [CHANGELOG of the repository](https://github.com/zy1233/zycode/blob/main/CHANGELOG.md).
 - **Easier to read text in the chat**: (1) small text has two sizes, 12px and 11px at the 13px of VS Code, in place of 11 sizes from 9.75px to 12.35px. Both follow the font size of VS Code, and a small text in a small text does not get smaller again. (2) In a wide view, running text is at most 65 characters of the font wide (about 40 Chinese characters). Code, tables and interactive views use the whole width. (3) A heading breaks into lines of similar length, and a finished paragraph does not end in a line with one word. An answer that still grows does not look ahead in its last two blocks, so its lines do not jump. (4) Inter Medium and Inter SemiBold ship with the extension. Before, medium text looked regular and semibold text looked bold. **Tests:** `test/chat-css.test.ts`, `test/packaging.test.ts` and 3 in `test/webview.test.ts` (headless Chrome). **Not verified:** VS Code itself, macOS and Windows.
 
 ### Fixed
@@ -20,7 +21,7 @@ For the first release that bundles an agent after 1.10.0. The version in `packag
 
 **Tests:** `test/intelligent-ui.test.ts` (shared `tests/conformance/iui/iui-v1.json` suite plus P1–P3 streaming prefix invariants), `test/mcp-app.test.ts`, `test/locate.test.ts`, `test/controller.test.ts`, `test/first-run.test.ts`, `test/packaging.test.ts`, `test/webview.test.ts` (headless Chrome); the session part of `scripts/smoke-vsix.mjs` with a local build of `pi-rust`; the chat view with each real engine in WebKitGTK (Linux), with a page that tried to get out of its frame. **Not verified:** real models, VS Code itself, a VSIX with both engines (the first agent release after 1.10.0 makes it possible), remote windows, macOS and Windows.
 
-## 1.30.0 (unreleased)
+## 1.30.0 (2026-12-24)
 
 Stable release. It follows 1.28.0 and bundles agent 1.10.0 and `zycode-daemon` 1.10.0 (1.28.0 had 1.9.0 of both). The workflow pins the agent of the release `v1.10.0` when it packages (`docs/RELEASING.md`, step 4). A user of 1.28.0 gets it as an update.
 

@@ -18,6 +18,7 @@ use std::cell::Cell;
 
 use pi_shared::ui_config::UiConfig;
 
+use super::render_iui::RenderIui;
 use super::render_mermaid::RenderMermaid;
 use super::scroll_mode::ScrollMode;
 use super::text_selection::TextSelection;
@@ -619,6 +620,39 @@ pub fn set_render_mermaid(value: RenderMermaid) {
     RENDER_MERMAID_LOADED.with(|l| l.set(true));
 }
 
+// -- Render Intelligent UI (auto | on | off) --------------------------------
+
+thread_local! {
+    static RENDER_IUI_CURRENT: Cell<RenderIui> = const { Cell::new(RenderIui::Auto) };
+    static RENDER_IUI_LOADED: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Read the cached `render_iui` preference, seeding from `[ui].render_iui` on
+/// first call. Mirrors `render_mermaid`.
+pub fn load_render_iui() -> RenderIui {
+    RENDER_IUI_LOADED.with(|loaded| {
+        if !loaded.get() {
+            let value = render_iui_from_config_str(
+                load_str_from_effective_config("render_iui").as_deref(),
+            );
+            RENDER_IUI_CURRENT.with(|c| c.set(value));
+            loaded.set(true);
+        }
+    });
+    RENDER_IUI_CURRENT.with(|c| c.get())
+}
+
+/// Parse a `[ui].render_iui` config value, defaulting to `Auto`.
+fn render_iui_from_config_str(value: Option<&str>) -> RenderIui {
+    value.and_then(RenderIui::from_canonical).unwrap_or_default()
+}
+
+/// Replace cached `render_iui` (optimistic update from the settings modal).
+pub fn set_render_iui(value: RenderIui) {
+    RENDER_IUI_CURRENT.with(|c| c.set(value));
+    RENDER_IUI_LOADED.with(|l| l.set(true));
+}
+
 // -- Prime + read path ------------------------------------------------------
 
 /// Seed all caches from the live `UiConfig` at startup so subsequent
@@ -642,6 +676,7 @@ pub fn prime(ui: &UiConfig) {
     let _ = load_invert_scroll();
     let _ = load_scroll_lines();
     let _ = load_render_mermaid();
+    let _ = load_render_iui();
     let _ = load_show_thinking_blocks();
     let _ = load_group_tool_verbs();
     let _ = load_collapsed_edit_blocks();
@@ -1019,6 +1054,30 @@ mod tests {
             RenderMermaid::Auto
         );
         assert_eq!(render_mermaid_from_config_str(None), RenderMermaid::Auto);
+    }
+
+    #[test]
+    fn set_then_load_round_trips_render_iui() {
+        std::thread::spawn(|| {
+            set_render_iui(RenderIui::Off);
+            assert_eq!(load_render_iui(), RenderIui::Off);
+            set_render_iui(RenderIui::On);
+            assert_eq!(load_render_iui(), RenderIui::On);
+            set_render_iui(RenderIui::Auto);
+            assert_eq!(load_render_iui(), RenderIui::Auto);
+        })
+        .join()
+        .unwrap();
+    }
+
+    #[test]
+    fn render_iui_config_seed_parse() {
+        assert_eq!(render_iui_from_config_str(Some("off")), RenderIui::Off);
+        assert_eq!(render_iui_from_config_str(Some("on")), RenderIui::On);
+        assert_eq!(render_iui_from_config_str(Some("auto")), RenderIui::Auto);
+        assert_eq!(render_iui_from_config_str(Some("garbage")), RenderIui::Auto);
+        assert_eq!(render_iui_from_config_str(Some("")), RenderIui::Auto);
+        assert_eq!(render_iui_from_config_str(None), RenderIui::Auto);
     }
 
     /// `set_scroll_speed` clamps to `[1, 100]` to match the registry bounds.

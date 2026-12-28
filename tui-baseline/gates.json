@@ -116,7 +116,7 @@
       "detail": "no production code reads or locates session files"
     },
     {
-      "name": "the pi-rust crates (zycode_*) only in in_process.rs, daemon.rs, daemon_map.rs",
+      "name": "the pi-rust crates (zycode_*) only in in_process.rs, daemon.rs, daemon_map.rs, user_mcp.rs",
       "status": "pass",
       "detail": "no other code names them, and only pi-pager depends on them"
     },
@@ -128,11 +128,11 @@
     {
       "name": "graph nodes x86_64-unknown-linux-gnu",
       "status": "pass",
-      "detail": "825 packages (ceiling 825)"
+      "detail": "838 packages (ceiling 838)"
     }
   ],
   "graph": {
-    "x86_64-unknown-linux-gnu": 825
+    "x86_64-unknown-linux-gnu": 838
   },
   "tracked": {
     "pi-sampling-types": [

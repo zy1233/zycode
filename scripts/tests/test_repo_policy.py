@@ -647,3 +647,30 @@ def test_both_engines_ship_the_same_tokenizer_manifest():
     assert python.read_bytes() == rust.read_bytes(), (
         f"{_rel(python)} and {_rel(rust)} differ; change both in the same commit"
     )
+
+
+def test_intelligent_ui_shared_files_stay_identical():
+    """Single-source Intelligent UI v1 catalog, prompt, and TS core copies must stay byte-equal."""
+    catalog = REPO / "crates" / "zycode-protocol" / "data" / "iui-catalog-v1.json"
+    catalog_copies = [
+        CLI / "data" / "iui-catalog-v1.json",
+        REPO / "vscode" / "src" / "core" / "iui-catalog-v1.json",
+        REPO / "apps" / "zycode-app" / "src" / "ade" / "iui-catalog-v1.json",
+        REPO / "tui" / "crates" / "codegen" / "pi-iui" / "data" / "iui-catalog-v1.json",
+    ]
+    for copy in catalog_copies:
+        assert copy.read_bytes() == catalog.read_bytes(), (
+            f"{_rel(copy)} differs from {_rel(catalog)}; sync both copies"
+        )
+
+    prompt = REPO / "crates" / "zycode-protocol" / "data" / "iui-prompt-v1.txt"
+    py_prompt = CLI / "data" / "iui-prompt-v1.txt"
+    assert py_prompt.read_bytes() == prompt.read_bytes(), (
+        f"{_rel(py_prompt)} differs from {_rel(prompt)}; sync both copies"
+    )
+
+    vscode_core = REPO / "vscode" / "src" / "core" / "intelligent-ui.ts"
+    desktop_core = REPO / "apps" / "zycode-app" / "src" / "ade" / "intelligent-ui.ts"
+    assert desktop_core.read_bytes() == vscode_core.read_bytes(), (
+        f"{_rel(desktop_core)} differs from {_rel(vscode_core)}; sync both copies"
+    )

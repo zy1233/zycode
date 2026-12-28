@@ -3461,7 +3461,7 @@ checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
 
 [[package]]
 name = "zycode-ahp"
-version = "1.10.0"
+version = "1.11.0"
 dependencies = [
  "ahp",
  "ahp-types",
@@ -3472,7 +3472,7 @@ dependencies = [
 
 [[package]]
 name = "zycode-client"
-version = "1.10.0"
+version = "1.11.0"
 dependencies = [
  "futures-util",
  "libc",
@@ -3492,7 +3492,7 @@ dependencies = [
 
 [[package]]
 name = "zycode-daemon"
-version = "1.10.0"
+version = "1.11.0"
 dependencies = [
  "dunce",
  "futures-util",
@@ -3521,7 +3521,7 @@ dependencies = [
 
 [[package]]
 name = "zycode-pi"
-version = "1.10.0"
+version = "1.11.0"
 dependencies = [
  "async-trait",
  "dirs",
@@ -3555,7 +3555,7 @@ dependencies = [
 
 [[package]]
 name = "zycode-pi-core"
-version = "1.10.0"
+version = "1.11.0"
 dependencies = [
  "async-trait",
  "futures",
@@ -3570,7 +3570,7 @@ dependencies = [
 
 [[package]]
 name = "zycode-pi-harness"
-version = "1.10.0"
+version = "1.11.0"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -3588,7 +3588,7 @@ dependencies = [
 
 [[package]]
 name = "zycode-pi-llm"
-version = "1.10.0"
+version = "1.11.0"
 dependencies = [
  "async-trait",
  "futures",
@@ -3607,7 +3607,7 @@ dependencies = [
 
 [[package]]
 name = "zycode-pi-mcp"
-version = "1.10.0"
+version = "1.11.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -3631,7 +3631,7 @@ dependencies = [
 
 [[package]]
 name = "zycode-pi-protocol"
-version = "1.10.0"
+version = "1.11.0"
 dependencies = [
  "dirs",
  "dunce",
@@ -3648,7 +3648,7 @@ dependencies = [
 
 [[package]]
 name = "zycode-pi-safety"
-version = "1.10.0"
+version = "1.11.0"
 dependencies = [
  "async-trait",
  "dunce",
@@ -3668,7 +3668,7 @@ dependencies = [
 
 [[package]]
 name = "zycode-pi-session"
-version = "1.10.0"
+version = "1.11.0"
 dependencies = [
  "agent-client-protocol-schema",
  "async-trait",
@@ -3678,7 +3678,7 @@ dependencies = [
 
 [[package]]
 name = "zycode-pi-tools"
-version = "1.10.0"
+version = "1.11.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -3702,7 +3702,7 @@ dependencies = [
 
 [[package]]
 name = "zycode-pi-web"
-version = "1.10.0"
+version = "1.11.0"
 dependencies = [
  "async-trait",
  "bytes",
@@ -3724,7 +3724,7 @@ dependencies = [
 
 [[package]]
 name = "zycode-remote"
-version = "1.10.0"
+version = "1.11.0"
 dependencies = [
  "base64 0.22.1",
  "getrandom 0.3.4",

@@ -202,7 +202,8 @@ class TestGoalCompleteTool:
 
 
 class TestActivate:
-    def test_activate_registers_tools_and_commands(self) -> None:
+    def test_activate_registers_the_command_and_no_tool(self) -> None:
+        """The tools come with the first goal (``TestWhenTheModelHasTheTools``)."""
         from pi_goal_x import activate
 
         from pi_agent_core.extensions import ExtensionAPI, ExtensionRegistry
@@ -212,9 +213,7 @@ class TestActivate:
         api = ExtensionAPI(registry=reg, meta=ExtensionMeta(name="pi-goal-x"))
         activate(api)
 
-        tools = reg.get_tools()
-        assert "goal_update" in tools
-        assert "goal_complete" in tools
+        assert reg.get_tools() == {}
 
         commands = reg.get_commands()
         assert "goal" in commands

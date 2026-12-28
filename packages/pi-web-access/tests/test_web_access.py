@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -149,16 +150,72 @@ class TestToolDefinitions:
 # ---------------------------------------------------------------------------
 
 
+PROVIDER_VARIABLES = ("BRAVE_API_KEY", "TAVILY_API_KEY", "SEARXNG_URL", "ATEVE_API_KEY")
+
+
 class TestActivate:
-    def test_activate_registers_tools(self) -> None:
+    """``web_search`` is in a session only with a search provider: without one it can only answer
+    that none is set up, and each request would carry its definition and its prompt lines."""
+
+    @staticmethod
+    def activated(monkeypatch: pytest.MonkeyPatch, **env: str) -> Any:
         from pi_web_access import activate
 
         from pi_agent_core.extensions import ExtensionAPI, ExtensionRegistry
         from pi_agent_core.extensions.types import ExtensionMeta
 
+        for name in PROVIDER_VARIABLES:
+            monkeypatch.delenv(name, raising=False)
+        for name, value in env.items():
+            monkeypatch.setenv(name, value)
         reg = ExtensionRegistry()
         api = ExtensionAPI(registry=reg, meta=ExtensionMeta(name="pi-web-access"))
         activate(api)
-        tools = reg.get_tools()
-        assert "web_search" in tools
-        assert "fetch_url" in tools
+        return reg
+
+    @pytest.mark.parametrize("variable", PROVIDER_VARIABLES)
+    def test_with_a_provider_both_tools_are_there(
+        self, variable: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        reg = self.activated(monkeypatch, **{variable: "x"})
+        assert list(reg.get_tools()) == ["web_search", "fetch_url"]
+        lines = reg.get_tools()["fetch_url"].prompt_guidelines
+        assert lines[1].startswith("Combine with web_search")
+        assert reg.get_commands()["web_search"].passthrough is True
+
+    @pytest.mark.parametrize("env", [{}, {"BRAVE_API_KEY": ""}, {"ATEVE_API_KEY": "  "}])
+    def test_without_a_provider_nothing_names_web_search(
+        self, env: dict[str, str], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        reg = self.activated(monkeypatch, **env)
+        assert list(reg.get_tools()) == ["fetch_url"]
+        assert "web_search" not in " ".join(reg.get_tools()["fetch_url"].prompt_guidelines)
+
+    async def test_without_a_provider_the_command_says_how_to_set_one_up(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The prompt would reach a model that has no such tool, so no model call is made."""
+        from pi_web_access import activate
+        from pi_web_access.web_search import NO_PROVIDER
+
+        from pi_agent_core.tests.mock_stream import mock_text_stream
+        from pi_agent_core.types import Model
+        from pi_agent_harness import AgentHarness, MemorySessionStorage, Session
+
+        for name in PROVIDER_VARIABLES:
+            monkeypatch.delenv(name, raising=False)
+        calls: list[Any] = []
+
+        async def stream(model: Any, context: Any, options: Any = None) -> Any:
+            calls.append(context)
+            return await mock_text_stream(model, context, options)
+
+        harness = AgentHarness(
+            session=Session(await MemorySessionStorage.create()),
+            model=Model(provider="mock", model_id="m1"),
+            stream_fn=stream,
+            extensions=[activate],
+        )
+        reply = await harness.prompt("/web_search rust news")
+        assert reply.content[0]["text"] == NO_PROVIDER
+        assert calls == []

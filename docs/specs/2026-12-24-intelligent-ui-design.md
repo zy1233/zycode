@@ -80,7 +80,7 @@ Comments (`//`, `/* */`) are allowed between tokens.
 ### 3.4 Text and values
 
 - A quoted prop is plain text, as in JSX: `label="{x}"` shows `{x}`. To put a value in a text, use a template: ``label={`${x} g`}``. This lets a text hold `{`, `}`, `,` and `;`.
-- In element text, `{expr}` is a value. Lines are trimmed and joined with one space, as in JSX. `&lt; &gt; &amp; &quot; &apos; &#39; &nbsp;` are decoded.
+- In element text, `{expr}` is a value. Lines are trimmed and joined with one space, as in JSX. A space between two values of one line stays (`{n} {unit}`); blank text with a line break does not. `&lt; &gt; &amp; &quot; &apos; &#39; &nbsp;` are decoded.
 - `<` before a space, a digit or `=` is text (`latency < 5ms`). JSX refuses this. It has only one meaning, so we accept it.
 - `null`, `true` and `false` draw nothing as a child, as in React.
 - An event handler gets the value, not an event: `onChange={(v) => setN(v)}`.
@@ -178,11 +178,12 @@ State:
 | Elements / levels | 300 / 12 | `too-large` |
 | Declarations | 48 | `too-large` |
 | Levels of an expression | 24 | `too-large` |
+| Operators, indexes and members in one expression | 500 | `too-large` |
 | Text of one value | 2,000 characters | `n/a` |
 | Evaluation steps for one draw | 20,000 | `n/a` |
 | Rows of a table | 100 | `+N more rows` under the table |
 
-Without the text limit, a source of 967 characters makes 268 million characters.
+Without the text limit, a source of 967 characters makes 268 million characters. Without the limit of operators, `1+1+...` uses up the stack of a recursive evaluator, although nothing in it is nested. Lengths are in UTF-16 units, as in JavaScript.
 
 ## 8. Frontends
 
@@ -205,6 +206,8 @@ Without the text limit, a source of 967 characters makes 268 million characters.
 
 - nsh 0.10 `TextView` takes `extensions={[{ name: "iui", language: "iui" }]}` and `renderCustom`. The text is not split by the app. `nsh/base` has `Slider`, `Tabs`, `Progress` and `Button`.
 - nsh renders the custom block again while it is being written, so the runtime is kept outside the component, as in VS Code.
+- The runtime makes new node objects at each action. The view keeps its elements: `Each` with the node id as the key, and `If` around a control. `.map()` and `? :` build again when what they read changes, and a slider that is built again loses the drag.
+- The answer that is being written has one key for all answers of the session. A source that does not go on from the last one is another block: it starts with its own values.
 - The app is TypeScript. It uses a copy of the core of the extension, and a test keeps the two equal.
 
 ### 8.4 Values for the model (phase 2)
@@ -213,11 +216,13 @@ When the user changed something, the frame shows "Use these values". It puts a l
 
 ### 8.5 Terminal (`zypi`)
 
-A closed `iui` fence is drawn as `snapshot()` in a frame, with the hook that Mermaid uses (`pi-markdown/src/parse.rs`), the same `Copy Source` action, and a setting `auto | on | off`. An open fence shows its source. There are no controls. This needs the parser, the checker, the evaluator and `snapshot()` in Rust, and no streaming, state or actions. The crate is in the `tui` workspace, because the pager must not depend on `zycode_*` crates.
+A closed `iui` fence is drawn as `snapshot()` in a frame, with the hook that Mermaid uses (`pi-markdown/src/parse.rs`), the same `Copy Source` action, and a setting `auto | on | off`. An open fence shows its source. There are no controls. `zypi` does not announce X18 itself: it shows the blocks of a session of the daemon (`zypi attach`), and of an old session. This needs the parser, the checker, the evaluator and `snapshot()` in Rust, and no streaming, state or actions. The crate is in the `tui` workspace, because the pager must not depend on `zycode_*` crates.
 
 ### 8.6 Before a frontend can draw blocks
 
-Desktop app, `zypi` and the Agents window show one line, "Interactive view (open this chat in VS Code)", in place of the source, with `Copy source`. The Agents window gets text in small parts, so its projection holds back at most one line, until it knows if the line opens an `iui` fence.
+Desktop app, `zypi` and the Agents window show one line, "Interactive view (open this chat in VS Code)", in place of the source, with `Copy source`. The Agents window gets text in small parts, so its projection holds back at most one line, until it knows if the line opens an `iui` fence. A block that is not closed ends with the list item or the quote that it is in, as in CommonMark: the text after it stays.
+
+The chat gateway shows the same line. With `backend = "daemon"` it is a client of the daemon, and a chat of the desktop app can go on there.
 
 ## 9. Negotiation (X18)
 
@@ -226,7 +231,7 @@ Desktop app, `zypi` and the Agents window show one line, "Interactive view (open
 - A client that announces X18 draws at least the `base` components of the catalog (`Card Row Metric Slider Button Text`), which the example in the prompt uses. The engine adds only those of the other components that the client named. So a new engine never teaches an old client's model a component that the client cannot draw. A version that the engine does not know: no prompt.
 - `true` is not a valid value.
 - The engine adds the prompt when: the setting is on, **and** the client announced X18, **and** the session is interactive (no sub-agent, no headless run, no chat gateway). This is its own condition. It does not use the one of Plan mode.
-- The daemon serves several clients with one prompt. It announces X18 only after 8.6 is in all its clients.
+- The daemon serves several clients with one prompt. It announces X18 only after 8.6 is in all its clients. For the engine, the client is then the daemon and not the chat gateway. So the daemon opens the session of a remote client with `_meta.intelligentUi: false`, and the engine leaves the prompt out. This is a key of its own, not `planMode`.
 
 Setting, off by default, read by both engines (`~/.zycode/agent.toml`):
 
@@ -265,6 +270,8 @@ Use a block for: a sizing or cost calculation, a trade-off, measured numbers sid
 | 5. Terminal | 8.5 | about 1,200 lines Rust |
 
 `<HtmlView>` is after step 5, if ever.
+
+State on 2026-12-27: steps 3 to 5 were written before the gate of step 2. The test with real models was not run (the owner, 2026-12-25: not yet). So the setting stays off by default until the numbers of section 13 are met.
 
 ## 13. Tests
 
