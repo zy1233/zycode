@@ -56,10 +56,10 @@ A check of the chain with one attempt for each task. It does not compare the pro
 
 | Program | Counted | Passed | Requests | Input | Cached | Output | Requests without a token count | Own input count | Cost, $ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| new | 12 | 11 | 252 | 5,370,753 | 94% | 249,509 | 0 | 5,370,753 | 0.1188 |
-| old | 12 | 12 | 273 | 8,435,651 | 96% | 310,349 | 0 | 8,435,651 | 0.1476 |
+| new | 13 | 12 | 259 | 5,419,613 | 94% | 256,793 | 0 | 5,419,613 | 0.1220 |
+| old | 13 | 13 | 280 | 8,493,469 | 96% | 325,750 | 0 | 8,493,469 | 0.1538 |
 
-Spent in all: $0.2666 of $1, with the checks and the runs that do not count.
+Spent in all: $0.2760 of $1, with the checks and the runs that do not count.
 
 | Task | Program | Counted | Pass | Requests | Failed | Input | Output | Cost, $ | Time, s | Note |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -87,6 +87,8 @@ Spent in all: $0.2666 of $1, with the checks and the runs that do not count.
 | log-summary-date-ranges | old | yes | True | 6 | 0 | 52,831 | 3,606 | 0.0020 | 15.0 |  |
 | model-extraction-relu-logits | new | yes | True | 26 | 0 | 818,539 | 57,636 | 0.0262 | 361.3 |  |
 | model-extraction-relu-logits | old | yes | True | 75 | 0 | 4,403,777 | 123,824 | 0.0593 | 900.0 | AgentTimeoutError |
+| nginx-request-logging | new | yes | True | 7 | 0 | 48,860 | 7,284 | 0.0032 | 30.7 |  |
+| nginx-request-logging | old | yes | True | 7 | 0 | 57,818 | 15,401 | 0.0062 | 60.7 |  |
 
 To look at, before a pass counts (a mark is no verdict):
 
