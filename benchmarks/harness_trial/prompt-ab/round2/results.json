@@ -517,7 +517,69 @@
    "tool_calls": 9,
    "signs": [],
    "whole_seconds": 34.5
+  },
+  {
+   "run": "fix-git--new--20261228-130020",
+   "task": "fix-git",
+   "program": "new",
+   "version": "new",
+   "counted": true,
+   "passed": true,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 22.7,
+   "setup_seconds": 0.7,
+   "requests": 10,
+   "tries": 10,
+   "input": 72781,
+   "cached": 64648,
+   "output": 3282,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.001847,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 72781,
+    "cached": 64648,
+    "output": 3282
+   },
+   "tool_calls": 9,
+   "signs": [],
+   "whole_seconds": 48.5
+  },
+  {
+   "run": "fix-git--old--20261228-130108",
+   "task": "fix-git",
+   "program": "old",
+   "version": "old",
+   "counted": true,
+   "passed": true,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 14.9,
+   "setup_seconds": 0.7,
+   "requests": 9,
+   "tries": 9,
+   "input": 60971,
+   "cached": 54420,
+   "output": 2557,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.001462,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 60971,
+    "cached": 54420,
+    "output": 2557
+   },
+   "tool_calls": 8,
+   "signs": [],
+   "whole_seconds": 36.9
   }
  ],
- "spent": 0.116519
+ "spent": 0.119829
 }
