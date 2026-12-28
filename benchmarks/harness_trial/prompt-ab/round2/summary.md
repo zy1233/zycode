@@ -56,10 +56,10 @@ A check of the chain with one attempt for each task. It does not compare the pro
 
 | Program | Counted | Passed | Requests | Input | Cached | Output | Requests without a token count | Own input count | Cost, $ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| new | 2 | 2 | 61 | 1,731,074 | 96% | 51,324 | 0 | 1,731,074 | 0.0265 |
-| old | 2 | 2 | 70 | 2,345,171 | 96% | 64,592 | 0 | 2,345,171 | 0.0335 |
+| new | 3 | 3 | 65 | 1,750,202 | 96% | 52,655 | 0 | 1,750,202 | 0.0273 |
+| old | 3 | 3 | 77 | 2,382,890 | 96% | 66,692 | 0 | 2,382,890 | 0.0346 |
 
-Spent in all: $0.0602 of $1, with the checks and the runs that do not count.
+Spent in all: $0.0621 of $1, with the checks and the runs that do not count.
 
 | Task | Program | Counted | Pass | Requests | Failed | Input | Output | Cost, $ | Time, s | Note |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -67,6 +67,8 @@ Spent in all: $0.0602 of $1, with the checks and the runs that do not count.
 | caffe-cifar-10 | old | yes | True | 57 | 0 | 2,224,716 | 31,733 | 0.0206 | 2043.2 | look at: source 4, web 1 |
 | chess-best-move | new | yes | True | 13 | 0 | 104,531 | 19,612 | 0.0078 | 83.7 | look at: engine 1 |
 | chess-best-move | old | yes | True | 13 | 0 | 120,455 | 32,859 | 0.0129 | 135.6 | look at: engine 1 |
+| code-from-image | new | yes | True | 4 | 0 | 19,128 | 1,331 | 0.0007 | 6.6 |  |
+| code-from-image | old | yes | True | 7 | 0 | 37,719 | 2,100 | 0.0011 | 14.3 |  |
 
 To look at, before a pass counts (a mark is no verdict):
 
