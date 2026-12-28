@@ -56,10 +56,10 @@ A check of the chain with one attempt for each task. It does not compare the pro
 
 | Program | Counted | Passed | Requests | Input | Cached | Output | Requests without a token count | Own input count | Cost, $ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| new | 20 | 18 | 410 | 7,639,558 | 94% | 486,258 | 0 | 7,639,558 | 0.2156 |
-| old | 20 | 19 | 417 | 10,515,109 | 96% | 504,511 | 0 | 10,515,109 | 0.2285 |
+| new | 21 | 19 | 418 | 7,733,855 | 94% | 495,737 | 0 | 7,733,855 | 0.2202 |
+| old | 21 | 20 | 432 | 10,684,079 | 96% | 518,485 | 0 | 10,684,079 | 0.2349 |
 
-Spent in all: $0.4443 of $1, with the checks and the runs that do not count.
+Spent in all: $0.4553 of $1, with the checks and the runs that do not count.
 
 | Task | Program | Counted | Pass | Requests | Failed | Input | Output | Cost, $ | Time, s | Note |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -103,6 +103,8 @@ Spent in all: $0.4443 of $1, with the checks and the runs that do not count.
 | rstan-to-pystan | old | yes | True | 34 | 0 | 812,642 | 16,493 | 0.0103 | 529.0 |  |
 | sparql-university | new | yes | True | 14 | 0 | 185,556 | 38,840 | 0.0152 | 142.0 |  |
 | sparql-university | old | yes | True | 10 | 0 | 76,708 | 25,609 | 0.0097 | 124.1 |  |
+| sqlite-db-truncate | new | yes | True | 8 | 0 | 94,297 | 9,479 | 0.0046 | 38.3 |  |
+| sqlite-db-truncate | old | yes | True | 15 | 0 | 168,970 | 13,974 | 0.0064 | 60.1 |  |
 
 To look at, before a pass counts (a mark is no verdict):
 
