@@ -56,10 +56,10 @@ A check of the chain with one attempt for each task. It does not compare the pro
 
 | Program | Counted | Passed | Requests | Input | Cached | Output | Requests without a token count | Own input count | Cost, $ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| new | 14 | 13 | 272 | 5,486,147 | 94% | 283,860 | 0 | 5,486,147 | 0.1321 |
-| old | 14 | 14 | 302 | 8,710,644 | 96% | 389,133 | 0 | 8,710,644 | 0.1775 |
+| new | 15 | 14 | 314 | 6,328,105 | 94% | 372,000 | 0 | 6,328,105 | 0.1669 |
+| old | 15 | 15 | 310 | 8,775,090 | 96% | 406,655 | 0 | 8,775,090 | 0.1844 |
 
-Spent in all: $0.3098 of $1, with the checks and the runs that do not count.
+Spent in all: $0.3516 of $1, with the checks and the runs that do not count.
 
 | Task | Program | Counted | Pass | Requests | Failed | Input | Output | Cost, $ | Time, s | Note |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -91,6 +91,8 @@ Spent in all: $0.3098 of $1, with the checks and the runs that do not count.
 | nginx-request-logging | old | yes | True | 7 | 0 | 57,818 | 15,401 | 0.0062 | 60.7 |  |
 | polyglot-c-py | new | yes | True | 13 | 0 | 66,534 | 27,067 | 0.0100 | 117.0 |  |
 | polyglot-c-py | old | yes | True | 22 | 0 | 217,175 | 63,383 | 0.0237 | 261.1 |  |
+| portfolio-optimization | new | yes | True | 42 | 0 | 841,958 | 88,140 | 0.0349 | 573.3 |  |
+| portfolio-optimization | old | yes | True | 8 | 0 | 64,446 | 17,522 | 0.0069 | 110.6 |  |
 
 To look at, before a pass counts (a mark is no verdict):
 
