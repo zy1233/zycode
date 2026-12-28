@@ -52,11 +52,11 @@ A check of the chain with one attempt for each task. It does not compare the pro
 
 | Program | Counted | Passed | Requests | Input | Cached | Output | Requests without a token count | Own input count | Cost, $ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| zycode | 16 | 13 | 312 | 7,895,934 | 95% | 340,636 | 0 | 7,895,934 | 0.1594 |
-| pi | 16 | 16 | 378 | 14,331,923 | 95% | 365,043 | 0 | 14,331,923 | 0.2036 |
-| mcode | 16 | 15 | 220 | 6,480,504 | 94% | 326,543 | 0 | not known | 0.1541 |
+| zycode | 17 | 14 | 324 | 7,987,225 | 95% | 348,035 | 0 | 7,987,225 | 0.1628 |
+| pi | 17 | 17 | 394 | 14,457,004 | 95% | 370,099 | 0 | 14,457,004 | 0.2067 |
+| mcode | 17 | 16 | 238 | 6,884,334 | 94% | 335,836 | 0 | not known | 0.1592 |
 
-Spent in all: $0.5173 of $3.29, with the checks and the runs that do not count.
+Spent in all: $0.5288 of $3.29, with the checks and the runs that do not count.
 
 | Task | Program | Counted | Pass | Requests | Failed | Input | Output | Cost, $ | Time, s | Note |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -108,6 +108,9 @@ Spent in all: $0.5173 of $3.29, with the checks and the runs that do not count.
 | prove-plus-comm | zycode | yes | True | 7 | 0 | 30,854 | 2,661 | 0.0011 | 12.9 |  |
 | prove-plus-comm | pi | yes | True | 8 | 0 | 22,124 | 1,308 | 0.0008 | 11.8 |  |
 | prove-plus-comm | mcode | yes | True | 3 | 0 | 48,646 | 3,099 | 0.0015 | 23.5 |  |
+| pypi-server | zycode | yes | True | 12 | 0 | 91,291 | 7,399 | 0.0035 | 48.2 |  |
+| pypi-server | pi | yes | True | 16 | 0 | 125,081 | 5,056 | 0.0030 | 42.1 |  |
+| pypi-server | mcode | yes | True | 18 | 0 | 403,830 | 9,293 | 0.0050 | 82.9 |  |
 
 To look at, before a pass counts (a mark is no verdict):
 
