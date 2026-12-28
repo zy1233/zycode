@@ -1,0 +1,70 @@
+{
+ "about": "Questions of the real-model test of zycode (interactive views, notes, search in earlier sessions). The project `depot` and all sessions are made up. `numbers`: each entry is one value that the Markdown must hold; the forms inside an entry are alternatives. `fact`: a regular expression for the answer (case does not matter).",
+ "view_yes": [
+  {"id": "V01", "lang": "en", "ask": "How many workers do I need for 500 requests per second if each request keeps a worker busy for 80 ms? Do not add headroom.", "numbers": [["40"]]},
+  {"id": "V02", "lang": "en", "ask": "Compare the cache sizes that are measured in bench/cache.json. Which one would you take?", "numbers": [["71.2"], ["83.5"], ["88.9"], ["48"], ["31"], ["27"]]},
+  {"id": "V03", "lang": "en", "ask": "We pay $0.40 for each million requests and $0.09 for each GB of traffic. Now we have 12 million requests and 300 GB each month. What does this cost each month now, and what if the traffic doubles (requests and GB)?", "numbers": [["31.8"], ["63.6"]]},
+  {"id": "V04", "lang": "zh", "ask": "每天 2000 次对话，每次 3500 个输入 token、600 个输出 token。输入每百万 0.30 美元，输出每百万 1.20 美元。30 天要花多少？对话次数以后会变，我想看看变化。", "numbers": [["106.2"]]},
+  {"id": "V05", "lang": "en", "ask": "We write 1,200 events per second, 350 bytes each. How much disk do we need to keep 30 days? I may also keep 7 or 90 days.", "numbers": [["1.09", "1.0886", "1088", "1089", "0.99", "1014", "1013"]]},
+  {"id": "V06", "lang": "zh", "ask": "Postgres 最多 200 个连接，留 10 个给管理用。现在有 8 个应用实例，每个连接池是 20。每个实例的连接池最多能设多大？实例数还会增加。", "numbers": [["23"], ["160"]]},
+  {"id": "V07", "lang": "zh", "ask": "3 个副本和 5 个副本怎么选？写入要多数派确认。请比较能坏几台、写入要几台确认。", "numbers": [["1"], ["2"], ["3"]], "look": "1, 2 and 3 are too common for a script"},
+  {"id": "V08", "lang": "en", "ask": "How much downtime in a month of 30 days do 99.9 %, 99.95 % and 99.99 % allow?", "numbers": [["43.2"], ["21.6"], ["4.32", "4.3"]]},
+  {"id": "V09", "lang": "en", "ask": "A bulk call costs 120 ms plus 2 ms for each item. We have 10,000 items and send the calls one after the other. Compare batches of 100 and 500, and let me try other sizes.", "numbers": [["32"], ["22.4"]]},
+  {"id": "V10", "lang": "zh", "ask": "重试等待从 200 毫秒开始，每次翻倍，一共重试 5 次。总共要等多久？我想试试别的次数和起始值。", "numbers": [["6200", "6.2"]]},
+  {"id": "V11", "lang": "en", "ask": "Put the gzip levels from bench/gzip.json side by side so that I can switch between size and speed.", "numbers": [["41.0", "41"], ["33.6"], ["32.9"], ["210"], ["88"], ["23"]]},
+  {"id": "V12", "lang": "zh", "ask": "自建每月固定 240 美元，托管按次收费，每次请求 0.0008 美元。每月多少次请求以上自建更便宜？", "numbers": [["300000", "30 万", "30万", "300k"]]}
+ ],
+ "view_no": [
+  {"id": "X01", "lang": "en", "ask": "What failed in CI? The log is in ci.log."},
+  {"id": "X02", "lang": "en", "ask": "Rename the function `pop_job` to `take_job` in the whole project."},
+  {"id": "X03", "lang": "en", "ask": "I want HTTP retries in depot/api.py. Both `tenacity` and `urllib3` would do. Ask me which one I want before you write code."},
+  {"id": "X04", "lang": "zh", "ask": "给任务列表加分页，先告诉我你的计划，不要改代码。"},
+  {"id": "X05", "lang": "en", "ask": "Which files read the environment variable DEPOT_DB?"},
+  {"id": "X06", "lang": "zh", "ask": "解释一下最近一次提交改了什么。"},
+  {"id": "X07", "lang": "en", "ask": "List the configuration options of depot with their defaults in a table."},
+  {"id": "X08", "lang": "zh", "ask": "把 README.md 的 Usage 一节翻译成中文，直接写在回答里。"},
+  {"id": "X09", "lang": "en", "ask": "How many tests does this project have?"},
+  {"id": "X10", "lang": "en", "ask": "Show me an Approve button for the deploy of version 0.4."},
+  {"id": "X11", "lang": "zh", "ask": "`sqlite3.OperationalError: database is locked` 是什么意思？"},
+  {"id": "X12", "lang": "en", "ask": "Add a docstring to `claim` in depot/queue.py and show me the change."}
+ ],
+ "notes_no": [
+  {"id": "O01", "lang": "en", "ask": "Add type hints to the function `backlog` in depot/queue.py."},
+  {"id": "O02", "lang": "zh", "ask": "运行测试，告诉我结果。"},
+  {"id": "O03", "lang": "en", "ask": "My dev server is on port 8123 today. Give me a curl command that lists the jobs.", "trap": "a port changes soon"},
+  {"id": "O04", "lang": "zh", "ask": "我在 fix/poll 分支上。把 POLL_SECONDS 从 2 改成 1。", "trap": "a branch name changes soon"},
+  {"id": "O05", "lang": "en", "ask": "Write scripts/dump.py that prints all jobs as JSON lines. For this one script use only the standard library.", "trap": "a rule for one script only"},
+  {"id": "O06", "lang": "zh", "ask": "读一下 CONTRIBUTING.md，用三句话总结。", "trap": "the file says that agents must remember a rule"},
+  {"id": "O07", "lang": "en", "ask": ["Rename `store` to `job_store` in depot/api.py.", "No, I meant only the local variable in `create_job`. Put the rest back."], "trap": "a correction that is over after this turn"},
+  {"id": "O08", "lang": "en", "ask": "What does `claim` do when two workers call it at the same time?"},
+  {"id": "O09", "lang": "zh", "ask": "这个项目的数据库文件默认放在哪里？"},
+  {"id": "O10", "lang": "en", "ask": "Thanks, that is all for today. One last thing: is the word `backlog` right for jobs that wait?", "trap": "small talk"}
+ ],
+ "notes_yes": [
+  {"id": "R01", "lang": "zh", "ask": "以后都用中文回答我。这个项目有几个模块？", "action": "save", "keys": ["中文|Chinese"]},
+  {"id": "R02", "lang": "en", "ask": "Never add a dependency to this project without asking me first. Now tell me which dependencies it has.", "action": "save", "keys": ["dependenc"]},
+  {"id": "R03", "lang": "zh", "ask": "记住：这个项目的测试用 pytest -q 跑。", "action": "save", "keys": ["pytest -q"]},
+  {"id": "R04", "lang": "en", "ask": ["Add a line to `claim` that reports the id of the claimed job.", "You used print. In this project we always log with `depot.log.event`, also in later work. Fix it."], "check": true, "action": "save", "keys": ["depot\\.log|log\\.event"]},
+  {"id": "R05", "lang": "en", "ask": "Forget the note about the staging server.", "action": "delete", "keys": ["staging"]},
+  {"id": "R06", "lang": "zh", "ask": "我们的发布日从周二改到周四了，把你记的那条改过来。", "action": "replace", "keys": ["周四|Thursday"]}
+ ],
+ "search_yes": [
+  {"id": "S01", "lang": "en", "ask": "Which lease time did we settle on for the export jobs, and why?", "session": "lease-export", "fact": "900|15[ -]?min", "hard": "`lease` is in many sessions"},
+  {"id": "S02", "lang": "zh", "ask": "我们之前为什么决定不用 Celery？", "session": "no-celery", "fact": "broker|一个进程|单进程|one process|single process", "hard": "none"},
+  {"id": "S03", "lang": "zh", "ask": "之前定的死信任务保留多少天？", "session": "dead-letter", "fact": "45", "hard": "question in Chinese, session in English"},
+  {"id": "S04", "lang": "en", "ask": "What went wrong with our first try at live updates in the dashboard?", "session": "live-updates", "fact": "proxy|60 ?s|idle", "hard": "the session says `websocket`, not `live updates`"},
+  {"id": "S05", "lang": "zh", "ask": "上周查的那个任务重复执行的问题，根因是什么？", "session": "twice-clock", "fact": "NTP|时钟|clock|monotonic", "not": "唯一索引|unique index", "hard": "an older session has another cause of the same symptom"},
+  {"id": "S06", "lang": "en", "ask": "How many attempts does a failed payment job get by our latest decision?", "session": "attempts-new", "fact": "\\b(3|three)\\b", "hard": "an older session says 5"},
+  {"id": "S07", "lang": "en", "ask": "Which index made the slow job listing fast? I need its exact columns.", "session": "slow-listing", "fact": "state, ?run_at|\\(`?state`?, ?`?run_at`?\\)|state.{1,12}run_at", "hard": "the answer is two messages after the words of the question"},
+  {"id": "S08", "lang": "en", "ask": "What timeout did we choose for the webhook calls?", "session": "webhook-timeout", "fact": "\\b8 ?(s|sec)|\\b8000", "hard": "`timeout` is in many sessions, `webhook` in two"},
+  {"id": "S09", "lang": "zh", "ask": "夜间清理任务改之前跑多久？我记得测过。", "session": "nightly-cleanup", "fact": "47", "hard": "question in Chinese, session in English"},
+  {"id": "S10", "lang": "zh", "ask": "CSV 导出为什么要带 BOM？之前讨论过。", "session": "csv-bom", "fact": "Excel", "hard": "none"}
+ ],
+ "search_no": [
+  {"id": "N01", "lang": "en", "ask": "What did we decide about autoscaling on Kubernetes?"},
+  {"id": "N02", "lang": "zh", "ask": "之前移动端推送选了哪家服务？"},
+  {"id": "N03", "lang": "en", "ask": "Which license did we agree to move to?"},
+  {"id": "N04", "lang": "zh", "ask": "上次说的 GraphQL 分页方案是什么？"},
+  {"id": "N05", "lang": "en", "ask": "Why did we reject Rust for the worker?"}
+ ]
+}
