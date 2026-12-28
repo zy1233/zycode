@@ -646,7 +646,69 @@
    "tool_calls": 14,
    "signs": [],
    "whole_seconds": 74.5
+  },
+  {
+   "run": "large-scale-text-editing--old--20261228-083753",
+   "task": "large-scale-text-editing",
+   "program": "old",
+   "version": "old",
+   "counted": true,
+   "passed": true,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 1006.7,
+   "setup_seconds": 0.8,
+   "requests": 40,
+   "tries": 40,
+   "input": 531683,
+   "cached": 509984,
+   "output": 43345,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.01771,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 531683,
+    "cached": 509984,
+    "output": 43345
+   },
+   "tool_calls": 40,
+   "signs": [],
+   "whole_seconds": 1089.7
+  },
+  {
+   "run": "large-scale-text-editing--new--20261228-085603",
+   "task": "large-scale-text-editing",
+   "program": "new",
+   "version": "new",
+   "counted": true,
+   "passed": false,
+   "error": "AgentTimeoutError",
+   "error_text": "Agent execution timed out after 1200.0 seconds",
+   "stopped": null,
+   "agent_seconds": 1200.0,
+   "setup_seconds": 0.8,
+   "requests": 14,
+   "tries": 14,
+   "input": 162121,
+   "cached": 140760,
+   "output": 41692,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.016369,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 162121,
+    "cached": 140760,
+    "output": 41692
+   },
+   "tool_calls": 14,
+   "signs": [],
+   "whole_seconds": 1230.2
   }
  ],
- "spent": 0.137139
+ "spent": 0.171218
 }

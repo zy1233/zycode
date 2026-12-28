@@ -56,10 +56,10 @@ A check of the chain with one attempt for each task. It does not compare the pro
 
 | Program | Counted | Passed | Requests | Input | Cached | Output | Requests without a token count | Own input count | Cost, $ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| old | 9 | 8 | 175 | 5,521,344 | 96% | 142,807 | 0 | 5,521,344 | 0.0763 |
-| new | 9 | 8 | 142 | 4,149,888 | 96% | 94,224 | 0 | 4,149,888 | 0.0530 |
+| old | 10 | 9 | 215 | 6,053,027 | 96% | 186,152 | 0 | 6,053,027 | 0.0940 |
+| new | 10 | 8 | 156 | 4,312,009 | 96% | 135,916 | 0 | 4,312,009 | 0.0694 |
 
-Spent in all: $0.1371 of $1, with the checks and the runs that do not count.
+Spent in all: $0.1712 of $1, with the checks and the runs that do not count.
 
 | Task | Program | Counted | Pass | Requests | Failed | Input | Output | Cost, $ | Time, s | Note |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -81,6 +81,8 @@ Spent in all: $0.1371 of $1, with the checks and the runs that do not count.
 | hf-model-inference | new | yes | True | 12 | 0 | 77,014 | 4,212 | 0.0023 | 36.6 |  |
 | kv-store-grpc | old | yes | True | 11 | 0 | 63,506 | 10,669 | 0.0043 | 50.4 |  |
 | kv-store-grpc | new | yes | True | 13 | 0 | 78,910 | 12,974 | 0.0052 | 55.8 |  |
+| large-scale-text-editing | old | yes | True | 40 | 0 | 531,683 | 43,345 | 0.0177 | 1006.7 |  |
+| large-scale-text-editing | new | yes | False | 14 | 0 | 162,121 | 41,692 | 0.0164 | 1200.0 | AgentTimeoutError |
 
 To look at, before a pass counts (a mark is no verdict):
 
