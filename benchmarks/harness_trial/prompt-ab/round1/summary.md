@@ -56,10 +56,10 @@ A check of the chain with one attempt for each task. It does not compare the pro
 
 | Program | Counted | Passed | Requests | Input | Cached | Output | Requests without a token count | Own input count | Cost, $ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| old | 15 | 14 | 312 | 7,495,037 | 96% | 411,801 | 0 | 7,495,037 | 0.1820 |
-| new | 15 | 13 | 248 | 5,783,930 | 95% | 292,235 | 0 | 5,783,930 | 0.1331 |
+| old | 16 | 15 | 319 | 7,522,051 | 96% | 413,957 | 0 | 7,522,051 | 0.1829 |
+| new | 16 | 14 | 257 | 5,818,538 | 95% | 295,171 | 0 | 5,818,538 | 0.1343 |
 
-Spent in all: $0.3229 of $1, with the checks and the runs that do not count.
+Spent in all: $0.3251 of $1, with the checks and the runs that do not count.
 
 | Task | Program | Counted | Pass | Requests | Failed | Input | Output | Cost, $ | Time, s | Note |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -93,6 +93,8 @@ Spent in all: $0.3229 of $1, with the checks and the runs that do not count.
 | polyglot-c-py | new | yes | True | 11 | 0 | 49,744 | 39,727 | 0.0143 | 149.9 |  |
 | portfolio-optimization | old | yes | True | 42 | 0 | 912,585 | 89,856 | 0.0361 | 483.3 |  |
 | portfolio-optimization | new | yes | True | 40 | 0 | 1,006,163 | 56,087 | 0.0246 | 617.6 |  |
+| prove-plus-comm | old | yes | True | 7 | 0 | 27,014 | 2,156 | 0.0010 | 16.6 |  |
+| prove-plus-comm | new | yes | True | 9 | 0 | 34,608 | 2,936 | 0.0013 | 16.0 |  |
 
 To look at, before a pass counts (a mark is no verdict):
 
