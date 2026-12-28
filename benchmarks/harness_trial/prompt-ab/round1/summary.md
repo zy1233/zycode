@@ -34,8 +34,8 @@ A check of the chain with one attempt for each task. It does not compare the pro
    6004
   ],
   "seconds": [
-   2.0,
-   1.3
+   1.3,
+   0.8
   ],
   "provider": "Meta"
  },
@@ -59,7 +59,7 @@ A check of the chain with one attempt for each task. It does not compare the pro
 | old | 9 | 8 | 175 | 5,521,344 | 96% | 142,807 | 0 | 5,521,344 | 0.0763 |
 | new | 9 | 8 | 142 | 4,149,888 | 96% | 94,224 | 0 | 4,149,888 | 0.0530 |
 
-Spent in all: $0.1301 of $1, with the checks and the runs that do not count.
+Spent in all: $0.1371 of $1, with the checks and the runs that do not count.
 
 | Task | Program | Counted | Pass | Requests | Failed | Input | Output | Cost, $ | Time, s | Note |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
