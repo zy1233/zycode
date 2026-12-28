@@ -609,6 +609,14 @@ impl ZycodeEnv {
         copy_text_to_os_clipboard(&text)
     }
 
+    /// Returns whether the desktop environment exposes a system tray host.
+    /// Windows and macOS always provide a tray/menu bar; on Linux, probes the session D-Bus for
+    /// `org.kde.StatusNotifierWatcher` so stock GNOME without an AppIndicator extension falls back
+    /// to minimizing instead of hiding an unreachable window.
+    pub fn system_tray_available() -> bool {
+        detect_system_tray_available()
+    }
+
     /// Deterministic E2E helper: writes or removes (`content == ""` deletes? No, always writes) a file inside a temp_dir repo.
     pub fn write_e2e_file(
         repo_path: String,
@@ -2270,5 +2278,114 @@ mod tests {
                 .map(Vec::len),
             Some(1)
         );
+    }
+
+    #[test]
+    fn parses_status_notifier_owner_outputs_and_gnome_fallback() {
+        assert_eq!(parse_status_notifier_owner("(true,)\n"), Some(true));
+        assert_eq!(parse_status_notifier_owner("(false,)\n"), Some(false));
+        assert_eq!(parse_status_notifier_owner("   boolean true\n"), Some(true));
+        assert_eq!(parse_status_notifier_owner("   boolean false\n"), Some(false));
+        assert_eq!(parse_status_notifier_owner("b true\n"), Some(true));
+        assert_eq!(parse_status_notifier_owner("b false\n"), Some(false));
+        assert_eq!(parse_status_notifier_owner("unexpected"), None);
+
+        assert!(!linux_desktop_fallback_tray_available(Some("ubuntu:GNOME")));
+        assert!(!linux_desktop_fallback_tray_available(Some("GNOME")));
+        assert!(linux_desktop_fallback_tray_available(Some("KDE")));
+        assert!(linux_desktop_fallback_tray_available(Some("Hyprland")));
+        assert!(linux_desktop_fallback_tray_available(None));
+    }
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn parse_status_notifier_owner(stdout: &str) -> Option<bool> {
+    let trimmed = stdout.trim();
+    if trimmed == "(true,)" || trimmed == "b true" || trimmed.contains("boolean true") {
+        Some(true)
+    } else if trimmed == "(false,)" || trimmed == "b false" || trimmed.contains("boolean false") {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn linux_desktop_fallback_tray_available(xdg_current_desktop: Option<&str>) -> bool {
+    let Some(desktop) = xdg_current_desktop else {
+        return true;
+    };
+    !desktop.to_ascii_lowercase().contains("gnome")
+}
+
+#[cfg(target_os = "linux")]
+fn probe_linux_status_notifier_watcher() -> Option<bool> {
+    if std::env::var_os("DBUS_SESSION_BUS_ADDRESS").is_none() {
+        return None;
+    }
+    let probes: &[(&str, &[&str])] = &[
+        (
+            "gdbus",
+            &[
+                "call",
+                "--session",
+                "--timeout",
+                "1",
+                "--dest",
+                "org.freedesktop.DBus",
+                "--object-path",
+                "/org/freedesktop/DBus",
+                "--method",
+                "org.freedesktop.DBus.NameHasOwner",
+                "org.kde.StatusNotifierWatcher",
+            ],
+        ),
+        (
+            "busctl",
+            &[
+                "--user",
+                "--timeout=1",
+                "call",
+                "org.freedesktop.DBus",
+                "/org/freedesktop/DBus",
+                "org.freedesktop.DBus",
+                "NameHasOwner",
+                "s",
+                "org.kde.StatusNotifierWatcher",
+            ],
+        ),
+    ];
+    for (bin, args) in probes {
+        if let Ok(output) = std::process::Command::new(bin).args(*args).output()
+            && output.status.success()
+        {
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            if let Some(has_owner) = parse_status_notifier_owner(&stdout) {
+                return Some(has_owner);
+            }
+        }
+    }
+    None
+}
+
+fn detect_system_tray_available() -> bool {
+    if let Ok(override_val) = std::env::var("ZYCODE_TRAY_AVAILABLE") {
+        match override_val.trim().to_ascii_lowercase().as_str() {
+            "1" | "true" | "yes" => return true,
+            "0" | "false" | "no" => return false,
+            _ => {}
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        if let Some(has_owner) = probe_linux_status_notifier_watcher() {
+            return has_owner;
+        }
+        let desktop = std::env::var("XDG_CURRENT_DESKTOP").ok();
+        return linux_desktop_fallback_tray_available(desktop.as_deref());
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        true
     }
 }

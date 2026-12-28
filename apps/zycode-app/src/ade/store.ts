@@ -108,6 +108,34 @@ function nextClientId(prefix: string): string {
 
 export type ColorSchemePref = "system" | "light" | "dark";
 
+export const MINIMIZE_TO_TRAY_STORAGE_KEY = "zycode.minimizeToTray";
+export const TRAY_HIDE_NOTIFIED_STORAGE_KEY = "zycode.trayHideNotified";
+
+/**
+ * Decides what happens when the main window receives a close request.
+ * System shutdown/logout (`"system"`) always quits; when keeping in tray is enabled,
+ * hides to the tray if a tray host exists, otherwise minimizes so the window stays reachable
+ * (e.g. stock GNOME without the AppIndicator extension).
+ */
+export function resolveWindowCloseAction(
+  minimizeToTray: boolean,
+  reason?: string,
+  trayAvailable = true,
+): "hide" | "minimize" | "quit" {
+  if (reason === "system") return "quit";
+  if (!minimizeToTray) return "quit";
+  return trayAvailable ? "hide" : "minimize";
+}
+
+function probeSystemTrayAvailable(): boolean {
+  try {
+    const fn = (ZycodeEnv as { systemTrayAvailable?: () => boolean }).systemTrayAvailable;
+    return typeof fn === "function" ? Boolean(fn()) : true;
+  } catch {
+    return true;
+  }
+}
+
 export interface ConnectParams {
   home?: string;
   mockEngine?: boolean;
@@ -226,7 +254,9 @@ export function createAdeStore() {
   const setupError = signal<string | null>(null);
   const computerUseMessage = signal<string | null>(null);
   const computerUseError = signal<string | null>(null);
-  const minimizeToTray = signal(false);
+  const minimizeToTray = signal(true);
+  const trayAvailable = signal(probeSystemTrayAvailable());
+  const trayHideNotified = signal(false);
   const colorSchemePref = signal<ColorSchemePref>("system");
   const localePref = signal<LocalePref>("system");
 
@@ -773,6 +803,8 @@ export function createAdeStore() {
       const liveIds = new Set(sessions().map((s) => s.session_id));
       if (prevEpoch && prevEpoch !== hs.daemon_epoch) {
         batch(() => {
+          // The questions of the old daemon ended with it.
+          pendingQuestions.set({});
           snapshots.update((prev) => {
             const next: Record<string, SessionStateSnapshot> = {};
             for (const [sid, snap] of Object.entries(prev)) {
@@ -1842,6 +1874,25 @@ export function createAdeStore() {
     return out;
   };
 
+  /** The agent's open form questions of all sessions, oldest first. */
+  const allPendingQuestions = (): PendingQuestion[] => {
+    // A deleted session has no snapshot any more. Its questions wait for nobody.
+    const map = snapshots();
+    const out = Object.entries(pendingQuestions()).flatMap(([sid, list]) => (map[sid] ? list : []));
+    out.sort((a, b) => a.requested_at_ms - b.requested_at_ms);
+    return out;
+  };
+
+  /** Show the chat that holds a question: the given one, or the oldest when it is not open. */
+  const openPendingQuestion = (requestId?: string) => {
+    const open = allPendingQuestions();
+    const question = open.find((q) => q.request_id === requestId) ?? open[0];
+    if (!question) return;
+    setupWizardOpen.set(false);
+    activeTab.set("chat");
+    if (activeSessionId() !== question.session_id) void selectSession(question.session_id);
+  };
+
   const pendingApprovalCountForSession = (sessionId: string): number =>
     snapshots()[sessionId]?.pending_approvals.length ?? 0;
 
@@ -2216,6 +2267,40 @@ export function createAdeStore() {
     })
     .catch(() => {});
 
+  const setMinimizeToTray = (enabled: boolean) => {
+    minimizeToTray.set(enabled);
+    void Storage.setItem(MINIMIZE_TO_TRAY_STORAGE_KEY, enabled ? "true" : "false").catch(() => {});
+  };
+
+  const refreshTrayAvailable = (): boolean => {
+    const available = probeSystemTrayAvailable();
+    trayAvailable.set(available);
+    return available;
+  };
+
+  const markTrayHideNotified = () => {
+    trayHideNotified.set(true);
+    void Storage.setItem(TRAY_HIDE_NOTIFIED_STORAGE_KEY, "true").catch(() => {});
+  };
+
+  void Storage.getItem(MINIMIZE_TO_TRAY_STORAGE_KEY)
+    .then((saved) => {
+      if (saved === "true") {
+        minimizeToTray.set(true);
+      } else if (saved === "false") {
+        minimizeToTray.set(false);
+      }
+    })
+    .catch(() => {});
+
+  void Storage.getItem(TRAY_HIDE_NOTIFIED_STORAGE_KEY)
+    .then((saved) => {
+      if (saved === "true") {
+        trayHideNotified.set(true);
+      }
+    })
+    .catch(() => {});
+
   const setSidebarCollapsed = (collapsed: boolean) => {
     sidebarCollapsed.set(collapsed);
     void Storage.setItem(SIDEBAR_COLLAPSED_KEY, collapsed ? "true" : "false").catch(() => {});
@@ -2316,6 +2401,8 @@ export function createAdeStore() {
     activeCommittedMessages,
     activeHasMoreHistory,
     allPendingApprovals,
+    allPendingQuestions,
+    openPendingQuestion,
     pendingApprovalCountForSession,
     resolvedApprovals,
     btwOpen,
@@ -2347,6 +2434,11 @@ export function createAdeStore() {
     mcpApps,
     iui,
     minimizeToTray,
+    setMinimizeToTray,
+    trayAvailable,
+    refreshTrayAvailable,
+    trayHideNotified,
+    markTrayHideNotified,
     colorSchemePref,
     setAppearance,
     localePref,

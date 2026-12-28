@@ -24,7 +24,12 @@ import {
   selectRailAnchors,
 } from "./chatAnchors";
 import { ChatSwarmPanel } from "./ChatSwarmPanel";
-import type { ContextCardView } from "./contextBreakdown";
+import {
+  CONTEXT_GRID_COLUMNS,
+  contextCellTooltip,
+  contextGridRows,
+  type ContextCardView,
+} from "./contextBreakdown";
 import { currentLocaleTag, stateLabel, t } from "./i18n";
 import { AppIcon } from "./icons";
 import {
@@ -154,21 +159,37 @@ function contextCellClass(kind: string | null): string {
 }
 
 /** The detailed usage card (`/context`): a grid of 100 cells, a legend, and how it was counted. */
-function ContextCardBody(props: { card: ContextCardView }) {
+export function ContextCardBody(props: { card: ContextCardView }) {
   const card = props.card;
-  const rows: (string | null)[][] = [];
-  for (let r = 0; r < 10; r++) rows.push(card.cells.slice(r * 10, r * 10 + 10));
+  const rows = contextGridRows(card.cells, CONTEXT_GRID_COLUMNS);
+  const tooltipByKind = new Map<string | null, string>();
+  const tooltipFor = (kind: string | null): string => {
+    const cached = tooltipByKind.get(kind);
+    if (cached !== undefined) return cached;
+    const label = contextCellTooltip(card, kind);
+    tooltipByKind.set(kind, label);
+    return label;
+  };
   return (
     <View class="gap-2 min-w-0">
       <Text testID="context-card-header" class="text-xs font-medium text-foreground">
         {card.header}
       </Text>
-      <View testID="context-card-grid" class="gap-0.5 self-start">
-        {rows.map((row) => (
-          <View class="flex-row gap-0.5">
-            {row.map((kind) => (
-              <View class={`h-2.5 w-2.5 rounded-sm ${contextCellClass(kind)}`} />
-            ))}
+      <View testID="context-card-grid" class="w-full gap-1">
+        {rows.map((row, rowIdx) => (
+          <View testID={`context-card-grid-row-${rowIdx}`} class="w-full flex-row gap-1">
+            {row.map((kind, colIdx) => {
+              const cellIdx = rowIdx * CONTEXT_GRID_COLUMNS + colIdx;
+              const label = tooltipFor(kind);
+              return (
+                <View
+                  testID={`context-card-cell-${cellIdx}`}
+                  accessibilityLabel={label}
+                  tooltip={<AppTooltip label={label} placement="top" delay={120} />}
+                  class={`flex-1 h-3 rounded-sm hover:opacity-80 hover:ring-1 hover:ring-ring ${contextCellClass(kind)}`}
+                />
+              );
+            })}
           </View>
         ))}
       </View>
