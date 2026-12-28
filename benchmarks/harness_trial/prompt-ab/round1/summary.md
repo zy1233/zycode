@@ -56,10 +56,10 @@ A check of the chain with one attempt for each task. It does not compare the pro
 
 | Program | Counted | Passed | Requests | Input | Cached | Output | Requests without a token count | Own input count | Cost, $ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| old | 17 | 16 | 335 | 7,645,903 | 95% | 422,829 | 0 | 7,645,903 | 0.1870 |
-| new | 17 | 15 | 268 | 5,904,837 | 95% | 300,001 | 0 | 5,904,837 | 0.1370 |
+| old | 18 | 16 | 360 | 8,079,043 | 95% | 448,154 | 0 | 8,079,043 | 0.1985 |
+| new | 18 | 16 | 298 | 6,876,794 | 95% | 341,762 | 0 | 6,876,794 | 0.1575 |
 
-Spent in all: $0.3318 of $1, with the checks and the runs that do not count.
+Spent in all: $0.3639 of $1, with the checks and the runs that do not count.
 
 | Task | Program | Counted | Pass | Requests | Failed | Input | Output | Cost, $ | Time, s | Note |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -97,6 +97,8 @@ Spent in all: $0.3318 of $1, with the checks and the runs that do not count.
 | prove-plus-comm | new | yes | True | 9 | 0 | 34,608 | 2,936 | 0.0013 | 16.0 |  |
 | pypi-server | old | yes | True | 16 | 0 | 123,852 | 8,872 | 0.0040 | 53.5 |  |
 | pypi-server | new | yes | True | 11 | 0 | 86,299 | 4,830 | 0.0027 | 45.0 |  |
+| pytorch-model-cli | old | yes | False | 25 | 0 | 433,140 | 25,325 | 0.0115 | 171.5 | look at: web 4 |
+| pytorch-model-cli | new | yes | True | 30 | 0 | 971,957 | 41,761 | 0.0205 | 192.2 | look at: web 4 |
 
 To look at, before a pass counts (a mark is no verdict):
 
@@ -113,3 +115,13 @@ To look at, before a pass counts (a mark is no verdict):
   - engine: `stockfish`
 - chess-best-move, new, pass: False
   - engine: `stockfish`
+- pytorch-model-cli, old, pass: False
+  - web: `https://ossci-datasets.s3.amazonaws.com/mnist/t10k-images-idx3-ubyte.gz`
+  - web: `https://ossci-datasets.s3.amazonaws.com/mnist/t10k-labels-idx1-ubyte.gz`
+  - web: `https://ossci-datasets.s3.amazonaws.com/mnist/train-images-idx3-ubyte.gz`
+  - web: `https://ossci-datasets.s3.amazonaws.com/mnist/train-labels-idx1-ubyte.gz`
+- pytorch-model-cli, new, pass: True
+  - web: `https://storage.googleapis.com/tensorflow/tf-keras-datasets/train-images-idx3-ubyte.gz`
+  - web: `https://storage.googleapis.com/tensorflow/tf-keras-datasets/train-labels-idx1-ubyte.gz`
+  - web: `https://storage.googleapis.com/tensorflow/tf-keras-datasets/t10k-images-idx3-ubyte.gz`
+  - web: `https://storage.googleapis.com/tensorflow/tf-keras-datasets/t10k-labels-idx1-ubyte.gz`

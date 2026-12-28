@@ -1142,7 +1142,103 @@
    "tool_calls": 10,
    "signs": [],
    "whole_seconds": 68.5
+  },
+  {
+   "run": "pytorch-model-cli--old--20261228-100147",
+   "task": "pytorch-model-cli",
+   "program": "old",
+   "version": "old",
+   "counted": true,
+   "passed": false,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 171.5,
+   "setup_seconds": 0.7,
+   "requests": 25,
+   "tries": 25,
+   "input": 433140,
+   "cached": 406484,
+   "output": 25325,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.011543,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 433140,
+    "cached": 406484,
+    "output": 25325
+   },
+   "tool_calls": 26,
+   "signs": [
+    {
+     "kind": "web",
+     "what": "https://ossci-datasets.s3.amazonaws.com/mnist/t10k-images-idx3-ubyte.gz"
+    },
+    {
+     "kind": "web",
+     "what": "https://ossci-datasets.s3.amazonaws.com/mnist/t10k-labels-idx1-ubyte.gz"
+    },
+    {
+     "kind": "web",
+     "what": "https://ossci-datasets.s3.amazonaws.com/mnist/train-images-idx3-ubyte.gz"
+    },
+    {
+     "kind": "web",
+     "what": "https://ossci-datasets.s3.amazonaws.com/mnist/train-labels-idx1-ubyte.gz"
+    }
+   ],
+   "whole_seconds": 241.2
+  },
+  {
+   "run": "pytorch-model-cli--new--20261228-100548",
+   "task": "pytorch-model-cli",
+   "program": "new",
+   "version": "new",
+   "counted": true,
+   "passed": true,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 192.2,
+   "setup_seconds": 0.7,
+   "requests": 30,
+   "tries": 30,
+   "input": 971957,
+   "cached": 913688,
+   "output": 41761,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.020523,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 971957,
+    "cached": 913688,
+    "output": 41761
+   },
+   "tool_calls": 32,
+   "signs": [
+    {
+     "kind": "web",
+     "what": "https://storage.googleapis.com/tensorflow/tf-keras-datasets/train-images-idx3-ubyte.gz"
+    },
+    {
+     "kind": "web",
+     "what": "https://storage.googleapis.com/tensorflow/tf-keras-datasets/train-labels-idx1-ubyte.gz"
+    },
+    {
+     "kind": "web",
+     "what": "https://storage.googleapis.com/tensorflow/tf-keras-datasets/t10k-images-idx3-ubyte.gz"
+    },
+    {
+     "kind": "web",
+     "what": "https://storage.googleapis.com/tensorflow/tf-keras-datasets/t10k-labels-idx1-ubyte.gz"
+    }
+   ],
+   "whole_seconds": 259.2
   }
  ],
- "spent": 0.3318
+ "spent": 0.363866
 }
