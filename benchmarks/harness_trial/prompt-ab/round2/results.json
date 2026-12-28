@@ -1080,7 +1080,69 @@
    "tool_calls": 11,
    "signs": [],
    "whole_seconds": 206.8
+  },
+  {
+   "run": "prove-plus-comm--new--20261228-141814",
+   "task": "prove-plus-comm",
+   "program": "new",
+   "version": "new",
+   "counted": true,
+   "passed": true,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 20.7,
+   "setup_seconds": 0.7,
+   "requests": 9,
+   "tries": 9,
+   "input": 38932,
+   "cached": 35732,
+   "output": 3124,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.001389,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 38932,
+    "cached": 35732,
+    "output": 3124
+   },
+   "tool_calls": 7,
+   "signs": [],
+   "whole_seconds": 51.4
+  },
+  {
+   "run": "prove-plus-comm--old--20261228-141906",
+   "task": "prove-plus-comm",
+   "program": "old",
+   "version": "old",
+   "counted": true,
+   "passed": true,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 16.1,
+   "setup_seconds": 0.7,
+   "requests": 8,
+   "tries": 8,
+   "input": 30110,
+   "cached": 27936,
+   "output": 2847,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.001205,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 30110,
+    "cached": 27936,
+    "output": 2847
+   },
+   "tool_calls": 7,
+   "signs": [],
+   "whole_seconds": 48.2
   }
  ],
- "spent": 0.351554
+ "spent": 0.354147
 }
