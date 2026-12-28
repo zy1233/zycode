@@ -1,4 +1,4 @@
-name: Stores check of 1.34.0 (throwaway)
+name: Update from 1.30.0 (throwaway)
 on:
   push:
     branches: [claude/fix-vscode-windows-start-kpe572]
@@ -6,28 +6,15 @@ on:
 permissions:
   contents: read
 jobs:
-  marketplace:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    steps:
-      - run: |
-          for i in $(seq 1 80); do
-            curl -fsS -X POST https://marketplace.visualstudio.com/_apis/public/gallery/extensionquery -H 'Accept: application/json;api-version=7.1-preview.1' -H 'Content-Type: application/json' -d '{"filters":[{"criteria":[{"filterType":7,"value":"zycode.zycode"}]}],"flags":17}' | jq -r '.results[0].extensions[0].versions[] | select(.version=="1.34.0") | ["MARKET", .version, .targetPlatform, .lastUpdated] | @tsv' > out.txt || true
-            [ "$(wc -l < out.txt)" -ge 5 ] && { cat out.txt; date -u; exit 0; }
-            sleep 15
-          done
-          cat out.txt; exit 1
-  marketplace-window:
-    needs: marketplace
+  update:
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 10
     defaults: { run: { shell: bash } }
     steps:
-      - uses: actions/checkout@v7
-        with: { persist-credentials: false }
-      - uses: actions/setup-node@v7
-        with: { node-version: 22 }
       - run: |
           curl -fsSL -o "$RUNNER_TEMP/code.zip" https://update.code.visualstudio.com/latest/win32-x64-archive/stable
-          7z x -y -o"$RUNNER_TEMP/vscode" "$RUNNER_TEMP/code.zip" > /dev/null
-          cd vscode && node scripts/window-vsix.mjs "$RUNNER_TEMP/vscode" zycode.zycode
+          7z x -y -o"C:/vsc" "$RUNNER_TEMP/code.zip" > /dev/null
+          c() { "/c/vsc/bin/code.cmd" --extensions-dir 'C:\ext' --user-data-dir 'C:\ud' "$@" 2>&1 | grep -v DEP0169 | sed 's/^/OUT /'; }
+          state() { echo "STATE $1 $(jq -c '[.[]|{v:.version,pinned:.metadata.pinned}]' /c/ext/extensions.json)"; }
+          c --install-extension zycode.zycode@1.30.0; state after-1.30.0
+          c --install-extension zycode.zycode --force; state after-force
