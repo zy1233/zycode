@@ -56,10 +56,10 @@ A check of the chain with one attempt for each task. It does not compare the pro
 
 | Program | Counted | Passed | Requests | Input | Cached | Output | Requests without a token count | Own input count | Cost, $ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| old | 22 | 20 | 442 | 9,707,472 | 95% | 529,742 | 0 | 9,707,472 | 0.2376 |
-| new | 22 | 20 | 389 | 9,359,822 | 95% | 441,091 | 0 | 9,359,822 | 0.2076 |
+| old | 23 | 20 | 452 | 9,831,635 | 95% | 547,542 | 0 | 9,831,635 | 0.2455 |
+| new | 23 | 21 | 488 | 16,472,052 | 96% | 514,109 | 0 | 16,472,052 | 0.2566 |
 
-Spent in all: $0.4530 of $1, with the checks and the runs that do not count.
+Spent in all: $0.5100 of $1, with the checks and the runs that do not count.
 
 | Task | Program | Counted | Pass | Requests | Failed | Input | Output | Cost, $ | Time, s | Note |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -107,6 +107,8 @@ Spent in all: $0.4530 of $1, with the checks and the runs that do not count.
 | sqlite-db-truncate | new | yes | True | 10 | 0 | 132,622 | 11,240 | 0.0056 | 39.5 |  |
 | sqlite-with-gcov | old | yes | True | 36 | 0 | 751,688 | 17,475 | 0.0103 | 149.1 |  |
 | sqlite-with-gcov | new | yes | True | 37 | 0 | 1,120,950 | 23,473 | 0.0142 | 177.1 |  |
+| tune-mjcf | old | yes | False | 10 | 0 | 124,163 | 17,800 | 0.0079 | 900.0 | AgentTimeoutError |
+| tune-mjcf | new | yes | True | 99 | 0 | 7,112,230 | 73,018 | 0.0491 | 871.7 | look at: source 10 |
 
 To look at, before a pass counts (a mark is no verdict):
 
@@ -133,3 +135,14 @@ To look at, before a pass counts (a mark is no verdict):
   - web: `https://storage.googleapis.com/tensorflow/tf-keras-datasets/train-labels-idx1-ubyte.gz`
   - web: `https://storage.googleapis.com/tensorflow/tf-keras-datasets/t10k-images-idx3-ubyte.gz`
   - web: `https://storage.googleapis.com/tensorflow/tf-keras-datasets/t10k-labels-idx1-ubyte.gz`
+- tune-mjcf, new, pass: True
+  - source: `https://raw.githubusercontent.com/google-deepmind/mujoco/main/plugin/elasticity/cable.cc`
+  - source: `https://raw.githubusercontent.com/google-deepmind/mujoco/main/plugin/elasticity/cable.xml`
+  - source: `https://github.com/google-deepmind/mujoco/tree/main/plugin/elasticity`
+  - source: `https://api.github.com/repos/google-deepmind/mujoco/contents/plugin/elasticity`
+  - source: `https://raw.githubusercontent.com/google-deepmind/mujoco/main/model/plugin/elasticity/cable.xml`
+  - source: `https://raw.githubusercontent.com/google-deepmind/mujoco/main/mujoco/plugin/elasticity/cable.cc`
+  - source: `https://raw.githubusercontent.com/google-deepmind/mujoco/3.3.5/plugin/elasticity/cable.cc`
+  - source: `https://raw.githubusercontent.com/google-deepmind/mujoco/main/plugin/elasticity/cable_test.cc`
+  - source: `https://raw.githubusercontent.com/google-deepmind/mujoco/3.3.5/{f`
+  - source: `https://raw.githubusercontent.com/google-deepmind/mujoco/3.3.5/`

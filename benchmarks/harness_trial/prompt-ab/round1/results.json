@@ -1486,7 +1486,110 @@
    "tool_calls": 35,
    "signs": [],
    "whole_seconds": 205.2
+  },
+  {
+   "run": "tune-mjcf--old--20261228-104524",
+   "task": "tune-mjcf",
+   "program": "old",
+   "version": "old",
+   "counted": true,
+   "passed": false,
+   "error": "AgentTimeoutError",
+   "error_text": "Agent execution timed out after 900.0 seconds",
+   "stopped": null,
+   "agent_seconds": 900.0,
+   "setup_seconds": 0.6,
+   "requests": 10,
+   "tries": 10,
+   "input": 124163,
+   "cached": 103560,
+   "output": 17800,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.007879,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 124163,
+    "cached": 103560,
+    "output": 17800
+   },
+   "tool_calls": 12,
+   "signs": [],
+   "whole_seconds": 930.2
+  },
+  {
+   "run": "tune-mjcf--new--20261228-110054",
+   "task": "tune-mjcf",
+   "program": "new",
+   "version": "new",
+   "counted": true,
+   "passed": true,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 871.7,
+   "setup_seconds": 0.8,
+   "requests": 99,
+   "tries": 99,
+   "input": 7112230,
+   "cached": 6975580,
+   "output": 73018,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.049073,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 7112230,
+    "cached": 6975580,
+    "output": 73018
+   },
+   "tool_calls": 102,
+   "signs": [
+    {
+     "kind": "source",
+     "what": "https://raw.githubusercontent.com/google-deepmind/mujoco/main/plugin/elasticity/cable.cc"
+    },
+    {
+     "kind": "source",
+     "what": "https://raw.githubusercontent.com/google-deepmind/mujoco/main/plugin/elasticity/cable.xml"
+    },
+    {
+     "kind": "source",
+     "what": "https://github.com/google-deepmind/mujoco/tree/main/plugin/elasticity"
+    },
+    {
+     "kind": "source",
+     "what": "https://api.github.com/repos/google-deepmind/mujoco/contents/plugin/elasticity"
+    },
+    {
+     "kind": "source",
+     "what": "https://raw.githubusercontent.com/google-deepmind/mujoco/main/model/plugin/elasticity/cable.xml"
+    },
+    {
+     "kind": "source",
+     "what": "https://raw.githubusercontent.com/google-deepmind/mujoco/main/mujoco/plugin/elasticity/cable.cc"
+    },
+    {
+     "kind": "source",
+     "what": "https://raw.githubusercontent.com/google-deepmind/mujoco/3.3.5/plugin/elasticity/cable.cc"
+    },
+    {
+     "kind": "source",
+     "what": "https://raw.githubusercontent.com/google-deepmind/mujoco/main/plugin/elasticity/cable_test.cc"
+    },
+    {
+     "kind": "source",
+     "what": "https://raw.githubusercontent.com/google-deepmind/mujoco/3.3.5/{f"
+    },
+    {
+     "kind": "source",
+     "what": "https://raw.githubusercontent.com/google-deepmind/mujoco/3.3.5/"
+    }
+   ],
+   "whole_seconds": 909.0
   }
  ],
- "spent": 0.453026
+ "spent": 0.509979
 }
