@@ -75,7 +75,8 @@ Obey these rules for the content:
 - The status table must be equal to the table "Status" in the root `README.md`.
   The package list is in `src/data/site.ts`.
 - The numbers in the section "Evidence" must be equal to
-  `docs/benchmarks/FRONTIER-HARNESS-30-EVAL-REPORT.md`. Keep the notes about the limits of the test.
+  `docs/benchmarks/HARNESS-COMPARE-2026-12-28.md`. The table is in `src/data/site.ts`. Show all
+  three programs, and keep the notes about the limits of the test.
 - The terminal demo in the first screen is an illustration. Its caption says so. Keep the caption.
 - Do not say that zycode is part of the pi project or that the pi project approves it.
 

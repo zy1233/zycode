@@ -186,12 +186,13 @@ export interface Messages {
     eyebrow: string;
     title: string;
     lead: string;
-    stat: string;
-    statLabel: string;
-    statNote: string;
+    tableTitle: string;
+    columns: { program: string; passed: string; cost: string };
+    tableNote: string[];
     readTitle: string;
     points: string[];
-    cta: string;
+    ctaPost: string;
+    ctaReport: string;
   };
   open: {
     eyebrow: string;
