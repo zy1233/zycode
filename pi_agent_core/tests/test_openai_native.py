@@ -719,7 +719,8 @@ def test_finishing_does_not_change_what_the_hook_saw():
     finished = finish_messages(wire, thinking_of, model, replay=True)
     assert json.dumps(wire) == before
     assert finished is not wire
-    assert sum("reasoning_content" in m for m in finished) == 5
+    # The five assistant messages of the history without the empty one, which is not sent.
+    assert sum("reasoning_content" in m for m in finished) == 4
     assert finish_messages(wire, thinking_of, MODELS["openai"], replay=False) is wire
 
 

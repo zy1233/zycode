@@ -3307,3 +3307,120 @@ async fn the_pdd_kit_bridge_loads_the_environment_and_reloads_it_after_an_instal
     );
     assert_eq!(client.close().await, 0);
 }
+
+/// `[bash] timeout_seconds`: a command with no other limit stops there, in a call of the session
+/// and in one of a sub-agent, and the model reads what to do. The user's yes sets no other limit.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_command_with_no_timeout_stops_at_the_limit_of_agent_toml() {
+    let hang = json!({"command": "sleep 60"});
+    let (url, requests) = fake_model(vec![
+        tool_call("bash", &hang),
+        tool_call("task", &json!({"description": "wait", "prompt": "wait"})),
+        tool_call("bash", &hang),
+        text_reply("the sub-agent is done"),
+        text_reply("done"),
+    ])
+    .await;
+    let (_tmp, home, project) =
+        auto_folders(&url, "always-approve", "[bash]\ntimeout_seconds = 0.5\n");
+    let mut client = Client::spawn(&home, json!({"outcome": "cancelled"}));
+    client
+        .call("initialize", json!({"protocolVersion": 1}))
+        .await;
+    let new = client
+        .call("session/new", json!({"cwd": project, "mcpServers": []}))
+        .await;
+    let session = new["result"]["sessionId"].as_str().unwrap().to_string();
+    let started = std::time::Instant::now();
+    let answer = prompt(&mut client, &session, "wait").await;
+    assert_eq!(answer["result"]["stopReason"], "end_turn");
+    assert!(started.elapsed() < Duration::from_secs(20));
+    {
+        let requests = requests.lock().unwrap();
+        assert_eq!(requests.len(), 5);
+        assert!(
+            requests[0]["tools"]
+                .to_string()
+                .contains("Timeout in seconds (default 0.5)")
+        );
+        for request in [&requests[1], &requests[3]] {
+            let last = request["messages"].as_array().unwrap().last().unwrap();
+            let text = last["content"].as_str().unwrap();
+            assert!(
+                text.starts_with("Command timed out after 0.5 seconds (the default limit"),
+                "{text}"
+            );
+        }
+    }
+    assert_eq!(client.close().await, 0);
+}
+
+/// A provider that answers HTTP 200 with nothing: the model is asked again with the same
+/// messages, and the tokens of both calls count. When it answers nothing again, the user reads
+/// why the turn ended, and the next prompt works.
+#[tokio::test]
+async fn an_empty_answer_is_asked_again_and_then_shown_as_an_error() {
+    let nothing = |tokens: u64| {
+        sse(&[
+            json!({"choices": [{"delta": {}, "finish_reason": "stop"}]}),
+            json!({"choices": [], "usage": {"prompt_tokens": tokens, "completion_tokens": 0, "total_tokens": tokens}}),
+        ])
+    };
+    let usage = json!({"prompt_tokens": 100, "completion_tokens": 5, "total_tokens": 105});
+    let (url, requests) = fake_model(vec![
+        nothing(100),
+        reply_with_usage("hello", usage),
+        nothing(110),
+        nothing(110),
+        text_reply("back"),
+    ])
+    .await;
+    let home = usage_home(&url, None);
+    let work = home.path().join("work");
+    let mut client = Client::spawn(home.path(), json!({"outcome": "cancelled"}));
+    client
+        .call("initialize", json!({"protocolVersion": 1}))
+        .await;
+    let new = client
+        .call("session/new", json!({"cwd": work, "mcpServers": []}))
+        .await;
+    let session = new["result"]["sessionId"].as_str().unwrap().to_string();
+    let texts = |client: &Client| -> Vec<String> {
+        client
+            .updates("agent_message_chunk")
+            .iter()
+            .map(|u| u["content"]["text"].as_str().unwrap().to_string())
+            .collect()
+    };
+
+    let first = prompt(&mut client, &session, "hi").await;
+    assert_eq!(first["result"]["usage"]["inputTokens"], 200);
+    assert_eq!(first["result"]["usage"]["outputTokens"], 5);
+    assert_eq!(texts(&client), ["hello"]);
+
+    let second = prompt(&mut client, &session, "and now?").await;
+    assert_eq!(second["result"]["stopReason"], "end_turn");
+    assert_eq!(
+        texts(&client)[1..],
+        [
+            "Error: The model returned an empty answer (no text and no tool call), also when it was asked again. Send the message again, or use another model."
+        ]
+    );
+    prompt(&mut client, &session, "still there?").await;
+    assert_eq!(texts(&client).last().unwrap(), "back");
+    {
+        let requests = requests.lock().unwrap();
+        assert_eq!(requests.len(), 5);
+        assert_eq!(requests[1]["messages"], requests[0]["messages"]);
+        assert_eq!(requests[3]["messages"], requests[2]["messages"]);
+        let roles: Vec<_> = requests[4]["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| m["role"].as_str().unwrap())
+            .collect();
+        assert_eq!(roles, ["system", "user", "assistant", "user", "user"]);
+    }
+    assert_eq!(client.close().await, 0);
+}

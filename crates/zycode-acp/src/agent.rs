@@ -2809,8 +2809,12 @@ impl Agent {
         // `pi-python` loads before the MCP servers are ready), then those of the MCP servers that
         // have been ready, in the order they came (`_put_extension_tool`). While Auto is on, all
         // of them run one at a time.
-        let mut tools =
-            zycode_tools::coding_tools_with_env(&state.cwd, Some(limits_for_call), state.pdd_env());
+        let bash = zycode_tools::BashOptions {
+            limits_for_call: Some(limits_for_call),
+            session_env: state.pdd_env(),
+            default_timeout_seconds: self.config().bash_timeout_seconds,
+        };
+        let mut tools = zycode_tools::coding_tools_with_options(&state.cwd, bash);
         // The multi-agent tools: `advisor` only when `[advisor]` names a model of `agent.toml`
         // (it sends the whole conversation to that model; a tool of the CLI's own list in
         // Python), and `task` (an extension's tool, as `pi-dynamic-workflows` adds it).
@@ -4153,6 +4157,10 @@ impl crate::task::SubagentHost for SessionBridge {
             .agent
             .model_and_stream(&config, &choice, ThinkingLevel::Off);
         (model, stream_fn, choice.api_key())
+    }
+
+    fn bash_timeout_seconds(&self) -> Option<f64> {
+        self.agent.config().bash_timeout_seconds
     }
 
     fn limits_for_call(&self) -> zycode_tools::LimitsForCall {

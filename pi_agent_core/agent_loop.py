@@ -7,7 +7,7 @@ import inspect
 import logging
 import time
 import uuid
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from typing import Any
 
 from pi_agent_core.event_stream import EventStream
@@ -51,10 +51,65 @@ from pi_agent_core.validation import validate_tool_arguments
 logger = logging.getLogger("pi_agent_core.agent_loop")
 
 
+# The start of the error of a run that ends because the model answered nothing (not in pi, which
+# ends such a run as if it were complete).
+EMPTY_ANSWER_MESSAGE = "The model returned an empty answer (no text and no tool call)"
+
+
+def _is_empty_answer(message: AssistantMessage, after_tool_result: bool) -> bool:
+    """Whether *message* ends normally but answers nothing: no text and no tool call.
+
+    Thinking alone is no answer, because the user asked for one. *after_tool_result*: the model
+    was given a tool result last. Then a model that has nothing to add may end its turn with no
+    text (Anthropic documents it: 2 or 3 output tokens and no content). A sign that the model did
+    run, thinking or counted output tokens, makes that a normal end. With no such sign, the
+    provider gave nothing.
+    """
+    if message.stopReason != "stop":
+        return False
+    ran = message.usage.output > 0
+    for block in message.content:
+        if is_tool_call_content(block):
+            return False
+        if block.get("type") == "text" and str(block.get("text") or "").strip():
+            return False
+        if block.get("type") == "thinking" and str(block.get("thinking") or "").strip():
+            ran = True
+    return not (after_tool_result and ran)
+
+
+@dataclass(frozen=True)
+class _EmptyAnswer:
+    """What to do with an empty answer."""
+
+    after_tool_result: bool
+    # The model was asked again already.
+    asked_again: bool
+    # There is no other call: an empty answer ends the run with an error.
+    last_call: bool
+
+    def checked(self, message: AssistantMessage) -> AssistantMessage:
+        """*message*, or the error that takes its place when it is empty and the last call."""
+        if not self.last_call or not _is_empty_answer(message, self.after_tool_result):
+            return message
+        again = ", also when it was asked again" if self.asked_again else ""
+        return message.model_copy(
+            update={
+                "stopReason": "error",
+                "errorMessage": f"{EMPTY_ANSWER_MESSAGE}{again}. Send the message again, or use "
+                "another model.",
+            }
+        )
+
+
 async def _maybe_await(value: Any) -> Any:
     if inspect.isawaitable(value):
         return await value
     return value
+
+
+def _role(message: Any) -> str | None:
+    return getattr(message, "role", None)
 
 
 async def _emit(sink: Any, event: AgentEvent) -> None:
@@ -220,6 +275,8 @@ async def _run_loop(
     # Budget signal for before_llm_call: derived from the previous LLM call's
     # usage (audit C2 / #4 core half); None until the first response arrives.
     last_budget: ContextBudget | None = None
+    # The last answer was empty and the model is asked once more (``_is_empty_answer``).
+    asked_again = False
     pending_messages: list[AgentMessage] = []
     if config.get_steering_messages:
         pending_messages = list(await _maybe_await(config.get_steering_messages()) or [])
@@ -258,8 +315,15 @@ async def _run_loop(
                     # the full audit trail regardless).
                     current_context = replacement
 
+            messages = current_context.messages
+            empty = _EmptyAnswer(
+                after_tool_result=bool(messages) and _role(messages[-1]) == "toolResult",
+                asked_again=asked_again,
+                last_call=asked_again
+                or (config.max_turns is not None and turn_count >= config.max_turns),
+            )
             message = await _stream_assistant_response(
-                current_context, config, signal, emit, stream_fn
+                current_context, config, signal, emit, stream_fn, empty
             )
             new_messages.append(message)
             last_budget = ContextBudget.from_usage(message.usage, config.model)
@@ -277,6 +341,12 @@ async def _run_loop(
             tool_calls = [c for c in message.content if is_tool_call_content(c)]
             tool_results: list[ToolResultMessage] = []
             has_more_tool_calls = False
+            asked_again = _is_empty_answer(message, empty.after_tool_result)
+            if asked_again:
+                # The empty answer is a turn of its own, so its usage counts and the order of the
+                # events holds.
+                logger.warning("the model returned an empty answer; it is asked once more")
+                has_more_tool_calls = True
 
             if tool_calls:
                 batch = await _execute_tool_calls(
@@ -311,6 +381,13 @@ async def _run_loop(
                         # into a new object here as well).
                         config = replace(config, **updates)
 
+            if asked_again:
+                # The next call gets the same messages as this one, also when the hook built the
+                # context again from the session, which keeps the empty answer.
+                messages = current_context.messages
+                if messages and _role(messages[-1]) == "assistant":
+                    current_context = replace(current_context, messages=messages[:-1])
+
             if config.should_stop_after_turn and await _maybe_await(
                 config.should_stop_after_turn(next_ctx)
             ):
@@ -338,6 +415,7 @@ async def _stream_assistant_response(
     signal: Any | None,
     emit: Any,
     stream_fn: StreamFn | None,
+    empty: _EmptyAnswer,
 ) -> AssistantMessage:
     messages = context.messages
     if config.transform_context:
@@ -410,7 +488,7 @@ async def _stream_assistant_response(
                     ),
                 )
         elif event.type in ("done", "error"):
-            final_message = event.partial
+            final_message = empty.checked(event.partial)
             if added_partial:
                 context.messages[-1] = final_message
             else:
@@ -420,7 +498,7 @@ async def _stream_assistant_response(
             await _emit(emit, MessageEndEvent(message=final_message))
             return final_message
 
-    final_message = await response.message_result()
+    final_message = empty.checked(await response.message_result())
     if added_partial:
         context.messages[-1] = final_message
     else:

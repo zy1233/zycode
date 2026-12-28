@@ -11,6 +11,7 @@ from typing import Any
 import pytest
 
 from pi_agent_core.coding_tools import ALL_TOOL_NAMES, create_all_tools
+from pi_agent_core.coding_tools.bash import BashLimits, create_bash_tool, get_shell_config
 from pi_agent_core.validation import validate_tool_arguments
 
 DIR = Path(__file__).resolve().parent
@@ -149,3 +150,64 @@ async def test_bash_exit_code_and_timeout_reaping(tmp_path: Path) -> None:
                 "timeout": 1,
             },
         )
+
+
+def _bash_with(cwd: Path, case: dict[str, Any]) -> Any:
+    """The ``bash`` tool with the limits of one case of ``bash_time_limit``."""
+    permission = case.get("permission")
+    limits = None if permission is None else BashLimits(timeout_seconds=permission)
+    return create_bash_tool(
+        str(cwd), limits_for_call=lambda _id: limits, default_timeout_seconds=case["default"]
+    )
+
+
+def _timeout_text(tool: Any) -> str:
+    return tool.parameters.model_json_schema()["properties"]["timeout"]["description"]
+
+
+def test_the_model_reads_the_default_time_limit(tmp_path: Path) -> None:
+    expected = VECTORS["scenarios"]["bash_time_limit"]
+    assert _timeout_text(create_all_tools(str(tmp_path))["bash"]) == expected["timeout_parameter"]
+    no_default = _bash_with(tmp_path, {"default": None})
+    assert _timeout_text(no_default) == expected["timeout_parameter_no_default"]
+
+
+def _bash_args(command: str, case: dict[str, Any]) -> dict[str, Any]:
+    timeout = {} if case["model"] is None else {"timeout": case["model"]}
+    return {"command": command, **timeout}
+
+
+def _case_id(case: dict[str, Any]) -> str:
+    return "-".join(f"{name}={case[name]}" for name in ("model", "permission", "default"))
+
+
+needs_bash = pytest.mark.skipif(get_shell_config().shell == "cmd", reason="no bash")
+
+
+@needs_bash
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "case",
+    VECTORS["scenarios"]["bash_time_limit"]["stopped_by"],
+    ids=_case_id,
+)
+async def test_which_time_limit_stops_a_command(tmp_path: Path, case: dict[str, Any]) -> None:
+    tool = _bash_with(tmp_path, case)
+    with pytest.raises(RuntimeError) as stopped:
+        await _call(tool, "b1", _bash_args("sleep 30", case))
+    assert str(stopped.value) == case["error"]
+
+
+@needs_bash
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "case",
+    VECTORS["scenarios"]["bash_time_limit"]["not_stopped"],
+    ids=_case_id,
+)
+async def test_a_longer_time_limit_wins_over_the_default(
+    tmp_path: Path, case: dict[str, Any]
+) -> None:
+    tool = _bash_with(tmp_path, case)
+    ended = await _call(tool, "b2", _bash_args("sleep 0.6; echo done", case))
+    assert _text(ended) == "done\n"

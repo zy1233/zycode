@@ -160,6 +160,9 @@ def openai_messages(
                     has_thinking = True
                 elif is_tool_call_content(block):
                     calls.append(block)
+            # Nothing to send: ``convert_to_langchain`` skips it too.
+            if not "".join(text_parts) and not calls and not has_thinking:
+                continue
             content: str | list[dict[str, Any]] | None
             if has_thinking:
                 # LangChain takes the thinking blocks out of the content and keeps a list.

@@ -42,6 +42,9 @@ from pi_agent_cli.post_edit_checks import make_post_edit_hook
 from pi_agent_cli.prompt_options import load_system_prompt_options
 from pi_agent_cli.session_search import SessionSearch, create_session_search_tools
 from pi_agent_core.coding_tools import create_all_tools
+from pi_agent_core.coding_tools.bash import (
+    DEFAULT_TIMEOUT_SECONDS as DEFAULT_BASH_TIMEOUT_SECONDS,
+)
 from pi_agent_core.coding_tools.bash import BashLimits, create_bash_tool
 from pi_agent_core.coding_tools.path_utils import normalize_host_path
 from pi_agent_core.event_stream import AssistantMessageEventStream
@@ -327,6 +330,7 @@ def _build_tools(
     harness_holder: dict[str, AgentHarness | None],
     bash_limits: Callable[[str], BashLimits | None] | None = None,
     session_env: Callable[[], dict[str, str]] | None = None,
+    bash_timeout_seconds: float | None = DEFAULT_BASH_TIMEOUT_SECONDS,
 ) -> list[Any]:
     def prepare_pi_env() -> dict[str, str]:
         # The PDD Kit environment of this session (``pi_agent_cli.pdd_kit``), whatever the rest.
@@ -351,6 +355,7 @@ def _build_tools(
         expose_session_environment=True,
         prepare_env=prepare_pi_env,
         limits_for_call=bash_limits,
+        default_timeout_seconds=bash_timeout_seconds,
     )
     return list(tools_dict.values())
 
@@ -482,6 +487,7 @@ async def create_session_harness(
             session_file=session_file,
             harness_holder=harness_holder,
             bash_limits=bash_limits,
+            bash_timeout_seconds=config.bash_timeout_seconds,
             session_env=pdd.env if pdd is not None else None,
         )
     )
@@ -585,6 +591,7 @@ async def create_session_harness(
     if advisor is not None:
         harness.subscribe(advisor.listener)
     harness.bash_limits_for_call = bash_limits
+    harness.bash_default_timeout_seconds = config.bash_timeout_seconds
     if pdd is not None:
         harness.bash_session_env = pdd.env
     harness.set_extension_settings("pi-codemode", config.codemode.to_dict())

@@ -27,6 +27,10 @@ after its last request has ended (``--settle`` seconds at most), and the table s
 requests have no token count. ``report`` counts again from the log of the requests and, where the
 transcripts are still in ``--work``, looks for lookups again. It changes no saved result.
 
+``--build NAME=FILE`` (twice or more) compares local builds of zycode in place of the three
+programs, for example with the old and the new text of a prompt. They run in the order given, so
+give them the other way round in the next round.
+
 The marks of ``answer_lookups.py`` stand beside each run ("look at"). They are the same check for
 every program and no verdict: a person reads them and decides, before a pass counts.
 
@@ -37,6 +41,7 @@ commands of the marks. The transcripts stay in ``--work``, outside the repositor
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -93,6 +98,24 @@ PROGRAMS: dict[str, dict[str, Any]] = {
         "limits": ("context_window", "max_output_tokens"),
     },
 }
+
+
+def local_builds(given: list[str]) -> dict[str, dict[str, Any]]:
+    """The programs of ``--build NAME=FILE``: zycode with a file in place of the release."""
+    found: dict[str, dict[str, Any]] = {}
+    for word in given:
+        name, _, file = word.partition("=")
+        path = Path(file).resolve()
+        if not re.fullmatch(r"[a-z0-9]+", name) or name in found or not path.is_file():
+            raise Problem(f"--build needs a new NAME (a-z, 0-9) and a file: {word}")
+        checksum = hashlib.sha256(path.read_bytes()).hexdigest()
+        more = {"version": name, "sha256": checksum, "program": str(path)}
+        found[name] = {**PROGRAMS["zycode"], **more}
+    if len(found) == 1:
+        raise Problem("one --build compares nothing; give two")
+    return found
+
+
 # Failures of the set-up or of the provider, by the names that Harbor gives them.
 NOT_THE_PROGRAM = re.compile(r"RateLimit|Setup|Build|EnvironmentStart|Overloaded|Connection")
 CA_FILES = ("SSL_CERT_FILE", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", "NODE_EXTRA_CA_CERTS")
@@ -556,9 +579,13 @@ def prepare(args: argparse.Namespace) -> tuple[Path, CountProxy, str, dict[str, 
         raise Problem(
             f"{args.model} costs money; --paid and --max-cost say what its owner agreed to"
         )
-    before = load(args.out)["facts"].get("model", args.model)
+    saved = load(args.out)["facts"]
+    before = saved.get("model", args.model)
     if before != args.model:
         raise Problem(f"{args.out} has results of {before}; give a new folder with --out")
+    builds = {name: p["sha256"] for name, p in PROGRAMS.items()} if args.build else None
+    if saved and saved.get("builds") != builds:
+        raise Problem(f"{args.out} has results of other programs; give a new folder with --out")
     args.work.mkdir(parents=True, exist_ok=True)
 
     def say(text: str) -> None:
@@ -610,6 +637,8 @@ def prepare(args: argparse.Namespace) -> tuple[Path, CountProxy, str, dict[str, 
         raise Problem("the model did not call a tool")
     facts |= {"model": args.model, "effort": settings.effort, "output_limit": settings.max_output}
     facts |= {"one_provider": bool(args.provider), "max_cost": args.max_cost}
+    if args.build:
+        facts["builds"] = builds
     return harbor, proxy, host, {**facts, "harbor": HARBOR, "tasks": DATASET, "budget": budget}
 
 
@@ -712,6 +741,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--paid", action="store_true", help="the owner agreed to a paid model")
     parser.add_argument("--max-cost", type=float, help="USD, for a paid model")
     parser.add_argument("--provider", help="the only provider to use: its name or its tag")
+    parser.add_argument(
+        "--build", action="append", default=[], metavar="NAME=FILE", help="a local zycode build"
+    )
     parser.add_argument("--tasks", nargs="+", default=list(TASKS))
     parser.add_argument("--tasks-folder", type=Path, help="local tasks in place of the download")
     parser.add_argument("--out", type=Path, default=REPO / "benchmarks" / "harness_trial")
@@ -730,6 +762,14 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.command == "wait":
         return wait(args)
+    if args.build:
+        try:
+            chosen = local_builds(args.build)
+        except Problem as problem:
+            print(f"PROBLEM: {problem}", flush=True)
+            return 1
+        PROGRAMS.clear()
+        PROGRAMS.update(chosen)
     if args.command == "report":
         print(report(args))
         return 0

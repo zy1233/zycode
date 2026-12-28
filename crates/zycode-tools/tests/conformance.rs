@@ -16,7 +16,7 @@ use std::sync::Arc;
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 use zycode_core::ToolRef;
-use zycode_tools::coding_tools;
+use zycode_tools::{BashLimits, BashOptions, coding_tools, coding_tools_with_options};
 
 fn vectors() -> Value {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -65,7 +65,8 @@ fn the_vectors_have_no_part_without_a_consumer() {
         BTreeSet::from([
             "read_offset_limit",
             "edit_crlf_preserved",
-            "edit_ambiguous_rejected"
+            "edit_ambiguous_rejected",
+            "bash_time_limit"
         ]),
         "a new scenario of coding_tools/vectors.json needs a consumer here"
     );
@@ -269,4 +270,65 @@ async fn bash_exit_code_and_timeout_reaping() {
         started.elapsed() < std::time::Duration::from_secs(15),
         "the timeout must end the command, not wait for it"
     );
+}
+
+/// The `bash` tool with the limits of one case of `bash_time_limit`.
+fn bash_with(cwd: &Path, case: &Value) -> ToolRef {
+    let permission = case["permission"].as_f64();
+    let options = BashOptions {
+        limits_for_call: Some(Arc::new(move |_: &str| {
+            permission.map(|seconds| BashLimits {
+                timeout_seconds: Some(seconds),
+                max_output_bytes: None,
+            })
+        })),
+        default_timeout_seconds: case["default"].as_f64(),
+        ..BashOptions::default()
+    };
+    coding_tools_with_options(cwd, options)
+        .into_iter()
+        .find(|t| t.name() == "bash")
+        .unwrap()
+}
+
+/// Which limit stops a command that nothing else ends, and what the model is told.
+#[test]
+fn the_model_reads_the_default_time_limit() {
+    let expected = &vectors()["scenarios"]["bash_time_limit"];
+    let text = |tool: &ToolRef| tool.parameters()["properties"]["timeout"]["description"].clone();
+    let dir = tempfile::tempdir().unwrap();
+    assert_eq!(
+        text(&tools(dir.path())["bash"]),
+        expected["timeout_parameter"]
+    );
+    let no_default = bash_with(dir.path(), &json!({"default": null}));
+    assert_eq!(text(&no_default), expected["timeout_parameter_no_default"]);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn bash_time_limits() {
+    let expected = &vectors()["scenarios"]["bash_time_limit"];
+    let dir = tempfile::tempdir().unwrap();
+    let args = |command: &str, case: &Value| {
+        let mut args = json!({"command": command});
+        if !case["model"].is_null() {
+            args["timeout"] = case["model"].clone();
+        }
+        args
+    };
+    for case in expected["stopped_by"].as_array().unwrap() {
+        let tool = bash_with(dir.path(), case);
+        let stopped = call(&tool, "b1", args("sleep 30", case)).await;
+        assert_eq!(
+            stopped.unwrap_err(),
+            case["error"].as_str().unwrap(),
+            "{case}"
+        );
+    }
+    for case in expected["not_stopped"].as_array().unwrap() {
+        let tool = bash_with(dir.path(), case);
+        let ended = call(&tool, "b2", args("sleep 0.6; echo done", case)).await;
+        assert_eq!(ended.unwrap(), "done\n", "{case}");
+    }
 }
