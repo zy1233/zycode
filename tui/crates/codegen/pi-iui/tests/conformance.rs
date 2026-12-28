@@ -345,6 +345,27 @@ fn parses_prompt_example_and_replaces_fences_with_snapshots() {
     assert_eq!(replaced, "Intro.\n\nhi\n\nOutro.");
 }
 
+#[test]
+fn runs_the_button_of_the_prompt_that_sets_two_values() {
+    let prompt =
+        fs::read_to_string(repo_root().join("crates/zycode-protocol/data/iui-prompt-v1.txt"))
+            .expect("read iui-prompt-v1.txt");
+    let handler = prompt
+        .lines()
+        .find_map(|l| l.strip_prefix("- One button can set more than one value: `"))
+        .and_then(|l| l.strip_suffix("`."))
+        .expect("the prompt shows a button that sets two values");
+    let source = format!(
+        "const [n, setN] = useState(1)\nconst [days, setDays] = useState(1)\n\
+         <Col><Button label=\"Reset\" {handler} /><Text>{{n}}/{{days}}</Text></Col>"
+    );
+
+    let mut rt = Runtime::new();
+    assert_eq!(rt.update(&source, true).error, None);
+    rt.dispatch("0.0:onClick", None);
+    assert_eq!(rt.snapshot(), "7/30");
+}
+
 /// The first missing prop in the order of the catalog, as the TypeScript core. (The shared test
 /// file has only the code and the line of an error.)
 #[test]
