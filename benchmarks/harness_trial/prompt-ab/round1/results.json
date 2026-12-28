@@ -832,7 +832,69 @@
    "tool_calls": 20,
    "signs": [],
    "whole_seconds": 237.7
+  },
+  {
+   "run": "nginx-request-logging--old--20261228-092901",
+   "task": "nginx-request-logging",
+   "program": "old",
+   "version": "old",
+   "counted": true,
+   "passed": true,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 43.8,
+   "setup_seconds": 0.7,
+   "requests": 9,
+   "tries": 9,
+   "input": 72197,
+   "cached": 62996,
+   "output": 10304,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.004376,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 72197,
+    "cached": 62996,
+    "output": 10304
+   },
+   "tool_calls": 8,
+   "signs": [],
+   "whole_seconds": 66.5
+  },
+  {
+   "run": "nginx-request-logging--new--20261228-093008",
+   "task": "nginx-request-logging",
+   "program": "new",
+   "version": "new",
+   "counted": true,
+   "passed": true,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 33.4,
+   "setup_seconds": 0.6,
+   "requests": 11,
+   "tries": 11,
+   "input": 77708,
+   "cached": 70780,
+   "output": 6941,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.003056,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 77708,
+    "cached": 70780,
+    "output": 6941
+   },
+   "tool_calls": 10,
+   "signs": [],
+   "whole_seconds": 55.7
   }
  ],
- "spent": 0.231422
+ "spent": 0.238854
 }
