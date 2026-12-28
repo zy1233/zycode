@@ -56,10 +56,10 @@ A check of the chain with one attempt for each task. It does not compare the pro
 
 | Program | Counted | Passed | Requests | Input | Cached | Output | Requests without a token count | Own input count | Cost, $ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| old | 6 | 5 | 144 | 5,324,134 | 96% | 125,874 | 0 | 5,324,134 | 0.0685 |
-| new | 6 | 5 | 109 | 3,940,789 | 96% | 74,259 | 0 | 3,940,789 | 0.0439 |
+| old | 7 | 6 | 152 | 5,373,006 | 96% | 128,357 | 0 | 5,373,006 | 0.0699 |
+| new | 7 | 6 | 117 | 3,993,964 | 96% | 77,038 | 0 | 3,993,964 | 0.0455 |
 
-Spent in all: $0.1131 of $1, with the checks and the runs that do not count.
+Spent in all: $0.1162 of $1, with the checks and the runs that do not count.
 
 | Task | Program | Counted | Pass | Requests | Failed | Input | Output | Cost, $ | Time, s | Note |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -75,6 +75,8 @@ Spent in all: $0.1131 of $1, with the checks and the runs that do not count.
 | dna-insert | new | yes | True | 17 | 0 | 199,736 | 25,127 | 0.0104 | 114.4 |  |
 | fix-code-vulnerability | old | yes | True | 11 | 0 | 113,894 | 3,146 | 0.0022 | 23.3 |  |
 | fix-code-vulnerability | new | yes | True | 16 | 0 | 180,616 | 6,219 | 0.0036 | 35.7 |  |
+| fix-git | old | yes | True | 8 | 0 | 48,872 | 2,483 | 0.0014 | 19.0 |  |
+| fix-git | new | yes | True | 8 | 0 | 53,175 | 2,779 | 0.0016 | 16.0 |  |
 
 To look at, before a pass counts (a mark is no verdict):
 
