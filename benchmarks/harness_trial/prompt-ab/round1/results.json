@@ -1238,7 +1238,69 @@
     }
    ],
    "whole_seconds": 259.2
+  },
+  {
+   "run": "rstan-to-pystan--old--20261228-101010",
+   "task": "rstan-to-pystan",
+   "program": "old",
+   "version": "old",
+   "counted": true,
+   "passed": true,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 544.6,
+   "setup_seconds": 0.6,
+   "requests": 28,
+   "tries": 28,
+   "input": 720161,
+   "cached": 676656,
+   "output": 23167,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.012507,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 720161,
+    "cached": 676656,
+    "output": 23167
+   },
+   "tool_calls": 29,
+   "signs": [],
+   "whole_seconds": 570.8
+  },
+  {
+   "run": "rstan-to-pystan--new--20261228-101940",
+   "task": "rstan-to-pystan",
+   "program": "new",
+   "version": "new",
+   "counted": true,
+   "passed": true,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 713.5,
+   "setup_seconds": 0.6,
+   "requests": 32,
+   "tries": 32,
+   "input": 1102355,
+   "cached": 1039744,
+   "output": 35062,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.018734,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 1102355,
+    "cached": 1039744,
+    "output": 35062
+   },
+   "tool_calls": 35,
+   "signs": [],
+   "whole_seconds": 741.7
   }
  ],
- "spent": 0.363866
+ "spent": 0.395107
 }

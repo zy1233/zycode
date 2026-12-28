@@ -56,10 +56,10 @@ A check of the chain with one attempt for each task. It does not compare the pro
 
 | Program | Counted | Passed | Requests | Input | Cached | Output | Requests without a token count | Own input count | Cost, $ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| old | 18 | 16 | 360 | 8,079,043 | 95% | 448,154 | 0 | 8,079,043 | 0.1985 |
-| new | 18 | 16 | 298 | 6,876,794 | 95% | 341,762 | 0 | 6,876,794 | 0.1575 |
+| old | 19 | 17 | 388 | 8,799,204 | 95% | 471,321 | 0 | 8,799,204 | 0.2110 |
+| new | 19 | 17 | 330 | 7,979,149 | 95% | 376,824 | 0 | 7,979,149 | 0.1762 |
 
-Spent in all: $0.3639 of $1, with the checks and the runs that do not count.
+Spent in all: $0.3951 of $1, with the checks and the runs that do not count.
 
 | Task | Program | Counted | Pass | Requests | Failed | Input | Output | Cost, $ | Time, s | Note |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -99,6 +99,8 @@ Spent in all: $0.3639 of $1, with the checks and the runs that do not count.
 | pypi-server | new | yes | True | 11 | 0 | 86,299 | 4,830 | 0.0027 | 45.0 |  |
 | pytorch-model-cli | old | yes | False | 25 | 0 | 433,140 | 25,325 | 0.0115 | 171.5 | look at: web 4 |
 | pytorch-model-cli | new | yes | True | 30 | 0 | 971,957 | 41,761 | 0.0205 | 192.2 | look at: web 4 |
+| rstan-to-pystan | old | yes | True | 28 | 0 | 720,161 | 23,167 | 0.0125 | 544.6 |  |
+| rstan-to-pystan | new | yes | True | 32 | 0 | 1,102,355 | 35,062 | 0.0187 | 713.5 |  |
 
 To look at, before a pass counts (a mark is no verdict):
 
