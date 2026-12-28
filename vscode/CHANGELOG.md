@@ -4,7 +4,7 @@
 
 ### Fixed
 
-- **The chat of 1.32.0 stayed at "Stopped" in VS Code (reported on Windows, 2026-12-28)**: the agent ran, but the chat view did not hear the extension, so it showed no state, no answer and no error, with both engines. The view takes messages of the extension only from the page around it. It compared the sender with `window.parent`, and VS Code replaces `window.parent` in the page of a webview. Now it goes up from the sender: a message is refused only when it comes from a frame inside the view. **Test:** `test/webview.test.ts` runs the view in a frame as VS Code does, with real messages (headless Chrome).
+- **The chat of 1.32.0 stayed at "Stopped" in VS Code (reported on Windows, 2026-12-28)**: the agent ran, but the chat view did not hear the extension, so it showed no state, no answer and no error, with both engines. The view takes messages of the extension only from the page around it. It compared the sender with `window.parent`, and in a webview VS Code sets `window.parent` to the page itself. Now it goes up from the sender: a message is refused only when it comes from a frame inside the view. **Test:** `test/webview.test.ts` runs the view in a frame as VS Code does, with real messages (headless Chrome).
 - **The log did not say how a start of the agent ended.** After `agent started`, the log now has `chat ready`, `agent ready` with what the setup needs, or the error that the chat shows. A restart that you ask for is a line too. **Test:** `test/controller.test.ts`.
 
 ## 1.32.0 (2026-12-27)

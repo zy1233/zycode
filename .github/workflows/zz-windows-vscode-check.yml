@@ -23,13 +23,11 @@ jobs:
           ls /c/vsc | head -30
           "/c/vsc/bin/code.cmd" --version
           "/c/vsc/bin/code.cmd" --extensions-dir 'C:\ext' --user-data-dir 'C:\ud0' --install-extension zycode.zycode@1.32.0
-          "/c/vsc/bin/code.cmd" --extensions-dir 'C:\ext130' --user-data-dir 'C:\ud1' --install-extension zycode.zycode@1.30.0
           ls /c/ext/* /c/ext/*/bin | head -40
       - name: Real VS Code
         if: always()
         run: |
           cp -r /c/ext /c/extfix
-          cat /c/ext130/extensions.json; echo
           cd vscode && npm ci >/dev/null && npm i --no-save playwright-core >/dev/null && npm run build
           cp dist/*.js /c/extfix/zycode.zycode-1.32.0*/dist/
           node scripts/tmp/drive.mjs

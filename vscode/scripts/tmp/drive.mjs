@@ -15,7 +15,7 @@ const model = `[model]\nprovider = "openai"\nid = "m"\nbase_url = "http://127.0.
 mkdirSync("C:\\shots", { recursive: true });
 const walk = (d) => readdirSync(d).flatMap((f) => { const p = path.join(d, f); return statSync(p).isDirectory() ? walk(p) : [p]; });
 let port = 9300;
-for (const [name, engine, toml, ext = "C:\\ext"] of [["fixed", "python", model, "C:\\extfix"], ["fixedrust", "rust", model, "C:\\extfix"], ["broken", "python", model]]) {
+for (const [name, engine, toml, ext = "C:\\ext"] of [["fixed", "python", model, "C:\\extfix"], ["fixedrust", "rust", model, "C:\\extfix"]]) {
   const root = `C:\\t-${name}`, home = `${root}\\home`, ud = `${root}\\ud`, proj = `${root}\\proj`;
   for (const d of [home, `${ud}\\User`, proj]) mkdirSync(d, { recursive: true });
   if (toml) writeFileSync(`${home}\\agent.toml`, toml);
@@ -33,7 +33,7 @@ for (const [name, engine, toml, ext = "C:\\ext"] of [["fixed", "python", model, 
     await page.screenshot({ path: `C:\\shots\\${name}-1.png` });
     const dump = async () => { for (const f of page.frames()) { const t = await f.evaluate(() => { const r = document.getElementById("root"); return r ? `parent=${String(window.parent)} own=${Object.hasOwn(window, 'parent')} same=${window.parent === window} origin=${location.origin} status=${r.innerText}` : undefined; }).catch(() => undefined); if (t) console.log(`[${name} view] ${JSON.stringify(t.slice(0, 1500))}`); } };
     await dump();
-    await page.keyboard.type("hello"); await page.keyboard.press("Enter"); await sleep(6000);
+    for (const f of page.frames()) { const t = f.locator("#root textarea"); if (await t.count().catch(() => 0)) { await t.first().fill("hello"); await t.first().press("Enter"); } } await sleep(6000);
     await page.screenshot({ path: `C:\\shots\\${name}-2.png` }); await dump();
     await cmd("zycode: Restart"); await sleep(8000);
     await page.screenshot({ path: `C:\\shots\\${name}-3.png` }); await dump();

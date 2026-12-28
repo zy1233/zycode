@@ -3124,8 +3124,8 @@ transcript.addEventListener("click", (event) => {
 });
 
 /**
- * Whether a message comes from a frame inside this page. VS Code deletes `window.parent` in the page
- * of a webview, so this cannot ask "is it my parent": it goes up from the sender. `parent` of a
+ * Whether a message comes from a frame inside this page. VS Code sets `window.parent` of a webview
+ * to the page itself, so this cannot ask "is it my parent": it goes up from the sender. `parent` of a
  * frame that is gone is `null`, and such a frame was inside.
  */
 function isFromInside(source: MessageEventSource): boolean {
