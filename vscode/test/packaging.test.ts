@@ -361,6 +361,12 @@ describe("release files", () => {
     expect(workflow).toContain("github.ref != 'refs/heads/main'");
   });
 
+  it("publishes only after the agent of the VSIX started and its chat view worked in VS Code", () => {
+    const publish = workflow.slice(workflow.indexOf("\n  publish:"));
+    expect(/^ {4}needs: \[(.*)\]$/m.exec(publish)?.[1]?.split(", ")).toEqual(expect.arrayContaining(["smoke", "window"]));
+    expect(workflow).toContain("node scripts/window-vsix.mjs ");
+  });
+
   it("points every path of the workflow at the real layout: the folder, the artifact, and the ../vsix of the steps that start in it", () => {
     const repo = path.resolve(root, "..");
     const folder = path.relative(repo, root).split(path.sep).join("/");

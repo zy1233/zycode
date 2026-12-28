@@ -1,6 +1,7 @@
 # The zycode VS Code extension (vscode/).
 #
-# On a pull request that touches the extension: tests, and a linux-x64 VSIX with its smoke test.
+# On a pull request that touches the extension: tests, a linux-x64 VSIX with its smoke test, and a
+# win32-x64 VSIX that starts in a real VS Code window.
 # By hand (Actions > "VS Code extension" > Run workflow): the same for the chosen targets, and,
 # with `publish` ticked, a publish to Open VSX and then the Visual Studio Marketplace.
 #
@@ -111,7 +112,7 @@ jobs:
     steps:
       - id: targets
         env:
-          TARGETS: ${{ github.event_name == 'workflow_dispatch' && inputs.targets || 'linux-x64' }}
+          TARGETS: ${{ github.event_name == 'workflow_dispatch' && inputs.targets || 'linux-x64 win32-x64' }}
         run: |
           set -eu
           [ -n "$TARGETS" ] || { echo "no target" >&2; exit 1; }
@@ -207,10 +208,45 @@ jobs:
         run: node scripts/smoke-vsix.mjs ../vsix/*.vsix
         working-directory: vscode
 
+  # smoke-vsix.mjs speaks to the agent only. 1.32.0 passed it, and its chat view stayed at "Stopped"
+  # in every VS Code. This job opens the view, so a package that cannot chat is not published.
+  window:
+    name: Chat in a real VS Code window on Windows
+    needs: [plan, package]
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    # A run without win32-x64 skips each step and not the job: `publish` needs this job.
+    steps:
+      - uses: actions/checkout@v7
+        if: contains(needs.plan.outputs.targets, 'win32-x64')
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        if: contains(needs.plan.outputs.targets, 'win32-x64')
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v7
+        if: contains(needs.plan.outputs.targets, 'win32-x64')
+        with:
+          name: vsix-win32-x64
+          path: vsix
+      - name: Download the newest stable VS Code
+        if: contains(needs.plan.outputs.targets, 'win32-x64')
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/code.zip" https://update.code.visualstudio.com/latest/win32-x64-archive/stable
+          7z x -y -o"$RUNNER_TEMP/vscode" "$RUNNER_TEMP/code.zip" > /dev/null
+      - name: Chat with each engine of the VSIX
+        if: contains(needs.plan.outputs.targets, 'win32-x64')
+        run: node scripts/window-vsix.mjs "$RUNNER_TEMP/vscode" ../vsix/*.vsix
+        working-directory: vscode
+
   publish:
     name: Publish
     if: github.event_name == 'workflow_dispatch' && inputs.publish
-    needs: [guard, package, smoke]
+    needs: [guard, package, smoke, window]
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     # One job, so the reviewer approves once. Open VSX first, then the Marketplace.

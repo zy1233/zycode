@@ -48,6 +48,14 @@ Checks 2 and 3 are what the extension does for its mode menu and its Past chats 
 
 To try a VSIX in VS Code: `code --install-extension out/zycode-linux-x64-*.vsix`.
 
+The smoke test does not open the chat view. On Windows, with Node 22 or later and an unpacked VS Code (the `win32-x64-archive` download):
+
+```
+node scripts/window-vsix.mjs C:\path\to\vscode out\zycode-win32-x64-1.34.0.vsix
+```
+
+It installs the VSIX in new folders, starts VS Code, opens the chat, waits for "Ready", sends one message and waits for the answer of a fake model. It does this with each engine that the VSIX has. It also takes `zycode.zycode@<version>` and then installs that version from the Marketplace. The workflow runs it on each pull request that touches the extension, and a publish needs it.
+
 ## Publish
 
 A release goes out from the workflow `.github/workflows/vscode-extension.yml` (Trusted Publishing, started by hand on `main`). The steps, and what to do if the OIDC publish fails, are in `RELEASING.md`.
