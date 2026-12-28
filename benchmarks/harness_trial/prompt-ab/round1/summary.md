@@ -56,10 +56,10 @@ A check of the chain with one attempt for each task. It does not compare the pro
 
 | Program | Counted | Passed | Requests | Input | Cached | Output | Requests without a token count | Own input count | Cost, $ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| old | 5 | 4 | 133 | 5,210,240 | 96% | 122,728 | 0 | 5,210,240 | 0.0663 |
-| new | 5 | 4 | 93 | 3,760,173 | 96% | 68,040 | 0 | 3,760,173 | 0.0403 |
+| old | 6 | 5 | 144 | 5,324,134 | 96% | 125,874 | 0 | 5,324,134 | 0.0685 |
+| new | 6 | 5 | 109 | 3,940,789 | 96% | 74,259 | 0 | 3,940,789 | 0.0439 |
 
-Spent in all: $0.1073 of $1, with the checks and the runs that do not count.
+Spent in all: $0.1131 of $1, with the checks and the runs that do not count.
 
 | Task | Program | Counted | Pass | Requests | Failed | Input | Output | Cost, $ | Time, s | Note |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -73,6 +73,8 @@ Spent in all: $0.1073 of $1, with the checks and the runs that do not count.
 | constraints-scheduling | new | yes | True | 5 | 0 | 28,577 | 5,270 | 0.0022 | 17.7 |  |
 | dna-insert | old | yes | True | 32 | 0 | 770,801 | 38,281 | 0.0182 | 171.0 |  |
 | dna-insert | new | yes | True | 17 | 0 | 199,736 | 25,127 | 0.0104 | 114.4 |  |
+| fix-code-vulnerability | old | yes | True | 11 | 0 | 113,894 | 3,146 | 0.0022 | 23.3 |  |
+| fix-code-vulnerability | new | yes | True | 16 | 0 | 180,616 | 6,219 | 0.0036 | 35.7 |  |
 
 To look at, before a pass counts (a mark is no verdict):
 
