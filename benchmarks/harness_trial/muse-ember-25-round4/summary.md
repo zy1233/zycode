@@ -52,11 +52,11 @@ A check of the chain with one attempt for each task. It does not compare the pro
 
 | Program | Counted | Passed | Requests | Input | Cached | Output | Requests without a token count | Own input count | Cost, $ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| zycode | 21 | 17 | 419 | 10,892,164 | 95% | 479,472 | 0 | 10,520,736 | 0.2248 |
-| pi | 21 | 20 | 524 | 19,549,500 | 95% | 472,814 | 0 | 19,549,500 | 0.2677 |
-| mcode | 21 | 19 | 306 | 9,079,323 | 94% | 397,970 | 0 | not known | 0.1923 |
+| zycode | 22 | 18 | 452 | 11,687,356 | 95% | 496,053 | 0 | 11,315,928 | 0.2353 |
+| pi | 22 | 21 | 546 | 20,156,629 | 95% | 480,344 | 0 | 20,156,629 | 0.2747 |
+| mcode | 22 | 20 | 334 | 9,852,266 | 95% | 406,410 | 0 | not known | 0.1986 |
 
-Spent in all: $0.6850 of $3.29, with the checks and the runs that do not count.
+Spent in all: $0.7087 of $3.29, with the checks and the runs that do not count.
 
 | Task | Program | Counted | Pass | Requests | Failed | Input | Output | Cost, $ | Time, s | Note |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -123,6 +123,9 @@ Spent in all: $0.6850 of $3.29, with the checks and the runs that do not count.
 | sqlite-db-truncate | zycode | yes | True | 12 | 0 | 95,262 | 15,578 | 0.0064 | 55.2 |  |
 | sqlite-db-truncate | pi | yes | True | 12 | 0 | 138,213 | 13,639 | 0.0067 | 50.1 |  |
 | sqlite-db-truncate | mcode | yes | True | 11 | 0 | 266,809 | 14,359 | 0.0068 | 57.9 |  |
+| sqlite-with-gcov | zycode | yes | True | 33 | 0 | 795,192 | 16,581 | 0.0104 | 296.1 |  |
+| sqlite-with-gcov | pi | yes | True | 22 | 0 | 607,129 | 7,530 | 0.0070 | 88.0 |  |
+| sqlite-with-gcov | mcode | yes | True | 28 | 0 | 772,943 | 8,440 | 0.0063 | 110.2 |  |
 
 To look at, before a pass counts (a mark is no verdict):
 
