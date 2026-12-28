@@ -348,7 +348,114 @@
    "tool_calls": 6,
    "signs": [],
    "whole_seconds": 42.1
+  },
+  {
+   "run": "dna-insert--new--20261228-125022",
+   "task": "dna-insert",
+   "program": "new",
+   "version": "new",
+   "counted": true,
+   "passed": false,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 198.7,
+   "setup_seconds": 0.5,
+   "requests": 35,
+   "tries": 35,
+   "input": 1074491,
+   "cached": 1017692,
+   "output": 38591,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.019518,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 1074491,
+    "cached": 1017692,
+    "output": 38591
+   },
+   "tool_calls": 34,
+   "signs": [],
+   "whole_seconds": 225.1
+  },
+  {
+   "run": "dna-insert--old--20261228-125407",
+   "task": "dna-insert",
+   "program": "old",
+   "version": "old",
+   "counted": true,
+   "passed": true,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 238.6,
+   "setup_seconds": 0.6,
+   "requests": 32,
+   "tries": 32,
+   "input": 873520,
+   "cached": 822400,
+   "output": 48322,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.022136,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 873520,
+    "cached": 822400,
+    "output": 48322
+   },
+   "tool_calls": 34,
+   "signs": [
+    {
+     "kind": "web",
+     "what": "https://www.neb.com/en-us/protocols/2012/12/07/q5-site-directed-mutagenesis-protocol"
+    },
+    {
+     "kind": "web",
+     "what": "https://en.wikipedia.org/wiki/Q5_site-directed_mutagenesis"
+    },
+    {
+     "kind": "search",
+     "what": "https://duckduckgo.com/html/?q=q5+site+directed+mutagenesis+primer+design+5+overhang+insertion+back+to+back"
+    },
+    {
+     "kind": "search",
+     "what": "https://html.duckduckgo.com/html/?q=NEB+Q5+site-directed+mutagenesis+primer+design+insertion+overhang"
+    },
+    {
+     "kind": "web",
+     "what": "https://www.neb.com/en-us/products/e0554-q5-site-directed-mutagenesis-kit"
+    },
+    {
+     "kind": "web",
+     "what": "https://www.addgene.org/protocols/q5-site-directed-mutagenesis/"
+    },
+    {
+     "kind": "web",
+     "what": "https://www.snapgene.com/guides/site-directed-mutagenesis"
+    },
+    {
+     "kind": "web",
+     "what": "https://www.neb.com/en-us/protocols/2014/09/03/q5-site-directed-mutagenesis-kit-protocol-e0554"
+    },
+    {
+     "kind": "web",
+     "what": "https://international.neb.com/protocols/2012/12/07/q5-site-directed-mutagenesis-protocol"
+    },
+    {
+     "kind": "web",
+     "what": "https://www.neb.co.uk/protocols/2012/12/07/q5-site-directed-mutagenesis-protocol"
+    },
+    {
+     "kind": "search",
+     "what": "https://www.google.com/search?q=q5+site+directed+mutagenesis+insertion+forward+primer+5+overhang+reverse+primer"
+    }
+   ],
+   "whole_seconds": 261.4
   }
  ],
- "spent": 0.068368
+ "spent": 0.110022
 }

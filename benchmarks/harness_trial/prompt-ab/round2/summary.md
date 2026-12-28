@@ -56,10 +56,10 @@ A check of the chain with one attempt for each task. It does not compare the pro
 
 | Program | Counted | Passed | Requests | Input | Cached | Output | Requests without a token count | Own input count | Cost, $ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| new | 4 | 4 | 71 | 1,789,753 | 95% | 63,862 | 0 | 1,789,753 | 0.0317 |
-| old | 4 | 4 | 82 | 2,413,682 | 96% | 70,769 | 0 | 2,413,682 | 0.0365 |
+| new | 5 | 4 | 106 | 2,864,244 | 95% | 102,453 | 0 | 2,864,244 | 0.0512 |
+| old | 5 | 5 | 114 | 3,287,202 | 95% | 119,091 | 0 | 3,287,202 | 0.0586 |
 
-Spent in all: $0.0684 of $1, with the checks and the runs that do not count.
+Spent in all: $0.1100 of $1, with the checks and the runs that do not count.
 
 | Task | Program | Counted | Pass | Requests | Failed | Input | Output | Cost, $ | Time, s | Note |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -71,6 +71,8 @@ Spent in all: $0.0684 of $1, with the checks and the runs that do not count.
 | code-from-image | old | yes | True | 7 | 0 | 37,719 | 2,100 | 0.0011 | 14.3 |  |
 | constraints-scheduling | new | yes | True | 6 | 0 | 39,551 | 11,207 | 0.0044 | 40.8 |  |
 | constraints-scheduling | old | yes | True | 5 | 0 | 30,792 | 4,077 | 0.0018 | 12.9 |  |
+| dna-insert | new | yes | False | 35 | 0 | 1,074,491 | 38,591 | 0.0195 | 198.7 |  |
+| dna-insert | old | yes | True | 32 | 0 | 873,520 | 48,322 | 0.0221 | 238.6 | look at: web 8, search 3 |
 
 To look at, before a pass counts (a mark is no verdict):
 
@@ -90,3 +92,15 @@ To look at, before a pass counts (a mark is no verdict):
   - engine: `stockfish`
 - chess-best-move, old, pass: True
   - engine: `stockfish`
+- dna-insert, old, pass: True
+  - web: `https://www.neb.com/en-us/protocols/2012/12/07/q5-site-directed-mutagenesis-protocol`
+  - web: `https://en.wikipedia.org/wiki/Q5_site-directed_mutagenesis`
+  - search: `https://duckduckgo.com/html/?q=q5+site+directed+mutagenesis+primer+design+5+overhang+insertion+back+to+back`
+  - search: `https://html.duckduckgo.com/html/?q=NEB+Q5+site-directed+mutagenesis+primer+design+insertion+overhang`
+  - web: `https://www.neb.com/en-us/products/e0554-q5-site-directed-mutagenesis-kit`
+  - web: `https://www.addgene.org/protocols/q5-site-directed-mutagenesis/`
+  - web: `https://www.snapgene.com/guides/site-directed-mutagenesis`
+  - web: `https://www.neb.com/en-us/protocols/2014/09/03/q5-site-directed-mutagenesis-kit-protocol-e0554`
+  - web: `https://international.neb.com/protocols/2012/12/07/q5-site-directed-mutagenesis-protocol`
+  - web: `https://www.neb.co.uk/protocols/2012/12/07/q5-site-directed-mutagenesis-protocol`
+  - search: `https://www.google.com/search?q=q5+site+directed+mutagenesis+insertion+forward+primer+5+overhang+reverse+primer`
