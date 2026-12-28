@@ -12,6 +12,9 @@ import uuid
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
+from pi_agent_core.coding_tools.bash import (
+    DEFAULT_TIMEOUT_SECONDS as DEFAULT_BASH_TIMEOUT_SECONDS,
+)
 from pi_dynamic_workflows.model_routing import resolve_tier
 from pi_dynamic_workflows.paths import resolve_subagent_cwd
 from pi_dynamic_workflows.runtime import AgentResult, SubagentExecutor
@@ -179,7 +182,10 @@ class HarnessSubagentExecutor(SubagentExecutor):
     *bash_limits_for_call* is how the permission layer's time and output limits reach the Bash
     tool of a sub-agent: the tool asks it, just before a command starts, with the id that the
     gate was given for that call (``subagent-<run>:<id>``, the one the layer keyed its answer
-    by). Without it the tool has no limit.
+    by). Without it the tool has its default limit only.
+
+    *bash_default_timeout_seconds* stops a command of a sub-agent that nothing else limits, as in
+    the parent's own Bash tool; ``None`` is no limit.
 
     *bash_session_env* is asked by the Bash tool of a sub-agent just before a command starts,
     as the parent's own Bash tool asks it: the variables that the session adds to its commands
@@ -198,6 +204,7 @@ class HarnessSubagentExecutor(SubagentExecutor):
         tool_call_gate: Any | None = None,
         bash_limits_for_call: Any | None = None,
         bash_session_env: Any | None = None,
+        bash_default_timeout_seconds: float | None = DEFAULT_BASH_TIMEOUT_SECONDS,
     ) -> None:
         self._stream_fn = stream_fn
         self._parent_model = parent_model
@@ -208,6 +215,7 @@ class HarnessSubagentExecutor(SubagentExecutor):
         self._tool_call_gate = tool_call_gate
         self._bash_limits_for_call = bash_limits_for_call
         self._bash_session_env = bash_session_env
+        self._bash_default_timeout_seconds = bash_default_timeout_seconds
 
     def with_worktree_manager(self, worktree_manager: Any) -> HarnessSubagentExecutor:
         """The same executor, with each sub-agent running in a worktree of *worktree_manager*.
@@ -390,12 +398,12 @@ class HarnessSubagentExecutor(SubagentExecutor):
 
             limits_for_run = limits_of_this_run
 
-        if limits_for_run is not None or self._bash_session_env is not None:
-            tools_by_name["bash"] = create_bash_tool(
-                effective_cwd,
-                prepare_env=self._bash_session_env,
-                limits_for_call=limits_for_run,
-            )
+        tools_by_name["bash"] = create_bash_tool(
+            effective_cwd,
+            prepare_env=self._bash_session_env,
+            limits_for_call=limits_for_run,
+            default_timeout_seconds=self._bash_default_timeout_seconds,
+        )
         if tools is not None:
             allowed = set(tools)
             tools_by_name = {name: t for name, t in tools_by_name.items() if name in allowed}

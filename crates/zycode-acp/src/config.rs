@@ -158,6 +158,9 @@ pub struct AgentConfig {
     pub default_project_trust: Option<DefaultProjectTrust>,
     /// `[btw]`: the `/btw` side chat (register item X10).
     pub btw: BtwConfig,
+    /// `[bash] timeout_seconds`: how long a command may run when the model gives no `timeout`
+    /// and Auto sets no limit; `0` in the file is `None`, no limit.
+    pub bash_timeout_seconds: Option<f64>,
     /// `[auto]`: the Auto permission mode.
     pub auto: AutoConfig,
     /// `[advisor]`: the `advisor` tool (multi-agent spec, phase M2). Off unless `model` names a
@@ -402,6 +405,42 @@ fn read_auto(value: Option<&Toml>, notes: &mut Vec<String>) -> AutoConfig {
         }
     }
     config
+}
+
+/// `[bash]` of `agent.toml` (`_bash_timeout_seconds`): the time limit of a command with no other limit.
+/// A value that cannot be used gives the default and a note.
+fn read_bash(value: Option<&Toml>, notes: &mut Vec<String>) -> Option<f64> {
+    let default = Some(zycode_tools::DEFAULT_TIMEOUT_SECONDS);
+    let table = match value {
+        None => return default,
+        Some(Toml::Table(table)) => table,
+        Some(_) => {
+            notes.push("bash in agent.toml is not a table, and it is ignored.".into());
+            return default;
+        }
+    };
+    for key in table.keys() {
+        if key != "timeout_seconds" {
+            notes.push(format!(
+                "The key \"{key}\" in [bash] is not known, and it is ignored."
+            ));
+        }
+    }
+    let Some(raw) = table.get("timeout_seconds") else {
+        return default;
+    };
+    match toml_number(raw) {
+        Some(0.0) => None,
+        Some(seconds) if seconds > 0.0 && seconds <= MAX_BASH_TIMEOUT_SECONDS => Some(seconds),
+        _ => {
+            notes.push(format!(
+                "timeout_seconds in [bash] must be 0 (no limit) or a number not above {}. The agent uses {} seconds.",
+                MAX_BASH_TIMEOUT_SECONDS as i64,
+                format_g(zycode_tools::DEFAULT_TIMEOUT_SECONDS)
+            ));
+            default
+        }
+    }
 }
 
 /// `[btw]` of `agent.toml` (`BtwConfig`).
@@ -1530,6 +1569,7 @@ pub fn load_config(home: &Path) -> AgentConfig {
             _ => None,
         });
     let btw = read_btw(table.get("btw"), &mut notes);
+    let bash_timeout_seconds = read_bash(table.get("bash"), &mut notes);
     let auto = read_auto(table.get("auto"), &mut notes);
     let advisor = read_advisor(table.get("advisor"), &mut notes);
     let swarm = read_swarm(table.get("swarm"), &mut notes);
@@ -1579,6 +1619,7 @@ pub fn load_config(home: &Path) -> AgentConfig {
         trusted_projects: string_list(extensions.get("trusted_projects"), true),
         default_project_trust,
         btw,
+        bash_timeout_seconds,
         auto,
         advisor,
         swarm,
@@ -1970,6 +2011,38 @@ tokenizer = "llama"
             assert_eq!(config.notes, vec![note.to_string()], "{bad}");
         }
     }
+    /// `[bash] timeout_seconds`, as `pi-python` reads it (`_bash_timeout_seconds`), with the same notes.
+    #[test]
+    fn the_bash_table_sets_the_default_time_limit() {
+        for (text, seconds) in [
+            ("", Some(600.0)),
+            ("[bash]\n", Some(600.0)),
+            ("[bash]\ntimeout_seconds = 90.5\n", Some(90.5)),
+            ("[bash]\ntimeout_seconds = 2147483\n", Some(2_147_483.0)),
+            ("[bash]\ntimeout_seconds = 0\n", None),
+        ] {
+            let config = config_of(text);
+            assert_eq!(config.bash_timeout_seconds, seconds, "{text}");
+            assert!(config.notes.is_empty(), "{:?}", config.notes);
+        }
+        for bad in ["-1", "true", "\"9\"", "nan", "inf", "2147484"] {
+            let config = config_of(&format!("[bash]\ntimeout_seconds = {bad}\nmax = 1\n"));
+            assert_eq!(config.bash_timeout_seconds, Some(600.0), "{bad}");
+            assert_eq!(
+                config.notes,
+                [
+                    "The key \"max\" in [bash] is not known, and it is ignored.",
+                    "timeout_seconds in [bash] must be 0 (no limit) or a number not above 2147483. The agent uses 600 seconds.",
+                ],
+                "{bad}"
+            );
+        }
+        assert_eq!(
+            config_of("bash = 5\n").notes,
+            ["bash in agent.toml is not a table, and it is ignored."]
+        );
+    }
+
     /// `[auto]` as `pi-python` reads it (`_auto_config`), with the same notes and problems.
     #[test]
     fn the_auto_table_is_read_with_notes_and_problems() {

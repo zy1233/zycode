@@ -14,6 +14,9 @@ from typing import Any, Literal
 from pydantic import BaseModel
 
 from pi_agent_core.agent_loop import run_agent_loop
+from pi_agent_core.coding_tools.bash import (
+    DEFAULT_TIMEOUT_SECONDS as DEFAULT_BASH_TIMEOUT_SECONDS,
+)
 from pi_agent_core.extensions._harness_bridge import HarnessBridge
 from pi_agent_core.extensions.loader import (
     ActivateFn,
@@ -331,6 +334,9 @@ class AgentHarness:
         # saw it, just before the command starts (see ``create_bash_tool``). Set by the owner of
         # the permission layer that lets some calls through with no question; ``None`` is no limit.
         self.bash_limits_for_call: Callable[[str], Any] | None = None
+        # The seconds that a command of a workflow sub-agent may run when nothing else limits it
+        # (``default_timeout_seconds`` of ``create_bash_tool``); ``None`` is no limit.
+        self.bash_default_timeout_seconds: float | None = DEFAULT_BASH_TIMEOUT_SECONDS
         # Asked by the Bash tool of a workflow sub-agent just before a command starts: the
         # variables that the session adds to its own ``bash`` calls (the PDD Kit bridge of the
         # CLI). ``None`` adds nothing.
@@ -990,6 +996,10 @@ class AgentHarness:
             @property
             def bash_limits_for_call(self) -> Any:
                 return harness.bash_limits_for_call
+
+            @property
+            def bash_default_timeout_seconds(self) -> float | None:
+                return harness.bash_default_timeout_seconds
 
             @property
             def bash_session_env(self) -> Any:

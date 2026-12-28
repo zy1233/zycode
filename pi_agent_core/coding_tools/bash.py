@@ -4,7 +4,8 @@ Runs a command through a real shell, merging stdout+stderr in arrival order
 into an :class:`OutputAccumulator` (tail-biased truncation, temp-file spill).
 Terminal states mirror pi's wording exactly: ``Command exited with code N`` /
 ``Command timed out after N seconds`` / ``Command aborted`` — always prefixed
-with whatever output was captured.
+with whatever output was captured. Not in pi: a command with no limit gets a
+default one (``DEFAULT_TIMEOUT_SECONDS``), and its timeout says what to do.
 
 Like pi's ``waitForChildProcess``, completion is keyed on process exit, not
 pipe EOF, so a detached descendant holding the pipe open cannot hang the tool.
@@ -24,7 +25,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, create_model
 
 from pi_agent_core.coding_tools._base import CodingTool
 from pi_agent_core.coding_tools.output_accumulator import OutputAccumulator, OutputSnapshot
@@ -37,6 +38,11 @@ from pi_agent_core.types import AgentTool, AgentToolResult, AgentToolUpdateCallb
 
 MAX_TIMEOUT_MS = 2_147_483_647
 MAX_TIMEOUT_SECONDS = MAX_TIMEOUT_MS / 1000
+# How long a command may run when neither the model nor the permission layer sets a limit (not in
+# pi, which has none). A command that never ends used to take the rest of the session. Ten minutes:
+# the longest command that zycode ran to its end in the 96 runs of
+# docs/benchmarks/HARNESS-COMPARE-2026-12-28.md took 467 seconds.
+DEFAULT_TIMEOUT_SECONDS = 600.0
 UPDATE_THROTTLE_SECONDS = 0.1
 # After process exit, how long to keep draining buffered pipe data before
 # dropping the pipe (a detached descendant may hold the write end open).
@@ -72,15 +78,30 @@ class BashParams(BaseModel):
     )
 
 
+def _params_model(default_timeout: float | None) -> type[BashParams]:
+    """``BashParams``, with the default time limit of this tool in the text of ``timeout``."""
+    if default_timeout is None:
+        return BashParams
+    description = (
+        f"Timeout in seconds (default {_format_timeout_seconds(default_timeout)}). "
+        "Give a larger one for a long build, test or install"
+    )
+    return create_model(
+        "BashParams",
+        __base__=BashParams,
+        timeout=(float | None, Field(default=None, description=description)),
+    )
+
+
 @dataclass(frozen=True)
 class BashLimits:
     """Limits for one ``bash`` call that someone other than the model asks for.
 
-    The tool has no default timeout and keeps all output (it spills into a file), so a command
-    that never ends blocks the session and one that never stops printing fills the disk. A
-    permission layer that lets a call through without asking the user (``limits_for_call`` of
-    ``create_bash_tool``) bounds it here. A timeout from the model counts too: the shorter of
-    the two wins.
+    The tool keeps all output (it spills into a file), so a command that never stops printing
+    fills the disk, and the model may give any timeout. A permission layer that lets a call
+    through without asking the user (``limits_for_call`` of ``create_bash_tool``) bounds both
+    here. A timeout from the model counts too: the shorter of the two wins. The default timeout
+    of the tool does not count when there is one here.
     """
 
     timeout_seconds: float | None = None
@@ -249,6 +270,32 @@ def _resolve_timeout(timeout: float | None) -> float | None:
     return timeout
 
 
+# What comes after ``Command timed out after N seconds``, by who set the limit. After the model's
+# own ``timeout``: nothing, as in pi.
+_DEFAULT_TIMEOUT_HINT = (
+    " (the default limit; no timeout was given). The command was stopped. If it needs more time, "
+    "run it again with a larger `timeout`, or in the background with its output in a file "
+    "(`command > out.log 2>&1 &`). If it should have been quick, find out why it hangs before you "
+    "run it again."
+)
+_PERMISSION_TIMEOUT_HINT = (
+    " (the limit of the permission mode; a larger `timeout` does not change it). The command was "
+    "stopped. If it needs more time, run it in the background with its output in a file "
+    "(`command > out.log 2>&1 &`)."
+)
+
+
+def _call_timeout(
+    model: float | None, permission: float | None, default: float | None
+) -> tuple[float | None, str]:
+    """The time limit of a call, and what its timeout tells the model to do next."""
+    if permission is not None and (model is None or model > permission):
+        return permission, _PERMISSION_TIMEOUT_HINT
+    if model is not None:
+        return model, ""
+    return default, _DEFAULT_TIMEOUT_HINT
+
+
 def _format_output(
     snapshot: OutputSnapshot, last_line_bytes: int, empty_text: str = "(no output)"
 ) -> tuple[str, dict[str, Any] | None]:
@@ -377,12 +424,17 @@ def create_bash_tool(
     expose_session_environment: bool = True,
     prepare_env: Callable[[], dict[str, str]] | None = None,
     limits_for_call: Callable[[str], BashLimits | None] | None = None,
+    default_timeout_seconds: float | None = DEFAULT_TIMEOUT_SECONDS,
 ) -> AgentTool:
     """Build a bash tool bound to *cwd* (optionally pinning the shell binary).
 
     *limits_for_call* is asked once per call, with the tool call id, just before the command
-    starts; ``None`` means no limits beyond the model's own ``timeout``.
+    starts; ``None`` means no limits beyond the model's own ``timeout`` and the default.
+
+    *default_timeout_seconds* stops a command when the model gave no ``timeout`` and
+    *limits_for_call* gave no time limit; ``None`` means no default.
     """
+    default_timeout = _resolve_timeout(default_timeout_seconds)
 
     prompt_guidelines = (
         ["You can inspect PI_* environment variables for current model and session details."]
@@ -400,13 +452,14 @@ def create_bash_tool(
         emitter = _UpdateEmitter(on_update, output)
         emitter.emit_initial()
 
-        timeout = _resolve_timeout(params.timeout)
+        model_timeout = _resolve_timeout(params.timeout)
         limits = limits_for_call(tool_call_id) if limits_for_call is not None else None
         max_output = limits.max_output_bytes if limits is not None else None
-        if limits is not None and limits.timeout_seconds is not None:
-            limit_timeout = _resolve_timeout(limits.timeout_seconds)
-            assert limit_timeout is not None
-            timeout = limit_timeout if timeout is None else min(timeout, limit_timeout)
+        timeout, timeout_hint = _call_timeout(
+            model_timeout,
+            _resolve_timeout(limits.timeout_seconds) if limits is not None else None,
+            default_timeout,
+        )
         if signal is not None and getattr(signal, "aborted", False):
             raise RuntimeError("Command aborted")
         shell_config = get_shell_config(shell_path)
@@ -540,7 +593,8 @@ def create_bash_tool(
             raise RuntimeError(
                 _append_status(
                     text,
-                    f"Command timed out after {_format_timeout_seconds(timeout)} seconds",
+                    f"Command timed out after {_format_timeout_seconds(timeout)} seconds"
+                    f"{timeout_hint}",
                 )
             )
         if kill_reason == "output_limit":
@@ -571,7 +625,7 @@ def create_bash_tool(
         name="bash",
         description=_DESCRIPTION,
         label="bash",
-        parameters=BashParams,
+        parameters=_params_model(default_timeout),
         execute_fn=execute,
         prompt_snippet="Execute bash commands (ls, grep, find, etc.)",
         prompt_guidelines=prompt_guidelines or [],

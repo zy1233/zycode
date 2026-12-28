@@ -28,6 +28,22 @@
       "initial": "dup\ndup\n",
       "oldText": "dup",
       "newText": "unique"
+    },
+    "bash_time_limit": {
+      "timeout_parameter": "Timeout in seconds (default 600). Give a larger one for a long build, test or install",
+      "timeout_parameter_no_default": "Timeout in seconds (optional, no default timeout)",
+      "stopped_by": [
+        {"model": null, "permission": null, "default": 0.3, "error": "Command timed out after 0.3 seconds (the default limit; no timeout was given). The command was stopped. If it needs more time, run it again with a larger `timeout`, or in the background with its output in a file (`command > out.log 2>&1 &`). If it should have been quick, find out why it hangs before you run it again."},
+        {"model": 0.3, "permission": null, "default": 20, "error": "Command timed out after 0.3 seconds"},
+        {"model": 0.3, "permission": 20, "default": 20, "error": "Command timed out after 0.3 seconds"},
+        {"model": 20, "permission": 0.3, "default": 20, "error": "Command timed out after 0.3 seconds (the limit of the permission mode; a larger `timeout` does not change it). The command was stopped. If it needs more time, run it in the background with its output in a file (`command > out.log 2>&1 &`)."},
+        {"model": null, "permission": 0.3, "default": 20, "error": "Command timed out after 0.3 seconds (the limit of the permission mode; a larger `timeout` does not change it). The command was stopped. If it needs more time, run it in the background with its output in a file (`command > out.log 2>&1 &`)."}
+      ],
+      "not_stopped": [
+        {"model": 20, "permission": null, "default": 0.3},
+        {"model": null, "permission": 20, "default": 0.3},
+        {"model": null, "permission": null, "default": null}
+      ]
     }
   }
 }

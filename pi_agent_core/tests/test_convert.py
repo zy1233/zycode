@@ -7,7 +7,7 @@ import time
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 from pi_agent_core.adapters.langchain_convert import convert_to_langchain
-from pi_agent_core.messages import AssistantMessage, ToolResultMessage
+from pi_agent_core.messages import AssistantMessage, ToolResultMessage, UserMessage
 from pi_agent_core.types import Model
 
 
@@ -213,3 +213,23 @@ def test_tool_schema_is_made_once_per_class_and_each_call_gets_its_own_copy():
     assert len(made) == 1
     assert second is not first
     assert second["properties"]["path"]["type"] == "string"
+
+
+def test_an_empty_answer_is_not_sent_back():
+    """pi-ai skips it, and some providers refuse an assistant message with no content (400)."""
+    from pi_agent_core.adapters.openai_native import openai_messages
+
+    model = Model(provider="openai", model_id="m")
+    history = [
+        UserMessage(content="hi"),
+        AssistantMessage(content=[]),
+        AssistantMessage(content=[{"type": "text", "text": ""}]),
+        AssistantMessage(content=[{"type": "text", "text": "hello"}]),
+    ]
+
+    assert [m.type for m in convert_to_langchain(history, model=model)] == ["human", "ai"]
+    wire, _thinking = openai_messages(history, None, model)
+    assert wire == [
+        {"role": "user", "content": "hi"},
+        {"role": "assistant", "content": "hello"},
+    ]
