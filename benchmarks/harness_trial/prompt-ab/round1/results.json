@@ -956,7 +956,69 @@
    "tool_calls": 10,
    "signs": [],
    "whole_seconds": 174.0
+  },
+  {
+   "run": "portfolio-optimization--old--20261228-093613",
+   "task": "portfolio-optimization",
+   "program": "old",
+   "version": "old",
+   "counted": true,
+   "passed": true,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 483.3,
+   "setup_seconds": 0.8,
+   "requests": 42,
+   "tries": 42,
+   "input": 912585,
+   "cached": 870920,
+   "output": 89856,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.036108,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 912585,
+    "cached": 870920,
+    "output": 89856
+   },
+   "tool_calls": 41,
+   "signs": [],
+   "whole_seconds": 566.5
+  },
+  {
+   "run": "portfolio-optimization--new--20261228-094539",
+   "task": "portfolio-optimization",
+   "program": "new",
+   "version": "new",
+   "counted": true,
+   "passed": true,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 617.6,
+   "setup_seconds": 0.7,
+   "requests": 40,
+   "tries": 40,
+   "input": 1006163,
+   "cached": 962080,
+   "output": 56087,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.02464,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 1006163,
+    "cached": 962080,
+    "output": 56087
+   },
+   "tool_calls": 40,
+   "signs": [],
+   "whole_seconds": 716.1
   }
  ],
- "spent": 0.262135
+ "spent": 0.322884
 }
