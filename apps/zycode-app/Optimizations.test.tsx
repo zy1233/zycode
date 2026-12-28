@@ -21,6 +21,11 @@ import {
   toggleOption,
   typeOther,
 } from "./src/ade/formQuestions";
+import {
+  CONTEXT_GRID_COLUMNS,
+  contextCellTooltip,
+  contextGridRows,
+} from "./src/ade/contextBreakdown";
 
 const DESKTOP = { width: 1280, height: 860, platform: "linux" as const };
 const HARNESS = "./src/ade/OptimizationsHarness.tsx";
@@ -757,3 +762,72 @@ describe("Form questions (ask_user_question)", () => {
     });
   });
 });
+
+describe("Context card grid and tooltips", () => {
+  test("splits 100 cells into 4 rows of 25 and formats per-cell tooltip labels", () => {
+    const card = {
+      header: "12.0k / 200k tokens (6.00%)",
+      cells: [...Array<string>(6).fill("tool_definitions"), ...Array<null>(94).fill(null)],
+      rows: [
+        { kind: "tool_definitions", label: "Tool definitions", tokens: "3.4k", share: "34%", detail: "12 tools" },
+        { kind: "free", label: "Free", tokens: "188k" },
+      ],
+      counter: "Part sizes are estimates.",
+      count: "local" as const,
+    };
+    const rows = contextGridRows(card.cells);
+    expect(CONTEXT_GRID_COLUMNS).toBe(25);
+    expect(rows).toHaveLength(4);
+    expect(rows.every((r) => r.length === 25)).toBe(true);
+    expect(contextCellTooltip(card, "tool_definitions")).toBe(
+      "Tool definitions (12 tools) · 3.4k tokens (34%)",
+    );
+    expect(contextCellTooltip(card, null)).toBe("Free · 188k tokens (94%)");
+  });
+
+  test("renders 4 full-width rows of 25 cells and shows tooltips when hovering cells", async () => {
+    const app = await open(HARNESS, {
+      ...DESKTOP,
+      host: { params: { mode: "context-card" } },
+      clock: {},
+    });
+    await app.waitFor("id:context-card-grid");
+
+    // 4 rows (within 3-5 rows max) and no 5th row.
+    expect(app.shows("id:context-card-grid-row-0")).toBe(true);
+    expect(app.shows("id:context-card-grid-row-3")).toBe(true);
+    expect(app.shows("id:context-card-grid-row-4")).toBe(false);
+
+    // Grid spans the inner width of the card (768px card minus 32px horizontal padding).
+    const shell = app.layout("id:context-card-shell");
+    const grid = app.layout("id:context-card-grid");
+    const cell0 = app.layout("id:context-card-cell-0");
+    const cell24 = app.layout("id:context-card-cell-24");
+    const cell25 = app.layout("id:context-card-cell-25");
+    expect(shell).not.toBeNull();
+    expect(grid).not.toBeNull();
+    expect(cell0).not.toBeNull();
+    expect(cell24).not.toBeNull();
+    expect(cell25).not.toBeNull();
+    expect(grid!.width).toBeGreaterThanOrEqual(shell!.width - 40);
+    expect(Math.round(cell0!.y)).toBe(Math.round(cell24!.y));
+    expect(cell25!.y).toBeGreaterThan(cell0!.y);
+
+    // Hovering a filled cell shows its category tooltip.
+    await app.hover("id:context-card-cell-0");
+    await app.clock!.runFor(200);
+    await app.waitUntil(
+      () => app.texts().includes("Tool definitions (12 tools) · 3.4k tokens (34%)"),
+      { timeout: 5000 },
+    );
+
+    // Moving to a free cell shows the free-space tooltip.
+    await app.hover("id:context-card-cell-50");
+    await app.clock!.runFor(200);
+    await app.waitUntil(
+      () => app.texts().includes("Free · 188k tokens (94%)"),
+      { timeout: 5000 },
+    );
+  });
+});
+

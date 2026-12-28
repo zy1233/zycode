@@ -928,6 +928,94 @@ describe.skipIf(!chrome || !built)("webview: modes, first run and notices", () =
       expect((out.notes as string[])[1]).toContain("<b>x</b>");
     });
 
+    it("lays out the context grid in 4 full-width rows of 25 cells and shows tooltips on hover and focus", () => {
+      const card = {
+        header: "12.0k / 200k tokens (6.00%)",
+        cells: [...Array(6).fill("tool_definitions"), ...Array(94).fill(null)],
+        rows: [
+          { kind: "tool_definitions", label: "Tool definitions", tokens: "5.6k", share: "56%", detail: "12 tools" },
+          { kind: "free", label: "Free", tokens: "188k" },
+        ],
+        counter: "Part sizes are estimates.",
+        count: "local",
+      };
+      const out = run(`${state}
+        state({ supportsContext: true });
+        host({ type: "contextCard", id: "context-tip", card: JSON.parse(${lit(JSON.stringify(card))}) });
+        const node = document.querySelector("[data-testid=context-card]");
+        const grid = node.querySelector(".context-grid");
+        const cells = [...grid.querySelectorAll(".context-cell")];
+        const tooltip = document.querySelector("[data-testid=context-tooltip]");
+        const rowYs = [...new Set(cells.map((c) => Math.round(c.getBoundingClientRect().top)))];
+        const cols = getComputedStyle(grid).gridTemplateColumns.trim().split(/\\s+/).length;
+        const cardStyle = getComputedStyle(node);
+        const cardInnerWidth = node.clientWidth - parseFloat(cardStyle.paddingLeft) - parseFloat(cardStyle.paddingRight);
+        const gridWidth = grid.getBoundingClientRect().width;
+        const tabStops = cells.filter((c) => c.tabIndex === 0).length;
+
+        cells[0].dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+        const onUsed = {
+          open: tooltip.dataset.open ?? null,
+          text: tooltip.textContent,
+          swatch: tooltip.querySelector(".context-swatch").className,
+          describedBy: cells[0].getAttribute("aria-describedby"),
+          groupHovered: grid.classList.contains("is-hovered-group"),
+          matched: grid.querySelectorAll(".context-cell.is-match").length,
+        };
+
+        cells[10].dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+        const onFree = {
+          open: tooltip.dataset.open ?? null,
+          text: tooltip.textContent,
+          swatch: tooltip.querySelector(".context-swatch").className,
+          groupHovered: grid.classList.contains("is-hovered-group"),
+        };
+
+        cells[0].focus();
+        cells[0].dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+        const afterRight = document.activeElement?.dataset?.index ?? null;
+        document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+        const afterDown = document.activeElement?.dataset?.index ?? null;
+        document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+        const afterEsc = tooltip.dataset.open ?? null;
+
+        window.__result = {
+          cols,
+          rows: rowYs.length,
+          fillsWidth: gridWidth >= cardInnerWidth - 2,
+          tabStops,
+          onUsed,
+          onFree,
+          afterRight,
+          afterDown,
+          afterEsc,
+        };`);
+      expect(out).toMatchObject({
+        ok: true,
+        cols: 25,
+        rows: 4,
+        fillsWidth: true,
+        tabStops: 1,
+        onUsed: {
+          open: "true",
+          text: "Tool definitions (12 tools) · 5.6k tokens (56%)",
+          swatch: "context-swatch part-tool_definitions",
+          describedBy: "context-cell-tooltip",
+          groupHovered: true,
+          matched: 6,
+        },
+        onFree: {
+          open: "true",
+          text: "Free · 188k tokens (94%)",
+          swatch: "context-swatch free",
+          groupHovered: false,
+        },
+        afterRight: "1",
+        afterDown: "26",
+        afterEsc: null,
+      });
+    });
+
     it("sends /context and /context exact as client commands, and refuses another argument", () => {
       const out = run(`${state}
         state({ supportsContext: true });

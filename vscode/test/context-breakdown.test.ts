@@ -5,7 +5,10 @@ import { describe, expect, it } from "vitest";
 
 import {
   CONTEXT_CELLS,
+  CONTEXT_GRID_COLUMNS,
   buildContextCard,
+  contextCellTooltip,
+  contextGridRows,
   formatContextTokens,
   parseContextArgument,
   parseContextBreakdown,
@@ -161,5 +164,17 @@ describe("context breakdown card", () => {
     expect(parseContextArgument("")).toBe("local");
     expect(parseContextArgument(" EXACT ")).toBe("provider");
     expect(parseContextArgument("all")).toHaveProperty("error");
+  });
+
+  it("splits the 100 cells into 4 rows of 25 and formats per-cell tooltips", () => {
+    const card = buildContextCard(snapshot(20_000, 200_000));
+    const rows = contextGridRows(card.cells);
+    expect(CONTEXT_GRID_COLUMNS).toBe(25);
+    expect(rows).toHaveLength(4);
+    expect(rows.every((r) => r.length === 25)).toBe(true);
+    expect(contextCellTooltip(card, "tool_definitions")).toBe("Tool definitions (12 tools) · 3.5k tokens (35%)");
+    expect(contextCellTooltip(card, "system_prompt")).toBe("System prompt · 1.0k tokens (10%)");
+    expect(contextCellTooltip(card, null)).toBe("Free · 180k tokens (90%)");
+    expect(contextCellTooltip(card, "unknown_part")).toBe("unknown_part");
   });
 });

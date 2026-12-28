@@ -17,6 +17,9 @@
 /** Cells in the grid. Each one is 1% of the window. */
 export const CONTEXT_CELLS = 100;
 
+/** Default cells per row (25×4 = 100 cells, keeping the grid to 4 rows). */
+export const CONTEXT_GRID_COLUMNS = 25;
+
 /** The ten part kinds, in the order of the wire. */
 export const CONTEXT_PART_KINDS = [
   "system_prompt",
@@ -351,6 +354,37 @@ export function buildContextCard(
     card.prefix = `Stable prefix: ${formatContextTokens(b.prefixTokens)} tokens (${formatShare(b.prefixTokens, b.estimatedTokens)} of the ${counted(b) ? "parts" : "estimate"}): system prompt, project files, skills, tools.`;
   }
   return card;
+}
+
+/** Splits the 100 cells into display rows (default 4 rows of 25 cells). */
+export function contextGridRows(
+  cells: readonly (string | null)[],
+  columns = CONTEXT_GRID_COLUMNS,
+): (string | null)[][] {
+  const step = Math.max(1, Math.floor(columns));
+  const out: (string | null)[][] = [];
+  for (let i = 0; i < cells.length; i += step) {
+    out.push(cells.slice(i, i + step));
+  }
+  return out;
+}
+
+/** Tooltip text for a single cell in the context usage grid. */
+export function contextCellTooltip(card: ContextCardView, kind: string | null): string {
+  const rowKind = kind ?? "free";
+  const row = card.rows.find((r) => r.kind === rowKind);
+  if (!row) return kind === null ? "Free" : partLabel(kind).label;
+  const heading = row.detail ? `${row.label} (${row.detail})` : row.label;
+  const tokensText = `${row.tokens} tokens`;
+  if (row.share !== undefined) {
+    return `${heading} · ${tokensText} (${row.share})`;
+  }
+  if (kind === null && card.cells.length > 0) {
+    const freeCells = card.cells.filter((c) => c === null).length;
+    const freePct = Math.round((freeCells / card.cells.length) * 100);
+    if (freePct > 0) return `${heading} · ${tokensText} (${freePct}%)`;
+  }
+  return `${heading} · ${tokensText}`;
 }
 
 /** What `/context` with an argument asks for, or a notice when the argument is not known. */
