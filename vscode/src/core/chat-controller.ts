@@ -749,6 +749,7 @@ export class ChatController {
       if (generation !== this.generation) return;
       if (error instanceof AuthRequiredError) {
         this.setupInfo = classifyAuthRequired(error.reason);
+        this.host.log.info(`agent ready: ${setupText(this.setupInfo)}`);
         this.setStatus("needs-setup", setupText(this.setupInfo));
         this.refreshSessionList();
         return;
@@ -765,6 +766,7 @@ export class ChatController {
     for (const notification of held) this.onUpdate(notification);
     await this.applyPermissionSetting();
     if (generation !== this.generation) return;
+    this.host.log.info(`chat ready (${this.initResult?.agentInfo?.name ?? "agent"} ${this.initResult?.agentInfo?.version ?? "?"})`);
     this.setStatus("ready");
     this.refreshSessionList();
   }
@@ -1055,6 +1057,7 @@ export class ChatController {
 
   /** Stops the agent and starts it again. The chat starts empty unless `keepTranscript` is set. */
   async restart(keepTranscript = false): Promise<void> {
+    if (this.proc) this.host.log.info(`stopping the agent (pid ${this.proc.pid ?? "?"}) to start it again`);
     await this.stop();
     if (!keepTranscript) this.resetTranscript();
     await this.start();
@@ -1078,7 +1081,6 @@ export class ChatController {
     this.piCapabilities = { ...NO_PI_CAPABILITIES };
     this.dropApps();
     const text = this.exitText(info, proc);
-    this.host.log.error(text);
     this.proc = undefined;
     this.conn?.close();
     this.conn = undefined;
@@ -2350,6 +2352,7 @@ export class ChatController {
   }
 
   private setError(text: string): void {
+    this.host.log.error(text);
     this.setStatus("error", text);
   }
 

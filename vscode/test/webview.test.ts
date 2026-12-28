@@ -3350,6 +3350,47 @@ describe.skipIf(!chrome || !built)("webview: P1 images, insertMention, saveAll, 
     expect(String(out.inputAfterAsk)).toContain('This view cannot be drawn: unknown name "count"');
   });
 
+  // VS Code runs the page in a frame, sets `window.parent` to the page itself there, and posts from
+  // the page around it. The other tests dispatch events with no source, which does not show
+  // whether the page hears VS Code (1.32.0 did not: the chat stayed at its first state).
+  it("hears the page around it when `window.parent` is the page itself, as in VS Code, and no frame inside", () => {
+    const dir = tempDir(dirs, "webview-");
+    const file = path.join(dir, "page.html");
+    const forger = `<script>parent.postMessage({ type: "notice", level: "error", text: "FORGED" }, "*"); top.postMessage("forged-sent", "*");</script>`;
+    const view = buildHarness({
+      demo: false,
+      beforeScript: "window.parent = window;",
+      script: `const inside = document.createElement("iframe"); inside.srcdoc = ${lit(forger)}; document.body.append(inside);`,
+    });
+    writeFileSync(
+      file,
+      `<!DOCTYPE html><pre id="outer-result"></pre><iframe id="view"></iframe><script>
+        const view = document.getElementById("view");
+        const page = () => view.contentDocument.querySelector("[data-testid=transcript]").textContent;
+        addEventListener("message", (event) => {
+          if (event.data !== "forged-sent") return;
+          view.contentWindow.postMessage({ type: "state", status: "ready", canRestart: true }, "*");
+          view.contentWindow.postMessage({ type: "notice", level: "info", text: "FROM-VSCODE" }, "*");
+          setTimeout(() => {
+            document.getElementById("outer-result").textContent = JSON.stringify({
+              replaced: view.contentWindow.eval("window.parent === window"),
+              heard: page().includes("FROM-VSCODE"),
+              forged: page().includes("FORGED"),
+            });
+          }, 100);
+        });
+        view.srcdoc = ${lit(view)};
+      </script>`,
+    );
+    const result = spawnSync(
+      chrome!,
+      ["--headless=new", "--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage", `--user-data-dir=${path.join(dir, "profile")}`, "--allow-file-access-from-files", "--virtual-time-budget=5000", "--dump-dom", pathToFileURL(file).href],
+      { encoding: "utf8", timeout: 20_000 },
+    );
+    const text = /<pre id="outer-result">([^<]*)<\/pre>/.exec(result.stdout)?.[1]?.replace(/&quot;/g, '"');
+    expect(JSON.parse(text || "null")).toEqual({ replaced: true, heard: true, forged: false });
+  });
+
   it("shows the page of an MCP tool in a frame, and hears only the agent's page", () => {
     const url = `http://127.0.0.1:4001/${"a".repeat(64)}/`;
     const out = run(`${state}
