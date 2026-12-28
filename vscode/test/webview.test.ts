@@ -3356,7 +3356,7 @@ describe.skipIf(!chrome || !built)("webview: P1 images, insertMention, saveAll, 
   it("hears the page around it when `window.parent` is deleted, as in VS Code, and no frame inside", () => {
     const dir = tempDir(dirs, "webview-");
     const file = path.join(dir, "page.html");
-    const forger = `<script>parent.postMessage({ type: "notice", level: "error", text: "FORGED" }, "*"); parent.parent.postMessage("forged-sent", "*");</script>`;
+    const forger = `<script>parent.postMessage({ type: "notice", level: "error", text: "FORGED" }, "*"); top.postMessage("forged-sent", "*");</script>`;
     const view = buildHarness({
       demo: false,
       beforeScript: "delete window.parent; delete window.top; delete window.frameElement;",
