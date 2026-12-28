@@ -3,8 +3,11 @@ import {
   effect,
   horizontalSizeClass,
   keymap,
+  lifecycle,
   mount,
+  Notifications,
   platform,
+  signal,
   Text,
   View,
 } from "nsh";
@@ -64,8 +67,24 @@ function ZycodeAdeRoot() {
   const updater = createUpdater({ stopDaemon: (force) => store.stopDaemonForUpdate(force) });
   let mainWindowRef: WindowRef | null = null;
   let quitting = false;
+  const mainWindowHidden = signal(false);
+
+  const sendDesktopNotification = async (id: string, title: string, body: string) => {
+    try {
+      let perm = await Notifications.permission();
+      if (perm === "default") {
+        perm = await Notifications.requestPermission();
+      }
+      if (perm === "granted") {
+        await Notifications.show({ id, title, body });
+      }
+    } catch {
+      // Headless or restricted hosts may omit or deny OS notifications.
+    }
+  };
 
   const showMainWindow = () => {
+    mainWindowHidden.set(false);
     const win = mainWindowRef ?? Window.get("main");
     if (win) {
       win.show();
@@ -74,9 +93,17 @@ function ZycodeAdeRoot() {
   };
 
   const hideMainWindow = () => {
+    mainWindowHidden.set(true);
     const win = mainWindowRef ?? Window.get("main");
     if (win) {
       win.hide();
+    }
+  };
+
+  const minimizeMainWindow = () => {
+    const win = mainWindowRef ?? Window.get("main");
+    if (win) {
+      win.minimize();
     }
   };
 
@@ -100,8 +127,33 @@ function ZycodeAdeRoot() {
   };
 
   const handleWindowClosePress = (event?: { reason?: CloseReason }) => {
-    if (resolveWindowCloseAction(store.minimizeToTray(), event?.reason) === "hide") {
+    const action = resolveWindowCloseAction(
+      store.minimizeToTray(),
+      event?.reason,
+      store.refreshTrayAvailable(),
+    );
+    if (action === "hide") {
       hideMainWindow();
+      const pending = store.allPendingApprovals();
+      if (pending.length > 0) {
+        const first = pending[0]!;
+        void sendDesktopNotification(
+          `approval:${first.request_id}`,
+          t("notifications.approvalTitle"),
+          t("notifications.approvalBody", { tool: first.tool_name }),
+        );
+      } else if (!store.trayHideNotified()) {
+        store.markTrayHideNotified();
+        void sendDesktopNotification(
+          "tray-hidden",
+          t("notifications.trayHiddenTitle"),
+          t("notifications.trayHiddenBody"),
+        );
+      }
+      return;
+    }
+    if (action === "minimize") {
+      minimizeMainWindow();
       return;
     }
     quitApp();
@@ -227,14 +279,59 @@ function ZycodeAdeRoot() {
       Menu.setApplicationMenu(buildApplicationMenu(store, actions));
     });
 
+    try {
+      Notifications.on("press", ({ id }) => {
+        showMainWindow();
+        if (id.startsWith("approval:")) {
+          store.setupWizardOpen.set(false);
+          store.activeTab.set("approvals");
+        }
+      });
+    } catch {
+      // Ignore on hosts without notification support.
+    }
+
+    const notifiedApprovalIds = new Set<string>();
+    effect(() => {
+      const pending = store.allPendingApprovals();
+      const currentIds = new Set(pending.map((ap) => ap.request_id));
+      for (const prevId of Array.from(notifiedApprovalIds)) {
+        if (!currentIds.has(prevId)) {
+          notifiedApprovalIds.delete(prevId);
+          void Notifications.close(`approval:${prevId}`).catch(() => {});
+        }
+      }
+      void Notifications.setBadge(pending.length).catch(() => {});
+
+      const inBackground = mainWindowHidden() || lifecycle() !== "active";
+      for (const ap of pending) {
+        if (notifiedApprovalIds.has(ap.request_id)) continue;
+        notifiedApprovalIds.add(ap.request_id);
+        if (inBackground) {
+          void sendDesktopNotification(
+            `approval:${ap.request_id}`,
+            t("notifications.approvalTitle"),
+            t("notifications.approvalBody", { tool: ap.tool_name }),
+          );
+          const win = mainWindowRef ?? Window.get("main");
+          win?.requestAttention({ critical: true });
+        }
+      }
+    });
+
     effect(() => {
       const status = store.daemonStatus();
-      const tooltip = store.connected()
-        ? t("app.trayOnline", { pid: status?.pid ?? "?" })
-        : t("app.trayOffline");
+      const pendingCount = store.allPendingApprovals().length;
+      const tooltip =
+        pendingCount > 0
+          ? t("app.trayApprovals", { count: pendingCount })
+          : store.connected()
+            ? t("app.trayOnline", { pid: status?.pid ?? "?" })
+            : t("app.trayOffline");
       Tray.set({
         icon: platform.os === "macos" ? trayIconSvg : trayIconPng,
         tooltip,
+        title: pendingCount > 0 ? [{ text: String(pendingCount) }] : undefined,
         onClick: () => showMainWindow(),
         menu: buildTrayMenu(store, actions),
       });

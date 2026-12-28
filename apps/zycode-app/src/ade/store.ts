@@ -109,17 +109,31 @@ function nextClientId(prefix: string): string {
 export type ColorSchemePref = "system" | "light" | "dark";
 
 export const MINIMIZE_TO_TRAY_STORAGE_KEY = "zycode.minimizeToTray";
+export const TRAY_HIDE_NOTIFIED_STORAGE_KEY = "zycode.trayHideNotified";
 
 /**
  * Decides what happens when the main window receives a close request.
- * System shutdown/logout (`"system"`) always quits; otherwise the user's tray preference decides.
+ * System shutdown/logout (`"system"`) always quits; when keeping in tray is enabled,
+ * hides to the tray if a tray host exists, otherwise minimizes so the window stays reachable
+ * (e.g. stock GNOME without the AppIndicator extension).
  */
 export function resolveWindowCloseAction(
   minimizeToTray: boolean,
   reason?: string,
-): "hide" | "quit" {
+  trayAvailable = true,
+): "hide" | "minimize" | "quit" {
   if (reason === "system") return "quit";
-  return minimizeToTray ? "hide" : "quit";
+  if (!minimizeToTray) return "quit";
+  return trayAvailable ? "hide" : "minimize";
+}
+
+function probeSystemTrayAvailable(): boolean {
+  try {
+    const fn = (ZycodeEnv as { systemTrayAvailable?: () => boolean }).systemTrayAvailable;
+    return typeof fn === "function" ? Boolean(fn()) : true;
+  } catch {
+    return true;
+  }
 }
 
 export interface ConnectParams {
@@ -241,6 +255,8 @@ export function createAdeStore() {
   const computerUseMessage = signal<string | null>(null);
   const computerUseError = signal<string | null>(null);
   const minimizeToTray = signal(true);
+  const trayAvailable = signal(probeSystemTrayAvailable());
+  const trayHideNotified = signal(false);
   const colorSchemePref = signal<ColorSchemePref>("system");
   const localePref = signal<LocalePref>("system");
 
@@ -2235,12 +2251,31 @@ export function createAdeStore() {
     void Storage.setItem(MINIMIZE_TO_TRAY_STORAGE_KEY, enabled ? "true" : "false").catch(() => {});
   };
 
+  const refreshTrayAvailable = (): boolean => {
+    const available = probeSystemTrayAvailable();
+    trayAvailable.set(available);
+    return available;
+  };
+
+  const markTrayHideNotified = () => {
+    trayHideNotified.set(true);
+    void Storage.setItem(TRAY_HIDE_NOTIFIED_STORAGE_KEY, "true").catch(() => {});
+  };
+
   void Storage.getItem(MINIMIZE_TO_TRAY_STORAGE_KEY)
     .then((saved) => {
       if (saved === "true") {
         minimizeToTray.set(true);
       } else if (saved === "false") {
         minimizeToTray.set(false);
+      }
+    })
+    .catch(() => {});
+
+  void Storage.getItem(TRAY_HIDE_NOTIFIED_STORAGE_KEY)
+    .then((saved) => {
+      if (saved === "true") {
+        trayHideNotified.set(true);
       }
     })
     .catch(() => {});
@@ -2377,6 +2412,10 @@ export function createAdeStore() {
     iui,
     minimizeToTray,
     setMinimizeToTray,
+    trayAvailable,
+    refreshTrayAvailable,
+    trayHideNotified,
+    markTrayHideNotified,
     colorSchemePref,
     setAppearance,
     localePref,

@@ -1964,19 +1964,20 @@ function showContextTooltip(cell: HTMLElement): void {
     }
   }
 
-  const rect = cell.getBoundingClientRect();
+  const cellRect = cell.getBoundingClientRect();
+  const gridRect = grid ? grid.getBoundingClientRect() : cellRect;
   const tipRect = contextTooltip.getBoundingClientRect();
   const pad = 8;
   const gap = 6;
   const vw = window.innerWidth || document.documentElement.clientWidth;
   const vh = window.innerHeight || document.documentElement.clientHeight;
-  let left = rect.left + rect.width / 2 - tipRect.width / 2;
+  let left = cellRect.left + cellRect.width / 2 - tipRect.width / 2;
   left = Math.max(pad, Math.min(left, Math.max(pad, vw - tipRect.width - pad)));
-  let top = rect.top - tipRect.height - gap;
+  let top = gridRect.top - tipRect.height - gap;
   let placement: "top" | "bottom" = "top";
   if (top < pad) {
-    const below = rect.bottom + gap;
-    if (below + tipRect.height <= vh - pad || below > rect.top) {
+    const below = gridRect.bottom + gap;
+    if (below + tipRect.height <= vh - pad || vh - below >= gridRect.top) {
       top = below;
       placement = "bottom";
     } else {

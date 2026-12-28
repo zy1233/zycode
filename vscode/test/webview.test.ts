@@ -953,7 +953,21 @@ describe.skipIf(!chrome || !built)("webview: modes, first run and notices", () =
         const gridWidth = grid.getBoundingClientRect().width;
         const tabStops = cells.filter((c) => c.tabIndex === 0).length;
 
+        const gridRect = grid.getBoundingClientRect();
+        cells[85].dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+        const tipRectRow4 = tooltip.getBoundingClientRect();
+        const row4ClearOfGrid =
+          tipRectRow4.bottom <= gridRect.top + 0.5 || tipRectRow4.top >= gridRect.bottom - 0.5;
+        const onRow4Free = {
+          open: tooltip.dataset.open ?? null,
+          text: tooltip.textContent,
+          swatch: tooltip.querySelector(".context-swatch").className,
+          groupHovered: grid.classList.contains("is-hovered-group"),
+          row4ClearOfGrid,
+        };
+
         cells[0].dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+        const tipRectRow1 = tooltip.getBoundingClientRect();
         const onUsed = {
           open: tooltip.dataset.open ?? null,
           text: tooltip.textContent,
@@ -961,14 +975,8 @@ describe.skipIf(!chrome || !built)("webview: modes, first run and notices", () =
           describedBy: cells[0].getAttribute("aria-describedby"),
           groupHovered: grid.classList.contains("is-hovered-group"),
           matched: grid.querySelectorAll(".context-cell.is-match").length,
-        };
-
-        cells[10].dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
-        const onFree = {
-          open: tooltip.dataset.open ?? null,
-          text: tooltip.textContent,
-          swatch: tooltip.querySelector(".context-swatch").className,
-          groupHovered: grid.classList.contains("is-hovered-group"),
+          row1ClearOfGrid:
+            tipRectRow1.bottom <= gridRect.top + 0.5 || tipRectRow1.top >= gridRect.bottom - 0.5,
         };
 
         cells[0].focus();
@@ -984,8 +992,8 @@ describe.skipIf(!chrome || !built)("webview: modes, first run and notices", () =
           rows: rowYs.length,
           fillsWidth: gridWidth >= cardInnerWidth - 2,
           tabStops,
+          onRow4Free,
           onUsed,
-          onFree,
           afterRight,
           afterDown,
           afterEsc,
@@ -996,19 +1004,21 @@ describe.skipIf(!chrome || !built)("webview: modes, first run and notices", () =
         rows: 4,
         fillsWidth: true,
         tabStops: 1,
+        onRow4Free: {
+          open: "true",
+          text: "Free · 188k tokens · 94% of window",
+          swatch: "context-swatch free",
+          groupHovered: false,
+          row4ClearOfGrid: true,
+        },
         onUsed: {
           open: "true",
-          text: "Tool definitions (12 tools) · 5.6k tokens (56%)",
+          text: "Tool definitions (12 tools) · 5.6k tokens · 6% of window (56% of used)",
           swatch: "context-swatch part-tool_definitions",
           describedBy: "context-cell-tooltip",
           groupHovered: true,
           matched: 6,
-        },
-        onFree: {
-          open: "true",
-          text: "Free · 188k tokens (94%)",
-          swatch: "context-swatch free",
-          groupHovered: false,
+          row1ClearOfGrid: true,
         },
         afterRight: "1",
         afterDown: "26",

@@ -4,7 +4,8 @@
     "subtitle": "Entorno de desarrollo de agentes",
     "brand": "zycode",
     "trayOnline": "zycode — Demonio en línea (PID %{pid})",
-    "trayOffline": "zycode — Demonio desconectado"
+    "trayOffline": "zycode — Demonio desconectado",
+    "trayApprovals": "zycode — %{count} aprobación(es) pendiente(s)"
   },
   "tabs": {
     "chat": {
@@ -140,7 +141,8 @@
     "stopDaemonSafe": "Detener demonio (seguro)",
     "connectDaemon": "Conectar demonio",
     "keepInTray": "Mantener en bandeja al cerrar",
-    "quit": "Salir de zycode"
+    "quit": "Salir de zycode",
+    "pendingApprovals": "Revisar aprobaciones pendientes (%{count})"
   },
   "titlebar": {
     "migrateBtn": "Migrar ~/.pi-python",
@@ -528,7 +530,9 @@
       },
       "itemOne": "elemento",
       "itemMany": "elementos"
-    }
+    },
+    "tooltipPartWithWindow": "%{heading} · %{tokens} · %{windowPct}% de la ventana (%{usedShare} usados)",
+    "tooltipWindowOnly": "%{heading} · %{tokens} · %{windowPct}% de la ventana"
   },
   "diff": {
     "refreshDiff": "Actualizar diff",
@@ -683,7 +687,8 @@
       "description": "Elige qué ocurre al pulsar el botón de cerrar. Por defecto se oculta en la bandeja del sistema y sigue ejecutándose en segundo plano.",
       "tray": "Ocultar en la bandeja",
       "quit": "Salir de la aplicación",
-      "ariaLabel": "Al cerrar la ventana: %{label}"
+      "ariaLabel": "Al cerrar la ventana: %{label}",
+      "noTrayNote": "No se detectó una bandeja del sistema (p. ej., GNOME sin la extensión AppIndicator). Cerrar la ventana la minimizará en lugar de ocultarla."
     },
     "summary": {
       "title": "Configuración de modelos y habilidades",
@@ -1172,5 +1177,11 @@
     "copy": "Copiar",
     "copyAll": "Copiar todo",
     "copyMarkdown": "Copiar Markdown"
+  },
+  "notifications": {
+    "trayHiddenTitle": "zycode sigue ejecutándose en la bandeja",
+    "trayHiddenBody": "Haz clic en el icono de la bandeja para volver a abrirlo, o cambia el cierre a Salir en Ajustes.",
+    "approvalTitle": "zycode necesita tu aprobación",
+    "approvalBody": "Acción pendiente de aprobación: %{tool}"
   }
 }

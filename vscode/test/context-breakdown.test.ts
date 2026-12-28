@@ -172,9 +172,18 @@ describe("context breakdown card", () => {
     expect(CONTEXT_GRID_COLUMNS).toBe(25);
     expect(rows).toHaveLength(4);
     expect(rows.every((r) => r.length === 25)).toBe(true);
-    expect(contextCellTooltip(card, "tool_definitions")).toBe("Tool definitions (12 tools) · 3.5k tokens (35%)");
-    expect(contextCellTooltip(card, "system_prompt")).toBe("System prompt · 1.0k tokens (10%)");
-    expect(contextCellTooltip(card, null)).toBe("Free · 180k tokens (90%)");
+    expect(contextCellTooltip(card, "tool_definitions")).toBe(
+      "Tool definitions (12 tools) · 3.5k tokens · 4% of window (35% of used)",
+    );
+    expect(contextCellTooltip(card, "system_prompt")).toBe(
+      "System prompt · 1.0k tokens · 1% of window (10% of used)",
+    );
+    expect(contextCellTooltip(card, null)).toBe("Free · 180k tokens · 90% of window");
     expect(contextCellTooltip(card, "unknown_part")).toBe("unknown_part");
+
+    const noWindow = buildContextCard(snapshot(12_000, undefined));
+    expect(contextCellTooltip(noWindow, "tool_definitions")).toBe(
+      "Tool definitions (12 tools) · 3.5k tokens (35%)",
+    );
   });
 });

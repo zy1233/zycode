@@ -398,13 +398,29 @@ export function contextCellTooltip(card: ContextCardView, kind: string | null): 
   if (!row) return kind === null ? t("context.parts.free.label") : partLabel(kind).label;
   const heading = row.detail ? `${row.label} (${row.detail})` : row.label;
   const tokensText = t("context.tokensCount", { tokens: row.tokens });
+  const hasWindow = card.rows.some((r) => r.kind === "free");
+  if (hasWindow && card.cells.length > 0) {
+    const kindCells = card.cells.filter((c) => c === kind).length;
+    const windowPct = Math.round((kindCells / card.cells.length) * 100);
+    if (kind !== null && row.share !== undefined) {
+      return t("context.tooltipPartWithWindow", {
+        heading,
+        tokens: tokensText,
+        windowPct,
+        usedShare: row.share,
+      });
+    }
+    if (windowPct > 0) {
+      return t("context.tooltipWindowOnly", {
+        heading,
+        tokens: tokensText,
+        windowPct,
+      });
+    }
+    return `${heading} · ${tokensText}`;
+  }
   if (row.share !== undefined) {
     return `${heading} · ${tokensText} (${row.share})`;
-  }
-  if (kind === null && card.cells.length > 0) {
-    const freeCells = card.cells.filter((c) => c === null).length;
-    const freePct = Math.round((freeCells / card.cells.length) * 100);
-    if (freePct > 0) return `${heading} · ${tokensText} (${freePct}%)`;
   }
   return `${heading} · ${tokensText}`;
 }

@@ -1220,10 +1220,7 @@ mark.match {
   box-shadow: 0 2px 8px var(--vscode-widget-shadow, rgba(0, 0, 0, 0.36));
   font-size: var(--zy-text-sm);
   line-height: 1.35;
-  white-space: nowrap;
-  max-width: calc(100vw - 16px);
-  overflow: hidden;
-  text-overflow: ellipsis;
+  max-width: min(360px, calc(100vw - 16px));
   z-index: 1000;
   display: none;
   align-items: center;
@@ -1233,8 +1230,7 @@ mark.match {
   display: inline-flex;
 }
 .context-tooltip-text {
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
 }
 .context-legend { display: grid; grid-template-columns: 10px max-content max-content max-content 1fr; gap: 2px 8px; align-items: center; }
 .context-row { display: contents; }

@@ -4,7 +4,8 @@
     "subtitle": "エージェント開発環境",
     "brand": "zycode",
     "trayOnline": "zycode — デーモン接続中（PID %{pid}）",
-    "trayOffline": "zycode — デーモン未接続"
+    "trayOffline": "zycode — デーモン未接続",
+    "trayApprovals": "zycode — %{count} 件の承認待ち"
   },
   "tabs": {
     "chat": {
@@ -140,7 +141,8 @@
     "stopDaemonSafe": "デーモンを安全に停止",
     "connectDaemon": "デーモンに接続",
     "keepInTray": "ウィンドウを閉じてもトレイに常駐",
-    "quit": "zycode を終了"
+    "quit": "zycode を終了",
+    "pendingApprovals": "保留中の承認を確認（%{count}）"
   },
   "titlebar": {
     "migrateBtn": "~/.pi-python を移行",
@@ -528,7 +530,9 @@
       },
       "itemOne": "件",
       "itemMany": "件"
-    }
+    },
+    "tooltipPartWithWindow": "%{heading} · %{tokens} · ウィンドウの %{windowPct}%（使用分の %{usedShare}）",
+    "tooltipWindowOnly": "%{heading} · %{tokens} · ウィンドウの %{windowPct}%"
   },
   "diff": {
     "refreshDiff": "差分を更新",
@@ -683,7 +687,8 @@
       "description": "ウィンドウの閉じるボタンを押したときの動作を選択します。既定ではシステムトレイに隠してバックグラウンドで実行を続けます。",
       "tray": "システムトレイに隠す",
       "quit": "アプリを終了",
-      "ariaLabel": "ウィンドウを閉じる動作：%{label}"
+      "ariaLabel": "ウィンドウを閉じる動作：%{label}",
+      "noTrayNote": "システムトレイが検出されませんでした（AppIndicator 拡張のない GNOME など）。ウィンドウを閉じると非表示ではなく最小化されます。"
     },
     "summary": {
       "title": "モデル設定とスキル",
@@ -1172,5 +1177,11 @@
     "copy": "コピー",
     "copyAll": "すべてコピー",
     "copyMarkdown": "Markdown をコピー"
+  },
+  "notifications": {
+    "trayHiddenTitle": "zycode はシステムトレイで実行中です",
+    "trayHiddenBody": "トレイアイコンをクリックして再表示するか、設定で閉じる動作を「アプリを終了」に変更できます。",
+    "approvalTitle": "zycode が承認を待っています",
+    "approvalBody": "承認待ちの操作：%{tool}"
   }
 }

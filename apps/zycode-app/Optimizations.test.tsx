@@ -26,7 +26,12 @@ import {
   contextCellTooltip,
   contextGridRows,
 } from "./src/ade/contextBreakdown";
-import { MINIMIZE_TO_TRAY_STORAGE_KEY, resolveWindowCloseAction } from "./src/ade/store";
+import { buildTrayMenu } from "./src/ade/DesktopChrome";
+import {
+  createAdeStore,
+  MINIMIZE_TO_TRAY_STORAGE_KEY,
+  resolveWindowCloseAction,
+} from "./src/ade/store";
 
 const DESKTOP = { width: 1280, height: 860, platform: "linux" as const };
 const HARNESS = "./src/ade/OptimizationsHarness.tsx";
@@ -781,9 +786,18 @@ describe("Context card grid and tooltips", () => {
     expect(rows).toHaveLength(4);
     expect(rows.every((r) => r.length === 25)).toBe(true);
     expect(contextCellTooltip(card, "tool_definitions")).toBe(
+      "Tool definitions (12 tools) · 3.4k tokens · 6% of window (34% of used)",
+    );
+    expect(contextCellTooltip(card, null)).toBe("Free · 188k tokens · 94% of window");
+
+    const noWindowCard = {
+      ...card,
+      cells: Array<string>(100).fill("tool_definitions"),
+      rows: [card.rows[0]!],
+    };
+    expect(contextCellTooltip(noWindowCard, "tool_definitions")).toBe(
       "Tool definitions (12 tools) · 3.4k tokens (34%)",
     );
-    expect(contextCellTooltip(card, null)).toBe("Free · 188k tokens (94%)");
   });
 
   test("renders 4 full-width rows of 25 cells and shows tooltips when hovering cells", async () => {
@@ -818,7 +832,7 @@ describe("Context card grid and tooltips", () => {
     await app.hover("id:context-card-cell-0");
     await app.clock!.runFor(200);
     await app.waitUntil(
-      () => app.texts().includes("Tool definitions (12 tools) · 3.4k tokens (34%)"),
+      () => app.texts().includes("Tool definitions (12 tools) · 3.4k tokens · 6% of window (34% of used)"),
       { timeout: 5000 },
     );
 
@@ -826,19 +840,73 @@ describe("Context card grid and tooltips", () => {
     await app.hover("id:context-card-cell-50");
     await app.clock!.runFor(200);
     await app.waitUntil(
-      () => app.texts().includes("Free · 188k tokens (94%)"),
+      () => app.texts().includes("Free · 188k tokens · 94% of window"),
       { timeout: 5000 },
     );
   });
 });
 
 describe("Window close behavior", () => {
-  test("hides to tray by default on user close, quits when switched to quit or on OS shutdown", () => {
-    expect(resolveWindowCloseAction(true, "closeButton")).toBe("hide");
-    expect(resolveWindowCloseAction(true, "shortcut")).toBe("hide");
-    expect(resolveWindowCloseAction(true, undefined)).toBe("hide");
-    expect(resolveWindowCloseAction(false, "closeButton")).toBe("quit");
-    expect(resolveWindowCloseAction(true, "system")).toBe("quit");
+  test("hides to tray when tray exists, minimizes when tray is missing, and quits when configured or on OS shutdown", () => {
+    expect(resolveWindowCloseAction(true, "closeButton", true)).toBe("hide");
+    expect(resolveWindowCloseAction(true, "shortcut", true)).toBe("hide");
+    expect(resolveWindowCloseAction(true, undefined, true)).toBe("hide");
+    expect(resolveWindowCloseAction(true, "closeButton", false)).toBe("minimize");
+    expect(resolveWindowCloseAction(false, "closeButton", true)).toBe("quit");
+    expect(resolveWindowCloseAction(false, "closeButton", false)).toBe("quit");
+    expect(resolveWindowCloseAction(true, "system", true)).toBe("quit");
+    expect(resolveWindowCloseAction(true, "system", false)).toBe("quit");
+  });
+
+  test("surfaces pending approvals at the top of the tray menu", () => {
+    const store = createAdeStore();
+    const actions = {
+      showMainWindow: () => {},
+      hideMainWindow: () => {},
+      toggleSidebar: () => {},
+      quitApp: () => {},
+    };
+    const labels = () =>
+      buildTrayMenu(store, actions)
+        .filter(
+          (x): x is { label: string } =>
+            typeof x === "object" && x !== null && "label" in x && typeof x.label === "string",
+        )
+        .map((x) => x.label);
+
+    expect(labels().some((l) => l.includes("Pending Approvals"))).toBe(false);
+
+    store.snapshots.set({
+      s1: {
+        snapshot_seq: 1,
+        daemon_epoch: "epoch-1",
+        committed_messages: [],
+        in_flight_assistant: null,
+        running_tools: [],
+        pending_approvals: [
+          {
+            request_id: "ap-1",
+            session_id: "s1",
+            tool_name: "bash",
+            summary: "echo hi",
+            payload: {},
+            requested_at_ms: 1,
+            seq: 1,
+            options: [],
+          },
+        ],
+        pending_steers: [],
+        session_meta: {
+          session_id: "s1",
+          cwd: "/tmp",
+          status: "busy",
+          engine: "rust",
+          thinking_level: "off",
+          permission_mode: "ask",
+        },
+      },
+    });
+    expect(labels()[0]).toBe("Review Pending Approvals (1)");
   });
 
   test("defaults to Hide to System Tray in Settings, switches to Quit App, and persists across restarts", async () => {

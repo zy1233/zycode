@@ -4,7 +4,8 @@
     "subtitle": "Agent Development Environment",
     "brand": "zycode",
     "trayOnline": "zycode — Daemon Online (PID %{pid})",
-    "trayOffline": "zycode — Daemon Offline"
+    "trayOffline": "zycode — Daemon Offline",
+    "trayApprovals": "zycode — %{count} approval(s) waiting"
   },
   "tabs": {
     "chat": {
@@ -140,7 +141,8 @@
     "stopDaemonSafe": "Stop Daemon (Safe)",
     "connectDaemon": "Connect Daemon",
     "keepInTray": "Keep in Tray on Window Close",
-    "quit": "Quit zycode"
+    "quit": "Quit zycode",
+    "pendingApprovals": "Review Pending Approvals (%{count})"
   },
   "titlebar": {
     "migrateBtn": "Migrate ~/.pi-python",
@@ -528,7 +530,9 @@
       },
       "itemOne": "item",
       "itemMany": "items"
-    }
+    },
+    "tooltipPartWithWindow": "%{heading} · %{tokens} · %{windowPct}% of window (%{usedShare} of used)",
+    "tooltipWindowOnly": "%{heading} · %{tokens} · %{windowPct}% of window"
   },
   "diff": {
     "refreshDiff": "Refresh Diff",
@@ -683,7 +687,8 @@
       "description": "Choose what happens when you click the window close button. Hiding to the system tray keeps zycode running in the background by default.",
       "tray": "Hide to System Tray",
       "quit": "Quit App",
-      "ariaLabel": "Window close behavior: %{label}"
+      "ariaLabel": "Window close behavior: %{label}",
+      "noTrayNote": "No system tray host was detected (e.g. GNOME without the AppIndicator extension). Closing the window will minimize it to the taskbar/dock instead of hiding it."
     },
     "summary": {
       "title": "Model Configuration & Skills",
@@ -1172,5 +1177,11 @@
     "copy": "Copy",
     "copyAll": "Copy All",
     "copyMarkdown": "Copy Markdown"
+  },
+  "notifications": {
+    "trayHiddenTitle": "zycode is running in the system tray",
+    "trayHiddenBody": "Click the tray icon to reopen, or switch Window Close Behavior to Quit App in Settings.",
+    "approvalTitle": "zycode needs your approval",
+    "approvalBody": "Action waiting for approval: %{tool}"
   }
 }

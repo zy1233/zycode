@@ -403,11 +403,23 @@ export function buildTrayMenu(
   actions: DesktopActions,
 ): MenuItemEntry[] {
   const status = store.daemonStatus();
+  const pendingCount = store.allPendingApprovals().length;
   const statusLabel = store.connected()
     ? t("tray.statusOnline", { pid: status?.pid ?? "?", count: store.sessions().length })
     : t("tray.statusOffline");
 
   return [
+    pendingCount > 0
+      ? {
+          label: t("tray.pendingApprovals", { count: pendingCount }),
+          onSelect: () => {
+            actions.showMainWindow();
+            store.setupWizardOpen.set(false);
+            store.activeTab.set("approvals");
+          },
+        }
+      : null,
+    pendingCount > 0 ? { type: "separator" as const } : null,
     {
       label: t("tray.show"),
       onSelect: () => actions.showMainWindow(),

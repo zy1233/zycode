@@ -700,6 +700,14 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                 );
               })}
             </View>
+            {!store.trayAvailable() ? (
+              <Text
+                testID="settings-window-close-no-tray-note"
+                class="text-xs text-muted-foreground"
+              >
+                {t("settings.windowClose.noTrayNote")}
+              </Text>
+            ) : null}
           </View>
         ) : null}
 

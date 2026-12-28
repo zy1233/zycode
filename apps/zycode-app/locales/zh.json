@@ -4,7 +4,8 @@
     "subtitle": "智能体开发环境",
     "brand": "zycode",
     "trayOnline": "zycode — 守护进程在线（PID %{pid}）",
-    "trayOffline": "zycode — 守护进程离线"
+    "trayOffline": "zycode — 守护进程离线",
+    "trayApprovals": "zycode — 有 %{count} 项审批等待处理"
   },
   "tabs": {
     "chat": {
@@ -140,7 +141,8 @@
     "stopDaemonSafe": "安全停止守护进程",
     "connectDaemon": "连接守护进程",
     "keepInTray": "关闭窗口时保留在托盘",
-    "quit": "退出 zycode"
+    "quit": "退出 zycode",
+    "pendingApprovals": "查看待处理审批（%{count}）"
   },
   "titlebar": {
     "migrateBtn": "迁移 ~/.pi-python",
@@ -528,7 +530,9 @@
       },
       "itemOne": "项",
       "itemMany": "项"
-    }
+    },
+    "tooltipPartWithWindow": "%{heading} · %{tokens} · 占窗口 %{windowPct}%（占已用 %{usedShare}）",
+    "tooltipWindowOnly": "%{heading} · %{tokens} · 占窗口 %{windowPct}%"
   },
   "diff": {
     "refreshDiff": "刷新差异",
@@ -683,7 +687,8 @@
       "description": "选择点击窗口右上角关闭按钮时的操作。默认隐藏到系统托盘并在后台运行，点击托盘图标可恢复窗口。",
       "tray": "隐藏到系统托盘",
       "quit": "退出软件",
-      "ariaLabel": "关闭窗口行为：%{label}"
+      "ariaLabel": "关闭窗口行为：%{label}",
+      "noTrayNote": "未检测到系统托盘宿主（如未安装 AppIndicator 扩展的 GNOME）。关闭窗口时将最小化到任务栏，而不会隐藏窗口。"
     },
     "summary": {
       "title": "模型配置与技能",
@@ -1172,5 +1177,11 @@
     "copy": "复制",
     "copyAll": "复制全部",
     "copyMarkdown": "复制 Markdown"
+  },
+  "notifications": {
+    "trayHiddenTitle": "zycode 已隐藏到系统托盘",
+    "trayHiddenBody": "点击托盘图标可重新打开窗口，也可在设置中将关闭窗口行为改为“退出软件”。",
+    "approvalTitle": "zycode 正在等待你的审批",
+    "approvalBody": "等待审批的操作：%{tool}"
   }
 }
