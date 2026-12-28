@@ -183,7 +183,7 @@ The GitHub repository `zy1233/pi-python` is now `zy1233/zycode`. The repository 
    | Environment name | `vscode-publish` |
 
 3. Check the Marketplace policy: <https://marketplace.visualstudio.com/manage>, publisher `zycode`, Trusted Publishing. It must show the same repository, workflow and environment.
-4. Make a dry run that publishes nothing. Actions > "VS Code extension" > Run workflow > branch `main`, `publish` **not ticked**. The run builds the five VSIX, checks them, and starts the agent of the Linux file with a smoke test. Download the artifacts `vsix-<target>` if you want to install one before the release.
+4. Make a dry run that publishes nothing. Actions > "VS Code extension" > Run workflow > branch `main`, `publish` **not ticked**. The run builds the five VSIX, checks them, starts the agent of the Linux file with a smoke test, and has a chat in the Windows file in a real VS Code window. Download the artifacts `vsix-<target>` if you want to install one before the release.
 
 ## Publish a release (1.0.0 and later)
 

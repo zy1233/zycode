@@ -14,7 +14,6 @@
 // Step 3 runs again with `pi-rust` when the VSIX has it (`zycode.engine = rust`).
 //   node scripts/smoke-vsix.mjs out/zycode-linux-x64-*.vsix
 import { spawn } from "node:child_process";
-import http from "node:http";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -22,6 +21,7 @@ import { Readable, Writable } from "node:stream";
 
 import * as acp from "@agentclientprotocol/sdk";
 
+import { FAKE_ANSWER, fakeModelToml, startFakeModel } from "./fake-model.mjs";
 import { loadAssets, readZip } from "./lib.mjs";
 
 function startAgent(program, home, project) {
@@ -71,25 +71,6 @@ async function initialize(agent, assets, name = "pi-agent-cli") {
   return { init, startupMs: Date.now() - started };
 }
 
-const raw = (value) => `data: ${JSON.stringify(value)}\n\n`;
-
-/** An OpenAI-format server that answers every request with the text SMOKE-ANSWER. */
-async function startFakeModel() {
-  const server = http.createServer((req, res) => {
-    req.resume();
-    req.on("end", () => {
-      const base = { id: "chatcmpl-smoke", object: "chat.completion.chunk", created: 0, model: "smoke-model" };
-      res.writeHead(200, { "Content-Type": "text/event-stream", Connection: "close" });
-      res.write(raw({ ...base, choices: [{ index: 0, delta: { role: "assistant", content: "SMOKE-ANSWER" }, finish_reason: null }] }));
-      res.write(raw({ ...base, choices: [{ index: 0, delta: {}, finish_reason: "stop" }] }));
-      res.write(raw({ ...base, choices: [], usage: { prompt_tokens: 3, completion_tokens: 2, total_tokens: 5 } }));
-      res.end("data: [DONE]\n\n");
-    });
-  });
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-  return { port: server.address().port, close: () => server.close() };
-}
-
 async function until(check, what, ms = 15_000) {
   const end = Date.now() + ms;
   while (!check()) {
@@ -108,10 +89,7 @@ async function smokeSessions(program, dir, project, assets, name = "pi-agent-cli
   const model = await startFakeModel();
   const home = path.join(dir, `sessions-home-${name}`);
   mkdirSync(home);
-  writeFileSync(
-    path.join(home, "agent.toml"),
-    `[model]\nprovider = "openai"\nid = "smoke-model"\nbase_url = "http://127.0.0.1:${model.port}/v1"\napi_key_env = "SMOKE_API_KEY"\n`,
-  );
+  writeFileSync(path.join(home, "agent.toml"), fakeModelToml(model.port));
   const out = {};
   try {
     const first = startAgent(program, home, project);
@@ -127,7 +105,7 @@ async function smokeSessions(program, dir, project, assets, name = "pi-agent-cli
         sessionId: firstId,
         prompt: [{ type: "text", text: "hello smoke" }],
       });
-      await until(() => first.updates.some((u) => u.update.sessionUpdate === "agent_message_chunk" && textOf(u.update).includes("SMOKE-ANSWER")), "the answer");
+      await until(() => first.updates.some((u) => u.update.sessionUpdate === "agent_message_chunk" && textOf(u.update).includes(FAKE_ANSWER)), "the answer");
 
       const listed = await first.connection.agent.request(acp.methods.agent.session.list, { cwd: project });
       const mine = listed.sessions.find((x) => x.sessionId === firstId);
@@ -160,7 +138,7 @@ async function smokeSessions(program, dir, project, assets, name = "pi-agent-cli
       const replay = second.updates.filter((u) => u.update._meta?.isReplay === true);
       const user = replay.find((u) => u.update.sessionUpdate === "user_message_chunk");
       const agent = replay.find((u) => u.update.sessionUpdate === "agent_message_chunk");
-      if (textOf(user?.update) !== "hello smoke" || !textOf(agent?.update).includes("SMOKE-ANSWER")) {
+      if (textOf(user?.update) !== "hello smoke" || !textOf(agent?.update).includes(FAKE_ANSWER)) {
         throw new Error(`the replay is ${JSON.stringify(replay.map((u) => u.update))}`);
       }
       if (loaded._meta?.["pi/cwd"] !== project) throw new Error(`pi/cwd is ${JSON.stringify(loaded._meta)}`);

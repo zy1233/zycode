@@ -1,11 +1,17 @@
 # Changelog
 
-## Unreleased
+## 1.34.0 (2026-12-28)
+
+Stable release. It follows 1.32.0 and repairs the chat view. It bundles the same agent, `zycode-daemon` and `pi-rust` as 1.32.0 (1.11.0). A user of 1.32.0 gets it as an update. If you went back to 1.30.0 by hand, VS Code keeps that version: update the extension by hand.
 
 ### Fixed
 
 - **The chat of 1.32.0 stayed at "Stopped" in VS Code (reported on Windows, 2026-12-28)**: the agent ran, but the chat view did not hear the extension, so it showed no state, no answer and no error, with both engines. The view takes messages of the extension only from the page around it. It compared the sender with `window.parent`, and in a webview VS Code sets `window.parent` to the page itself. Now it goes up from the sender: a message is refused only when it comes from a frame inside the view. **Test:** `test/webview.test.ts` runs the view in a frame as VS Code does, with real messages (headless Chrome).
 - **The log did not say how a start of the agent ended.** After `agent started`, the log now has `chat ready`, `agent ready` with what the setup needs, or the error that the chat shows. A restart that you ask for is a line too. **Test:** `test/controller.test.ts`.
+
+### Changed
+
+- **A package must chat in a real VS Code before it is published**: the release workflow installs the `win32-x64` package in the newest stable VS Code on Windows, opens the chat view, and waits for "Ready" and for the answer of a mock model, with both engines (`scripts/window-vsix.mjs`). It fails with the package of 1.32.0. **Not verified:** a real model, macOS, Linux windows and remote windows.
 
 ## 1.32.0 (2026-12-27)
 
