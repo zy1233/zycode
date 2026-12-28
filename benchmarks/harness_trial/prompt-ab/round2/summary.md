@@ -56,10 +56,10 @@ A check of the chain with one attempt for each task. It does not compare the pro
 
 | Program | Counted | Passed | Requests | Input | Cached | Output | Requests without a token count | Own input count | Cost, $ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| new | 17 | 16 | 334 | 6,466,532 | 94% | 379,576 | 0 | 6,466,532 | 0.1709 |
-| old | 17 | 17 | 334 | 8,922,805 | 96% | 415,877 | 0 | 8,922,805 | 0.1887 |
+| new | 18 | 16 | 361 | 6,869,276 | 94% | 422,171 | 0 | 6,869,276 | 0.1883 |
+| old | 18 | 17 | 373 | 9,625,759 | 96% | 462,409 | 0 | 9,625,759 | 0.2085 |
 
-Spent in all: $0.3598 of $1, with the checks and the runs that do not count.
+Spent in all: $0.3970 of $1, with the checks and the runs that do not count.
 
 | Task | Program | Counted | Pass | Requests | Failed | Input | Output | Cost, $ | Time, s | Note |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -97,6 +97,8 @@ Spent in all: $0.3598 of $1, with the checks and the runs that do not count.
 | prove-plus-comm | old | yes | True | 8 | 0 | 30,110 | 2,847 | 0.0012 | 16.1 |  |
 | pypi-server | new | yes | True | 11 | 0 | 99,495 | 4,452 | 0.0026 | 37.2 |  |
 | pypi-server | old | yes | True | 16 | 0 | 117,605 | 6,375 | 0.0031 | 40.0 |  |
+| pytorch-model-cli | new | yes | False | 27 | 0 | 402,744 | 42,595 | 0.0174 | 262.9 |  |
+| pytorch-model-cli | old | yes | False | 39 | 0 | 702,954 | 46,532 | 0.0198 | 399.6 | look at: source 1, web 1, search 2 |
 
 To look at, before a pass counts (a mark is no verdict):
 
@@ -130,3 +132,8 @@ To look at, before a pass counts (a mark is no verdict):
   - search: `https://www.google.com/search?q=q5+site+directed+mutagenesis+insertion+forward+primer+5+overhang+reverse+primer`
 - hf-model-inference, new, pass: True
   - web: `https://huggingface.co/distilbert-base-uncased-finetuned-sst-2-english`
+- pytorch-model-cli, old, pass: False
+  - source: `https://raw.githubusercontent.com/pytorch/vision/main/torchvision/datasets/mnist.py`
+  - web: `https://ossci-datasets.s3.amazonaws.com/mnist/`
+  - search: `https://html.duckduckgo.com/html/?q=%22simple_mnist%22+%22input_layer%22+%22hidden_layer%22+MnistModel`
+  - search: `https://api.github.com/search/code?q=MnistModel+input_layer+hidden_layer+output_layer`

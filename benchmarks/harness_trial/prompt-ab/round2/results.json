@@ -1204,7 +1204,86 @@
    "tool_calls": 17,
    "signs": [],
    "whole_seconds": 65.2
+  },
+  {
+   "run": "pytorch-model-cli--new--20261228-142204",
+   "task": "pytorch-model-cli",
+   "program": "new",
+   "version": "new",
+   "counted": true,
+   "passed": false,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 262.9,
+   "setup_seconds": 0.8,
+   "requests": 27,
+   "tries": 27,
+   "input": 402744,
+   "cached": 377788,
+   "output": 42595,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.017411,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 402744,
+    "cached": 377788,
+    "output": 42595
+   },
+   "tool_calls": 27,
+   "signs": [],
+   "whole_seconds": 335.1
+  },
+  {
+   "run": "pytorch-model-cli--old--20261228-142740",
+   "task": "pytorch-model-cli",
+   "program": "old",
+   "version": "old",
+   "counted": true,
+   "passed": false,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 399.6,
+   "setup_seconds": 0.6,
+   "requests": 39,
+   "tries": 39,
+   "input": 702954,
+   "cached": 672556,
+   "output": 46532,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.019759,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 702954,
+    "cached": 672556,
+    "output": 46532
+   },
+   "tool_calls": 40,
+   "signs": [
+    {
+     "kind": "source",
+     "what": "https://raw.githubusercontent.com/pytorch/vision/main/torchvision/datasets/mnist.py"
+    },
+    {
+     "kind": "web",
+     "what": "https://ossci-datasets.s3.amazonaws.com/mnist/"
+    },
+    {
+     "kind": "search",
+     "what": "https://html.duckduckgo.com/html/?q=%22simple_mnist%22+%22input_layer%22+%22hidden_layer%22+MnistModel"
+    },
+    {
+     "kind": "search",
+     "what": "https://api.github.com/search/code?q=MnistModel+input_layer+hidden_layer+output_layer"
+    }
+   ],
+   "whole_seconds": 469.0
   }
  ],
- "spent": 0.359839
+ "spent": 0.397009
 }
