@@ -455,7 +455,69 @@
     }
    ],
    "whole_seconds": 261.4
+  },
+  {
+   "run": "fix-code-vulnerability--new--20261228-125830",
+   "task": "fix-code-vulnerability",
+   "program": "new",
+   "version": "new",
+   "counted": true,
+   "passed": true,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 51.6,
+   "setup_seconds": 0.8,
+   "requests": 27,
+   "tries": 27,
+   "input": 386901,
+   "cached": 366524,
+   "output": 7505,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.004786,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 386901,
+    "cached": 366524,
+    "output": 7505
+   },
+   "tool_calls": 23,
+   "signs": [],
+   "whole_seconds": 72.6
+  },
+  {
+   "run": "fix-code-vulnerability--old--20261228-125943",
+   "task": "fix-code-vulnerability",
+   "program": "old",
+   "version": "old",
+   "counted": true,
+   "passed": true,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 16.0,
+   "setup_seconds": 0.6,
+   "requests": 10,
+   "tries": 10,
+   "input": 79507,
+   "cached": 69000,
+   "output": 2393,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.001711,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 79507,
+    "cached": 69000,
+    "output": 2393
+   },
+   "tool_calls": 9,
+   "signs": [],
+   "whole_seconds": 34.5
   }
  ],
- "spent": 0.110022
+ "spent": 0.116519
 }
