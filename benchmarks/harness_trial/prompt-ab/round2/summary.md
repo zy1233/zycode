@@ -56,10 +56,10 @@ A check of the chain with one attempt for each task. It does not compare the pro
 
 | Program | Counted | Passed | Requests | Input | Cached | Output | Requests without a token count | Own input count | Cost, $ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| new | 23 | 21 | 496 | 10,150,469 | 94% | 578,268 | 0 | 9,971,065 | 0.2624 |
-| old | 23 | 21 | 492 | 11,948,130 | 95% | 565,568 | 0 | 11,948,130 | 0.2590 |
+| new | 24 | 21 | 552 | 13,473,575 | 95% | 619,937 | 0 | 13,294,171 | 0.2902 |
+| old | 24 | 22 | 541 | 14,049,390 | 96% | 605,085 | 0 | 14,049,390 | 0.2822 |
 
-Spent in all: $0.5216 of $1, with the checks and the runs that do not count.
+Spent in all: $0.5726 of $1, with the checks and the runs that do not count.
 
 | Task | Program | Counted | Pass | Requests | Failed | Input | Output | Cost, $ | Time, s | Note |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -109,6 +109,8 @@ Spent in all: $0.5216 of $1, with the checks and the runs that do not count.
 | sqlite-with-gcov | old | yes | True | 31 | 0 | 604,221 | 12,815 | 0.0080 | 180.4 |  |
 | tune-mjcf | new | yes | True | 38 | 0 | 1,306,483 | 56,980 | 0.0266 | 900.0 | AgentTimeoutError; look at: source 1 |
 | tune-mjcf | old | yes | False | 29 | 0 | 659,830 | 34,268 | 0.0160 | 900.0 | AgentTimeoutError |
+| video-processing | new | yes | False | 56 | 0 | 3,323,106 | 41,669 | 0.0277 | 400.4 |  |
+| video-processing | old | yes | True | 49 | 0 | 2,101,260 | 39,517 | 0.0232 | 360.7 |  |
 
 To look at, before a pass counts (a mark is no verdict):
 

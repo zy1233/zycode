@@ -1598,7 +1598,69 @@
    "tool_calls": 31,
    "signs": [],
    "whole_seconds": 930.0
+  },
+  {
+   "run": "video-processing--new--20261228-154123",
+   "task": "video-processing",
+   "program": "new",
+   "version": "new",
+   "counted": true,
+   "passed": false,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 400.4,
+   "setup_seconds": 0.7,
+   "requests": 56,
+   "tries": 56,
+   "input": 3323106,
+   "cached": 3227360,
+   "output": 41669,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.027741,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 3323106,
+    "cached": 3227360,
+    "output": 41669
+   },
+   "tool_calls": 99,
+   "signs": [],
+   "whole_seconds": 431.4
+  },
+  {
+   "run": "video-processing--old--20261228-154835",
+   "task": "video-processing",
+   "program": "old",
+   "version": "old",
+   "counted": true,
+   "passed": true,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 360.7,
+   "setup_seconds": 0.7,
+   "requests": 49,
+   "tries": 49,
+   "input": 2101260,
+   "cached": 2025012,
+   "output": 39517,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.023218,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 2101260,
+    "cached": 2025012,
+    "output": 39517
+   },
+   "tool_calls": 55,
+   "signs": [],
+   "whole_seconds": 397.7
   }
  ],
- "spent": 0.521635
+ "spent": 0.572595
 }
