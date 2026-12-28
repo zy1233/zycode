@@ -95,6 +95,7 @@ def _build_executor(pi: ExtensionAPI) -> tuple[Any, Any, str | None]:
         return _unavailable("the harness provides no stream_fn/model to run agents with")
 
     try:
+        from pi_agent_core.coding_tools.bash import DEFAULT_TIMEOUT_SECONDS
         from pi_dynamic_workflows.manager import WorkflowManager
         from pi_dynamic_workflows.subagent import HarnessSubagentExecutor
 
@@ -114,6 +115,9 @@ def _build_executor(pi: ExtensionAPI) -> tuple[Any, Any, str | None]:
             tool_call_gate=tool_call_gate,
             bash_limits_for_call=getattr(bridge, "bash_limits_for_call", None),
             bash_session_env=getattr(bridge, "bash_session_env", None),
+            bash_default_timeout_seconds=getattr(
+                bridge, "bash_default_timeout_seconds", DEFAULT_TIMEOUT_SECONDS
+            ),
         )
         manager = WorkflowManager(bridge)
     except Exception as exc:

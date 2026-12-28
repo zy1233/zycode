@@ -953,3 +953,43 @@ def test_the_example_config_shows_the_idle_timeout_that_the_daemon_has():
     text = re.findall(r"zycode-daemon processes \(default: (\d+),", example)
 
     assert (shown, text) == ([default[1]], [default[1]])
+
+
+@pytest.mark.parametrize(
+    ("text", "seconds"),
+    [
+        ("", 600.0),
+        ("[bash]\n", 600.0),
+        ("[bash]\ntimeout_seconds = 90.5\n", 90.5),
+        ("[bash]\ntimeout_seconds = 2147483\n", 2147483.0),
+        ("[bash]\ntimeout_seconds = 0\n", None),
+    ],
+)
+def test_the_bash_table_sets_the_default_time_limit(
+    tmp_path: Path, text: str, seconds: float | None
+):
+    config = _load(tmp_path, text)
+
+    assert config.bash_timeout_seconds == seconds
+    assert config.auto.notes == ()
+
+
+@pytest.mark.parametrize("value", ["-1", "true", '"9"', "nan", "inf", "2147484", "9" * 400])
+def test_a_default_time_limit_that_cannot_be_used_gives_600_seconds_and_a_note(
+    tmp_path: Path, value: str
+):
+    config = _load(tmp_path, f"[bash]\ntimeout_seconds = {value}\nmax = 1\n")
+
+    assert config.bash_timeout_seconds == 600.0
+    assert config.auto.notes == (
+        'The key "max" in [bash] is not known, and it is ignored.',
+        "timeout_seconds in [bash] must be 0 (no limit) or a number not above 2147483. "
+        "The agent uses 600 seconds.",
+    )
+
+
+def test_a_bash_entry_that_is_no_table_is_ignored_with_a_note(tmp_path: Path):
+    config = _load(tmp_path, "bash = 5\n")
+
+    assert config.bash_timeout_seconds == 600.0
+    assert config.auto.notes == ("bash in agent.toml is not a table, and it is ignored.",)

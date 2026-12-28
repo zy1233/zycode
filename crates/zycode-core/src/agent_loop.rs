@@ -17,7 +17,9 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 use crate::events::{AgentEvent, AgentEventKind, EventSink};
-use crate::messages::{AssistantMessage, Message, ToolCall, ToolResultMessage, Usage, now_ms};
+use crate::messages::{
+    AssistantMessage, ContentBlock, Message, StopReason, ToolCall, ToolResultMessage, Usage, now_ms,
+};
 use crate::model::{Model, ThinkingLevel};
 use crate::stream::{AssistantEventKind, LlmContext, PartialBuilder, StreamFn, StreamOptions};
 use crate::tool::{ExecutionMode, ToolRef, ToolResult, UpdateSink};
@@ -25,6 +27,38 @@ use crate::tool::{ExecutionMode, ToolRef, ToolResult, UpdateSink};
 /// The text of a `max_turns` error, up to the number. A caller that must know that the limit
 /// stopped the run (the ACP stop reason `max_turn_requests`) finds it by this text.
 pub const MAX_TURNS_MESSAGE: &str = "Agent loop exceeded max_turns=";
+
+/// The start of the error of a run that ends because the model answered nothing.
+pub const EMPTY_ANSWER_MESSAGE: &str =
+    "The model returned an empty answer (no text and no tool call)";
+
+/// Whether `message` ends normally but answers nothing: no text and no tool call. Thinking alone
+/// is no answer, because the user asked for one.
+///
+/// `after_tool_result`: the model was given a tool result last. Then a model that has nothing to
+/// add may end its turn with no text (Anthropic documents it: 2 or 3 output tokens and no
+/// content). A sign that the model did run, thinking or counted output tokens, makes that a
+/// normal end. With no such sign, the provider gave nothing.
+fn is_empty_answer(message: &AssistantMessage, after_tool_result: bool) -> bool {
+    let answered = message.stop_reason != StopReason::Stop
+        || message.tool_calls().next().is_some()
+        || !message.text().trim().is_empty();
+    let ran = message.usage.output > 0
+        || message.content.iter().any(
+            |b| matches!(b, ContentBlock::Thinking { thinking, .. } if !thinking.trim().is_empty()),
+        );
+    !answered && !(after_tool_result && ran)
+}
+
+/// What to do with an empty answer.
+#[derive(Clone, Copy)]
+struct EmptyAnswer {
+    after_tool_result: bool,
+    /// The model was asked again already.
+    asked_again: bool,
+    /// There is no other call: an empty answer ends the run with an error.
+    last_call: bool,
+}
 
 #[derive(Clone)]
 pub struct AgentContext {
@@ -332,6 +366,8 @@ async fn run_loop(
     let mut turn_count: u32 = 0;
     let mut last_budget: Option<ContextBudget> = None;
     let mut pending = config.hooks.get_steering_messages().await;
+    // The last answer was empty and the model is asked once more (`is_empty_answer`).
+    let mut asked_again = false;
 
     loop {
         let mut has_more_tool_calls = true;
@@ -366,7 +402,13 @@ async fn run_loop(
                 current = replacement;
             }
 
-            let message = stream_assistant_response(&mut current, &config, signal, emitter).await;
+            let empty = EmptyAnswer {
+                after_tool_result: matches!(current.messages.last(), Some(Message::ToolResult(_))),
+                asked_again,
+                last_call: asked_again || config.max_turns.is_some_and(|max| turn_count >= max),
+            };
+            let message =
+                stream_assistant_response(&mut current, &config, signal, emitter, empty).await;
             new_messages.push(Message::Assistant(message.clone()));
             last_budget = Some(ContextBudget::from_usage(&message.usage, &config.model));
 
@@ -390,6 +432,13 @@ async fn run_loop(
             let tool_calls: Vec<ToolCall> = message.tool_calls().cloned().collect();
             let mut tool_results = Vec::new();
             has_more_tool_calls = false;
+            asked_again = is_empty_answer(&message, empty.after_tool_result);
+            if asked_again {
+                // The empty answer is a turn of its own, so its usage counts and the order of
+                // the events holds.
+                tracing::warn!("the model returned an empty answer; it is asked once more");
+                has_more_tool_calls = true;
+            }
             if !tool_calls.is_empty() {
                 let (results, terminate) =
                     execute_tool_calls(&current, &message, &tool_calls, &config, signal, emitter)
@@ -426,6 +475,11 @@ async fn run_loop(
                     current = context;
                 }
             }
+            if asked_again && matches!(current.messages.last(), Some(Message::Assistant(_))) {
+                // The next call gets the same messages as this one, also when the hook built the
+                // context again from the session, which keeps the empty answer.
+                current.messages.pop();
+            }
             let turn_ctx = TurnContext {
                 message: &message,
                 tool_results: &tool_results,
@@ -454,6 +508,7 @@ async fn stream_assistant_response(
     config: &AgentLoopConfig,
     signal: &CancellationToken,
     emitter: &Emitter<'_>,
+    empty: EmptyAnswer,
 ) -> AssistantMessage {
     let messages = config
         .hooks
@@ -498,7 +553,18 @@ async fn stream_assistant_response(
                     .await;
             }
             AssistantEventKind::Done { .. } | AssistantEventKind::Error { .. } => {
-                let final_message = event.partial;
+                let mut final_message = event.partial;
+                if empty.last_call && is_empty_answer(&final_message, empty.after_tool_result) {
+                    let again = if empty.asked_again {
+                        ", also when it was asked again"
+                    } else {
+                        ""
+                    };
+                    final_message.stop_reason = StopReason::Error;
+                    final_message.error_message = Some(format!(
+                        "{EMPTY_ANSWER_MESSAGE}{again}. Send the message again, or use another model."
+                    ));
+                }
                 return finish_message(current, final_message, added_partial, emitter).await;
             }
             _ => {

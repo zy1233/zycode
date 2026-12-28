@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -61,8 +63,8 @@ async def test_run_print_mock_stdout(tmp_path: Path, monkeypatch, capsys):
     assert sessions, "headless should persist a JSONL session"
 
 
-async def _bash_once_stream(model, context, options=None):
-    """A model that asks to run ``echo ran > marker.txt`` once, then answers."""
+async def _bash_once_stream(model, context, options=None, command="echo ran > marker.txt"):
+    """A model that asks to run *command* once, then answers."""
     from pi_agent_core.event_stream import AssistantMessageEventStream
     from pi_agent_core.tests.mock_stream import _base_partial, mock_text_stream
     from pi_agent_core.types import DoneEvent, StartEvent
@@ -73,7 +75,7 @@ async def _bash_once_stream(model, context, options=None):
         "type": "toolCall",
         "id": "call_bash",
         "name": "bash",
-        "arguments": {"command": "echo ran > marker.txt"},
+        "arguments": {"command": command},
     }
     partial = _base_partial(model, [call])
     partial.stopReason = "toolUse"
@@ -204,3 +206,86 @@ def test_prompt_flags_require_headless(tmp_path: Path):
     )
     assert result.returncode == 2
     assert "require headless mode" in result.stderr
+
+
+@pytest.mark.skipif(sys.platform == "win32" or shutil.which("bash") is None, reason="needs bash")
+@pytest.mark.asyncio
+async def test_a_command_with_no_timeout_stops_at_the_limit_of_agent_toml(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """``[bash] timeout_seconds`` reaches the ``bash`` tool, and what a workflow sub-agent gets."""
+    from pi_agent_cli import headless
+
+    home, project = tmp_path / "home", tmp_path / "project"
+    home.mkdir()
+    project.mkdir()
+    (home / "agent.toml").write_text("[bash]\ntimeout_seconds = 0.5\n", encoding="utf-8")
+    monkeypatch.setenv("PI_HOME", str(home))
+    results: list[str] = []
+
+    async def stream(model, context, options=None):
+        results.extend(
+            block["text"]
+            for message in context.messages
+            if getattr(message, "role", None) == "toolResult"
+            for block in message.content
+        )
+        return await _bash_once_stream(model, context, options, command="sleep 60")
+
+    monkeypatch.setattr(headless, "default_stream_fn", lambda: stream)
+    sub_agent_limits: list[float | None] = []
+    original = headless.create_session_harness
+
+    async def spy(**kwargs):
+        harness = await original(**kwargs)
+        sub_agent_limits.append(harness.bash_default_timeout_seconds)
+        return harness
+
+    monkeypatch.setattr(headless, "create_session_harness", spy)
+
+    code = await run_print("go", cwd=project, home=home)
+
+    assert code == 0
+    assert results[0].startswith("Command timed out after 0.5 seconds (the default limit")
+    assert sub_agent_limits == [0.5]
+
+
+@pytest.mark.asyncio
+async def test_an_empty_answer_is_asked_again_and_then_an_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
+):
+    """A provider that answers HTTP 200 with nothing (2026-12-27), through the real adapter."""
+    from pi_agent_core.tests.fake_gateway import GATEWAY_URL, Stream, chunk, wire_up
+
+    (tmp_path / "agent.toml").write_text(
+        f'[model]\nprovider = "openai"\nid = "m"\nbase_url = "{GATEWAY_URL}"\n', encoding="utf-8"
+    )
+    monkeypatch.setenv("PI_HOME", str(tmp_path))
+    monkeypatch.setenv("OPENAI_API_KEY", "test")
+    monkeypatch.delenv("PI_USE_MOCK", raising=False)
+    nothing, hello = [chunk({}, "stop")], [chunk({"content": "hello"}, "stop")]
+
+    class Gateway:
+        def __init__(self, *answers: list[dict]) -> None:
+            self.answers = list(answers)
+            self.requests: list[Any] = []
+
+        async def create(self, **payload: Any) -> Stream:
+            self.requests.append(payload["messages"])
+            return Stream(self.answers.pop(0))
+
+    gateway = Gateway(nothing, hello)
+    wire_up(monkeypatch, gateway)
+    assert await run_print("hi", cwd=tmp_path, home=tmp_path) == 0
+    assert capsys.readouterr().out == "hello\n"
+    assert gateway.requests[1] == gateway.requests[0]
+
+    gateway = Gateway(nothing, nothing)
+    wire_up(monkeypatch, gateway)
+    assert await run_print("hi", cwd=tmp_path, home=tmp_path) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert (
+        "error: The model returned an empty answer (no text and no tool call), also when it was "
+        "asked again." in captured.err
+    )

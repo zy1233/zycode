@@ -193,6 +193,14 @@ paths = ["~/.zycode/skills", ".pi/skills"]
 #                                       # (an explicit default_project_trust wins)
 # One-off alternatives: --trust-project-extensions, or PI_TRUST_PROJECT_EXTENSIONS=1
 
+[bash]
+# How long a shell command may run when the model gives it no `timeout`. The command is then stopped,
+# and the model reads that it can give a larger `timeout` or run the command in the background. A
+# command that hangs thus cannot take the rest of the session. A `timeout` of the model wins, also a
+# larger one. A command that Auto let through has the limit of `[auto] bash_timeout_seconds` instead.
+# 0: no limit. At most 2147483.
+# timeout_seconds = 600
+
 [auto]
 # Settings of the `auto` mode. Only this file sets them, never a config inside the project.
 # classifier = "model"       # "model" (default): a shell command that the rules cannot judge goes to a

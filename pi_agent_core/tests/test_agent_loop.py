@@ -10,14 +10,17 @@ from pydantic import BaseModel, Field
 
 from pi_agent_core.adapters.langchain_convert import default_convert_to_llm
 from pi_agent_core.agent_loop import run_agent_loop, run_agent_loop_continue
-from pi_agent_core.messages import UserMessage
+from pi_agent_core.event_stream import AssistantMessageEventStream
+from pi_agent_core.messages import AssistantMessage, Usage, UserMessage
 from pi_agent_core.tests.mock_stream import mock_error_stream, mock_text_stream, mock_tool_stream
 from pi_agent_core.tools import SimpleTool
 from pi_agent_core.types import (
     AgentContext,
     AgentLoopConfig,
     AgentToolResult,
+    DoneEvent,
     Model,
+    StartEvent,
 )
 
 
@@ -907,3 +910,143 @@ async def test_the_next_llm_turn_is_skipped_only_when_every_result_terminates(
 
     assert len(llm_calls) == (2 if next_turn else 1)
     assert _event_types(events)[-1] == "agent_end"
+
+
+# --- an empty answer: no text and no tool call (the same cases as crates/zycode-core) ---
+
+EMPTY_TWICE = (
+    "The model returned an empty answer (no text and no tool call), also when it was asked "
+    "again. Send the message again, or use another model."
+)
+
+
+def _answer(
+    text: str = "", *, thinking: str = "", output: int = 0, stop: str = "stop", tool: bool = False
+) -> AssistantMessage:
+    """One scripted answer. With no argument: what a provider sent on 2026-12-27, HTTP 200 with
+    ``finish_reason: "stop"``, no content and no usage."""
+    content: list[Any] = []
+    if thinking:
+        content.append({"type": "thinking", "thinking": thinking})
+    if text:
+        content.append({"type": "text", "text": text})
+    if tool:
+        content.append({"type": "toolCall", "id": "c1", "name": "echo", "arguments": {}})
+        stop = "toolUse"
+    return AssistantMessage(content=content, stopReason=stop, usage=Usage(output=output))
+
+
+async def _run_answers(
+    answers: list[AssistantMessage], *, max_turns: int | None = None
+) -> tuple[list[Any], list[list[Any]]]:
+    """The events of a run with one tool against *answers*, and the messages of each call."""
+
+    async def execute(_id, _params, _signal, _on_update) -> AgentToolResult:
+        return AgentToolResult(content=[{"type": "text", "text": "ok"}], details={})
+
+    class NoParams(BaseModel):
+        pass
+
+    tool = SimpleTool(
+        name="echo", description="", label="E", parameters=NoParams, execute_fn=execute
+    )
+    seen: list[list[Any]] = []
+
+    async def stream_fn(model, context, options=None) -> AssistantMessageEventStream:
+        seen.append(list(context.messages))
+        answer = answers[len(seen) - 1]
+        stream = AssistantMessageEventStream()
+        stream.push(StartEvent(partial=AssistantMessage(content=[])))
+        reason = "toolUse" if answer.stopReason == "toolUse" else "stop"
+        stream.push(DoneEvent(partial=answer, reason=reason))
+        stream.set_final_message(answer)
+        stream.end()
+        return stream
+
+    config = AgentLoopConfig(
+        model=_model(), convert_to_llm=default_convert_to_llm, max_turns=max_turns
+    )
+    ctx = AgentContext(system_prompt="", messages=[], tools=[tool])
+    events = await _collect([UserMessage(content="go")], ctx, config, stream_fn)
+    return events, seen
+
+
+def _ends(events: list[Any]) -> list[tuple[str, str | None]]:
+    """The stop reason and the error of each assistant message of the run."""
+    messages = events[-1].messages
+    return [(m.stopReason, m.errorMessage) for m in messages if m.role == "assistant"]
+
+
+@pytest.mark.asyncio
+async def test_an_empty_answer_is_asked_again_with_the_same_messages():
+    events, seen = await _run_answers([_answer(), _answer("hi")])
+    assert len(seen) == 2
+    assert seen[1] == seen[0]
+    # The empty answer is a turn of its own: its usage counts, and invariant 1 holds.
+    assert _event_types(events) == [
+        "agent_start",
+        "turn_start",
+        "message_start",
+        "message_end",
+        "message_start",
+        "message_end",
+        "turn_end",
+        "turn_start",
+        "message_start",
+        "message_end",
+        "turn_end",
+        "agent_end",
+    ]
+    assert _ends(events) == [("stop", None), ("stop", None)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "empty",
+    [_answer(), _answer(" \n", output=2), _answer(thinking="The user wants...", output=40)],
+    ids=["nothing", "blank text", "thinking only"],
+)
+async def test_a_second_empty_answer_is_an_error(empty):
+    events, seen = await _run_answers([empty, empty, _answer("not asked")])
+    assert len(seen) == 2
+    assert _ends(events) == [("stop", None), ("error", EMPTY_TWICE)]
+    assert events[-1].type == "agent_end"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "silent", [_answer(output=3), _answer(thinking="All done.")], ids=["tokens", "thinking"]
+)
+async def test_a_model_may_end_with_no_text_after_a_tool_result(silent):
+    events, seen = await _run_answers([_answer(tool=True), silent, _answer("not asked")])
+    assert len(seen) == 2
+    assert _ends(events)[-1] == ("stop", None)
+
+
+@pytest.mark.asyncio
+async def test_nothing_after_a_tool_result_is_asked_again():
+    # Each empty answer has its own second try.
+    events, seen = await _run_answers([_answer(), _answer(tool=True), _answer(), _answer("done")])
+    assert len(seen) == 4
+    assert all(stop != "error" for stop, _ in _ends(events))
+    events, seen = await _run_answers([_answer(tool=True), _answer(), _answer()])
+    assert _ends(events)[-1] == ("error", EMPTY_TWICE)
+
+
+@pytest.mark.asyncio
+async def test_an_empty_answer_in_the_last_turn_says_so():
+    events, _seen = await _run_answers([_answer()], max_turns=1)
+    assert _ends(events) == [
+        (
+            "error",
+            "The model returned an empty answer (no text and no tool call). Send the message "
+            "again, or use another model.",
+        )
+    ]
+
+
+@pytest.mark.asyncio
+async def test_an_answer_cut_at_the_token_limit_is_not_asked_again():
+    cut = _answer(thinking="long thoughts", output=9, stop="length")
+    events, _seen = await _run_answers([cut, _answer("not asked")])
+    assert _ends(events) == [("length", None)]

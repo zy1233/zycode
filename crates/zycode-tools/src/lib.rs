@@ -23,7 +23,9 @@ use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 use zycode_core::ToolRef;
 
-pub use bash::{BashLimits, BashTool, LimitsForCall, SessionEnv, SessionEnvHandle};
+pub use bash::{
+    BashLimits, BashTool, DEFAULT_TIMEOUT_SECONDS, LimitsForCall, SessionEnv, SessionEnvHandle,
+};
 pub use edit::EditTool;
 pub use fs_tools::{LsTool, ReadTool, WriteTool};
 pub use search::{FindTool, GrepTool};
@@ -46,14 +48,47 @@ pub fn coding_tools_with_env(
     limits: Option<LimitsForCall>,
     session_env: Option<SessionEnvHandle>,
 ) -> Vec<ToolRef> {
+    coding_tools_with_options(
+        cwd,
+        BashOptions {
+            limits_for_call: limits,
+            session_env,
+            ..BashOptions::default()
+        },
+    )
+}
+
+/// What a session sets for the `bash` tool.
+pub struct BashOptions {
+    /// The limits of each call, by its id ([`BashLimits`]).
+    pub limits_for_call: Option<LimitsForCall>,
+    /// What the session adds to the environment of each command ([`SessionEnv`]).
+    pub session_env: Option<SessionEnvHandle>,
+    /// The seconds that a command may run when nothing else limits it; `None`: no limit.
+    pub default_timeout_seconds: Option<f64>,
+}
+
+impl Default for BashOptions {
+    fn default() -> Self {
+        Self {
+            limits_for_call: None,
+            session_env: None,
+            default_timeout_seconds: Some(DEFAULT_TIMEOUT_SECONDS),
+        }
+    }
+}
+
+/// The coding tools, with everything that a session can set for `bash`.
+pub fn coding_tools_with_options(cwd: &Path, bash: BashOptions) -> Vec<ToolRef> {
     let cwd: PathBuf = cwd.to_path_buf();
     vec![
         Arc::new(ReadTool { cwd: cwd.clone() }),
         Arc::new(BashTool {
             cwd: cwd.clone(),
             shell_path: None,
-            limits_for_call: limits,
-            session_env,
+            limits_for_call: bash.limits_for_call,
+            session_env: bash.session_env,
+            default_timeout_seconds: bash.default_timeout_seconds,
         }),
         Arc::new(EditTool { cwd: cwd.clone() }),
         Arc::new(WriteTool { cwd: cwd.clone() }),

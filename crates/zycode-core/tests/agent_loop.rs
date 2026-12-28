@@ -6,12 +6,12 @@ use std::time::Duration;
 use async_trait::async_trait;
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
-use zycode_core::agent_loop::{LoopHooks, TurnContext};
+use zycode_core::agent_loop::{LoopHooks, TurnContext, TurnUpdate};
 use zycode_core::stream::{LlmContext, PartialBuilder, StreamOptions, stream_of};
 use zycode_core::tool::UpdateSink;
 use zycode_core::{
     AgentContext, AgentEvent, AgentEventKind, AgentLoopConfig, AgentTool, AssistantStream,
-    EventSink, ExecutionMode, LoopError, Message, Model, StopReason, StreamFn, ToolResult,
+    EventSink, ExecutionMode, LoopError, Message, Model, StopReason, StreamFn, ToolResult, Usage,
     UserMessage, run_agent_loop,
 };
 
@@ -20,7 +20,12 @@ enum Reply {
     Text(&'static str),
     Calls(Vec<(&'static str, &'static str, Value)>),
     Fail(&'static str),
+    /// No tool call: `(text, thinking, output tokens, stop reason)`.
+    Ends(&'static str, &'static str, u64, StopReason),
 }
+
+/// What a provider sent on 2026-12-27: HTTP 200, `finish_reason: "stop"`, no content, no usage.
+const NOTHING: Reply = Reply::Ends("", "", 0, StopReason::Stop);
 
 struct Scripted {
     replies: Mutex<Vec<Reply>>,
@@ -71,6 +76,15 @@ impl StreamFn for Scripted {
             }
             Reply::Fail(text) => {
                 b.fail(false, text);
+            }
+            Reply::Ends(text, thinking, output, reason) => {
+                b.thinking_delta(thinking);
+                b.text_delta(text);
+                b.set_usage(&Usage {
+                    output,
+                    ..Usage::default()
+                });
+                b.done(reason);
             }
         }
         stream_of(b.drain())
@@ -682,4 +696,183 @@ async fn invariant_7_the_response_schema_goes_to_every_llm_call() {
         llm.seen.lock().unwrap()[0].system_prompt.as_deref(),
         Some("sys")
     );
+}
+
+struct EmptyRun {
+    llm: Arc<Scripted>,
+    names: Vec<String>,
+    /// The stop reason and the error of each assistant message.
+    ends: Vec<(StopReason, Option<String>)>,
+    outcome: Result<Vec<Message>, LoopError>,
+}
+
+/// Runs a prompt with a tool against `replies`.
+async fn run_replies(replies: Vec<Reply>, max_turns: Option<u32>) -> EmptyRun {
+    let llm = Scripted::new(replies);
+    let mut config = AgentLoopConfig::new(Model::new("mock", "mock"), llm.clone());
+    config.max_turns = max_turns;
+    let rec = Recorder::default();
+    let outcome = run_agent_loop(
+        prompt("go"),
+        &context(vec![Arc::new(Sleeper)]),
+        &config,
+        &rec,
+        CancellationToken::new(),
+    )
+    .await;
+    let ends = outcome
+        .iter()
+        .flatten()
+        .filter_map(Message::as_assistant)
+        .map(|m| (m.stop_reason, m.error_message.clone()))
+        .collect();
+    EmptyRun {
+        llm,
+        names: rec.names(),
+        ends,
+        outcome,
+    }
+}
+
+const EMPTY_TWICE: &str = "The model returned an empty answer (no text and no tool call), also when it was asked again. Send the message again, or use another model.";
+
+fn one_call() -> Reply {
+    Reply::Calls(vec![("a", "sleep", json!({"ms": 1}))])
+}
+
+#[tokio::test]
+async fn an_empty_answer_is_asked_again_with_the_same_messages() {
+    let run = run_replies(vec![NOTHING, Reply::Text("hi")], None).await;
+    let seen = run.llm.seen.lock().unwrap();
+    assert_eq!(seen.len(), 2);
+    assert_eq!(seen[1].messages, seen[0].messages);
+    // The empty answer is a turn of its own: its usage counts, and invariant 1 holds.
+    let names: Vec<_> = run
+        .names
+        .iter()
+        .filter(|n| *n != "message_update")
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "agent_start",
+            "turn_start",
+            "message_start(user)",
+            "message_end(user)",
+            "message_start(assistant)",
+            "message_end(assistant)",
+            "turn_end",
+            "turn_start",
+            "message_start(assistant)",
+            "message_end(assistant)",
+            "turn_end",
+            "agent_end"
+        ]
+    );
+    assert_eq!(
+        run.ends,
+        [(StopReason::Stop, None), (StopReason::Stop, None)]
+    );
+}
+
+#[tokio::test]
+async fn a_second_empty_answer_is_an_error() {
+    // Blank text and thinking alone are no answer either.
+    for empty in [
+        || NOTHING,
+        || Reply::Ends(" \n", "", 2, StopReason::Stop),
+        || Reply::Ends("", "The user wants...", 40, StopReason::Stop),
+    ] {
+        let run = run_replies(vec![empty(), empty(), Reply::Text("not asked")], None).await;
+        assert_eq!(run.llm.seen.lock().unwrap().len(), 2);
+        assert_eq!(
+            run.ends,
+            [
+                (StopReason::Stop, None),
+                (StopReason::Error, Some(EMPTY_TWICE.to_string()))
+            ]
+        );
+        assert_eq!(run.names.last().unwrap(), "agent_end");
+    }
+}
+
+#[tokio::test]
+async fn a_model_may_end_with_no_text_after_a_tool_result() {
+    for silent in [
+        Reply::Ends("", "", 3, StopReason::Stop),
+        Reply::Ends("", "All done.", 0, StopReason::Stop),
+    ] {
+        let run = run_replies(vec![one_call(), silent, Reply::Text("not asked")], None).await;
+        assert_eq!(run.llm.seen.lock().unwrap().len(), 2);
+        assert_eq!(run.ends.last().unwrap(), &(StopReason::Stop, None));
+    }
+    // With no sign that the model ran, it is asked again there too. Each empty answer has its
+    // own second try.
+    let run = run_replies(
+        vec![NOTHING, one_call(), NOTHING, Reply::Text("done")],
+        None,
+    )
+    .await;
+    assert_eq!(run.llm.seen.lock().unwrap().len(), 4);
+    assert!(run.ends.iter().all(|(stop, _)| *stop != StopReason::Error));
+    let run = run_replies(vec![one_call(), NOTHING, NOTHING], None).await;
+    assert_eq!(
+        run.ends.last().unwrap(),
+        &(StopReason::Error, Some(EMPTY_TWICE.to_string()))
+    );
+}
+
+#[tokio::test]
+async fn an_empty_answer_in_the_last_turn_says_so() {
+    let run = run_replies(vec![NOTHING], Some(1)).await;
+    assert!(run.outcome.is_ok(), "{:?}", run.outcome);
+    assert_eq!(
+        run.ends,
+        [(
+            StopReason::Error,
+            Some("The model returned an empty answer (no text and no tool call). Send the message again, or use another model.".to_string())
+        )]
+    );
+}
+
+#[tokio::test]
+async fn an_answer_cut_at_the_token_limit_is_not_asked_again() {
+    let cut = Reply::Ends("", "long thoughts", 9, StopReason::Length);
+    let run = run_replies(vec![cut, Reply::Text("not asked")], None).await;
+    assert_eq!(run.ends, [(StopReason::Length, None)]);
+}
+
+/// Builds the context of the next turn from everything the run made, as a session does.
+struct FromSession;
+
+#[async_trait]
+impl LoopHooks for FromSession {
+    async fn prepare_next_turn(&self, ctx: TurnContext<'_>) -> Option<TurnUpdate> {
+        Some(TurnUpdate {
+            context: Some(AgentContext {
+                messages: ctx.new_messages.to_vec(),
+                ..ctx.context.clone()
+            }),
+            ..TurnUpdate::default()
+        })
+    }
+}
+
+#[tokio::test]
+async fn the_second_try_has_no_empty_answer_from_the_session() {
+    let llm = Scripted::new(vec![NOTHING, Reply::Text("hi")]);
+    let mut config = AgentLoopConfig::new(Model::new("mock", "mock"), llm.clone());
+    config.hooks = Arc::new(FromSession);
+    run_agent_loop(
+        prompt("go"),
+        &context(vec![]),
+        &config,
+        &Recorder::default(),
+        CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    let seen = llm.seen.lock().unwrap();
+    assert_eq!(seen.len(), 2);
+    assert_eq!(seen[1].messages, seen[0].messages);
 }

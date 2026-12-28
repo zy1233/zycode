@@ -144,6 +144,10 @@ def convert_to_langchain(
                             "args": block["arguments"],
                         }
                     )
+            # Nothing to send (an empty answer, or a failed one): pi-ai and pi-rust skip it, and
+            # some providers refuse it with HTTP 400.
+            if not "".join(text_parts) and not tool_calls and not thinking_blocks:
+                continue
             content: str | list
             if thinking_blocks:
                 content = list(thinking_blocks)

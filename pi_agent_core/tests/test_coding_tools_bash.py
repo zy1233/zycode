@@ -468,6 +468,18 @@ async def test_bash_limits_are_asked_once_per_call_with_the_call_id(tmp_path):
 
 
 @needs_bash
+async def test_bash_a_background_command_outlives_the_default_limit(tmp_path):
+    """What the text of a timeout proposes works: the call ends at once, the command runs on."""
+    tool = create_bash_tool(str(tmp_path), default_timeout_seconds=0.5)
+    log = tmp_path / "out.log"
+    await tool.execute("t1", BashParams(command="(sleep 1; echo finished) > out.log 2>&1 &"))
+    deadline = time.monotonic() + 20
+    while log.read_text() != "finished\n":
+        assert time.monotonic() < deadline, "the background command was stopped"
+        await asyncio.sleep(0.02)
+
+
+@needs_bash
 async def test_bash_without_limits_for_call_has_no_limit(tmp_path):
     tool = create_bash_tool(str(tmp_path))
     result = await tool.execute("t1", BashParams(command="sleep 0.4; echo done"))
@@ -487,7 +499,7 @@ async def test_bash_limit_timeout_stops_a_call_that_sets_no_timeout(tmp_path):
         str(tmp_path), limits_for_call=lambda _id: BashLimits(timeout_seconds=0.5)
     )
     start = time.monotonic()
-    with pytest.raises(RuntimeError, match=r"Command timed out after 0\.5 seconds$"):
+    with pytest.raises(RuntimeError, match=r"Command timed out after 0\.5 seconds \(the limit"):
         await tool.execute("t1", BashParams(command="sleep 5"))
     assert time.monotonic() - start < 4
 
@@ -497,7 +509,7 @@ async def test_bash_limit_timeout_wins_over_a_longer_timeout_from_the_model(tmp_
     tool = create_bash_tool(
         str(tmp_path), limits_for_call=lambda _id: BashLimits(timeout_seconds=0.5)
     )
-    with pytest.raises(RuntimeError, match=r"Command timed out after 0\.5 seconds$"):
+    with pytest.raises(RuntimeError, match=r"Command timed out after 0\.5 seconds \(the limit"):
         await tool.execute("t1", BashParams(command="sleep 5", timeout=60))
 
 

@@ -32,6 +32,9 @@ from pi_agent_cli.post_edit_checks import (
     PostEditCheck,
     PostEditChecksConfig,
 )
+from pi_agent_core.coding_tools.bash import (
+    DEFAULT_TIMEOUT_SECONDS as DEFAULT_BASH_TIMEOUT_SECONDS,
+)
 from pi_agent_core.coding_tools.bash import MAX_TIMEOUT_SECONDS
 from pi_agent_core.home import pi_home
 from pi_agent_core.types import ThinkingFormat, ThinkingLevel
@@ -504,6 +507,9 @@ class CliConfig:
     # on), and otherwise the answer is "ask". See ``extension_trust.effective_default_trust``.
     default_project_trust: DefaultProjectTrust | None = None
     models: tuple[ModelChoice, ...] = ()
+    # ``[bash] timeout_seconds``: how long a command may run when the model gives no ``timeout``
+    # and Auto sets no limit. ``None`` (``0`` in the file): no limit.
+    bash_timeout_seconds: float | None = DEFAULT_BASH_TIMEOUT_SECONDS
     auto: AutoConfig = field(default_factory=AutoConfig)
     codemode: CodemodeConfig = field(default_factory=CodemodeConfig)
     btw: BtwConfig = field(default_factory=BtwConfig)
@@ -964,6 +970,9 @@ def _from_toml(data: dict[str, Any]) -> CliConfig:
     task = _task_tool_config(data.get("task"))
     if task.notes:
         auto = replace(auto, notes=(*auto.notes, *task.notes))
+    bash_timeout_seconds, bash_notes = _bash_timeout_seconds(data.get("bash"))
+    if bash_notes:
+        auto = replace(auto, notes=(*auto.notes, *bash_notes))
     memory = _memory_config(data.get("memory"))
     if memory.notes:
         auto = replace(auto, notes=(*auto.notes, *memory.notes))
@@ -1017,6 +1026,7 @@ def _from_toml(data: dict[str, Any]) -> CliConfig:
         trusted_projects=trusted_projects,
         default_project_trust=_default_project_trust(extensions.get("default_project_trust")),
         models=tuple(models),
+        bash_timeout_seconds=bash_timeout_seconds,
         auto=auto,
         codemode=codemode,
         btw=btw,
@@ -1478,6 +1488,36 @@ def _task_tool_config(value: object) -> TaskToolConfig:
     elif raw is not None:
         notes.append("enabled in [task] must be true or false. The task tool stays on.")
     return TaskToolConfig(enabled=enabled, notes=tuple(notes))
+
+
+def _bash_timeout_seconds(value: object) -> tuple[float | None, tuple[str, ...]]:
+    """The ``[bash]`` table: ``timeout_seconds``, and the notes about what cannot be used.
+
+    ``0`` in the file is ``None``, no limit."""
+    default = DEFAULT_BASH_TIMEOUT_SECONDS
+    if value is None:
+        return default, ()
+    if not isinstance(value, dict):
+        return default, ("bash in agent.toml is not a table, and it is ignored.",)
+    notes = [
+        f'The key "{key}" in [bash] is not known, and it is ignored.'
+        for key in value
+        if key != "timeout_seconds"
+    ]
+    raw = value.get("timeout_seconds")
+    if raw is None:
+        return default, tuple(notes)
+    if (
+        isinstance(raw, (int, float))
+        and not isinstance(raw, bool)
+        and 0 <= raw <= MAX_TIMEOUT_SECONDS
+    ):
+        return float(raw) or None, tuple(notes)
+    notes.append(
+        "timeout_seconds in [bash] must be 0 (no limit) or a number not above "
+        f"{int(MAX_TIMEOUT_SECONDS)}. The agent uses {default:g} seconds."
+    )
+    return default, tuple(notes)
 
 
 def _memory_config(value: object) -> MemoryConfig:

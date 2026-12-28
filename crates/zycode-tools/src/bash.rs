@@ -2,7 +2,8 @@
 //!
 //! stdout and stderr go into one pipe, in arrival order. The output keeps its tail; past the
 //! limits, every byte goes to a temp file. The end states use pi's words: `Command exited with
-//! code N`, `Command timed out after N seconds`, `Command aborted`. Completion is the exit of
+//! code N`, `Command timed out after N seconds`, `Command aborted`. Not in pi: a command with no
+//! limit gets a default one ([`DEFAULT_TIMEOUT_SECONDS`]), and its timeout says what to do. Completion is the exit of
 //! the shell, not the end of the pipe, so a detached child that keeps the pipe open cannot hang
 //! the tool.
 
@@ -28,6 +29,11 @@ use crate::truncate::{
 };
 
 pub const MAX_TIMEOUT_MS: f64 = 2_147_483_647.0;
+/// How long a command may run when neither the model nor the permission layer sets a limit
+/// (`DEFAULT_TIMEOUT_SECONDS` of `bash.py`; not in pi, which has none). A command that never
+/// ends used to take the rest of the session. Ten minutes: the longest command that zycode ran
+/// to its end in the 96 runs of docs/benchmarks/HARNESS-COMPARE-2026-12-28.md took 467 seconds.
+pub const DEFAULT_TIMEOUT_SECONDS: f64 = 600.0;
 const UPDATE_THROTTLE: Duration = Duration::from_millis(100);
 /// After the shell exits, how long to keep reading what is left in the pipe.
 const DRAIN_GRACE: Duration = Duration::from_millis(250);
@@ -92,14 +98,18 @@ pub struct BashTool {
     pub limits_for_call: Option<LimitsForCall>,
     /// What the session adds to the environment of each command; `None`: nothing.
     pub session_env: Option<SessionEnvHandle>,
+    /// The seconds that a command may run when nothing else limits it
+    /// ([`DEFAULT_TIMEOUT_SECONDS`]); `None`: no limit.
+    pub default_timeout_seconds: Option<f64>,
 }
 
 /// Limits for one `bash` call that someone other than the model asks for (`BashLimits`).
 ///
-/// The tool has no default timeout and keeps all output (it spills into a file), so a command
-/// that never ends blocks the session and one that never stops printing fills the disk. A
-/// permission layer that lets a call through without asking the user bounds it here. A timeout
-/// from the model counts too: the shorter of the two wins.
+/// The tool keeps all output (it spills into a file), so a command that never stops printing
+/// fills the disk, and the model may give any timeout. A permission layer that lets a call
+/// through without asking the user bounds both here. A timeout from the model counts too: the
+/// shorter of the two wins. The default timeout of the tool does not count when there is one
+/// here.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct BashLimits {
     pub timeout_seconds: Option<f64>,
@@ -493,6 +503,56 @@ fn resolve_timeout(value: Option<f64>) -> Result<Option<f64>, String> {
     Ok(Some(t))
 }
 
+/// Who set the time limit of a command: the text of a timeout says what the model can do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LimitedBy {
+    /// The model's own `timeout`.
+    Model,
+    /// The default of the tool: the model gave no `timeout`.
+    Default,
+    /// The permission layer ([`BashLimits`]): a larger `timeout` changes nothing.
+    Permission,
+}
+
+impl LimitedBy {
+    /// What comes after `Command timed out after N seconds`.
+    fn hint(self) -> &'static str {
+        match self {
+            Self::Model => "",
+            Self::Default => DEFAULT_TIMEOUT_HINT,
+            Self::Permission => PERMISSION_TIMEOUT_HINT,
+        }
+    }
+}
+
+const DEFAULT_TIMEOUT_HINT: &str = " (the default limit; no timeout was given). The command was stopped. If it needs more time, run it again with a larger `timeout`, or in the background with its output in a file (`command > out.log 2>&1 &`). If it should have been quick, find out why it hangs before you run it again.";
+const PERMISSION_TIMEOUT_HINT: &str = " (the limit of the permission mode; a larger `timeout` does not change it). The command was stopped. If it needs more time, run it in the background with its output in a file (`command > out.log 2>&1 &`).";
+
+/// The time limit of a call and who set it (`_call_timeout` of `bash.py`).
+fn call_timeout(
+    model: Option<f64>,
+    permission: Option<f64>,
+    default: Option<f64>,
+) -> Option<(f64, LimitedBy)> {
+    match (model, permission) {
+        (Some(model), Some(limit)) if model <= limit => Some((model, LimitedBy::Model)),
+        (_, Some(limit)) => Some((limit, LimitedBy::Permission)),
+        (Some(model), None) => Some((model, LimitedBy::Model)),
+        (None, None) => default.map(|default| (default, LimitedBy::Default)),
+    }
+}
+
+/// The description of the `timeout` parameter, with the default of this tool.
+fn timeout_description(default: Option<f64>) -> String {
+    match default {
+        Some(seconds) => format!(
+            "Timeout in seconds (default {}). Give a larger one for a long build, test or install",
+            format_seconds(seconds)
+        ),
+        None => "Timeout in seconds (optional, no default timeout)".into(),
+    }
+}
+
 type Shared = Arc<Mutex<OutputAccumulator>>;
 type Flag = Arc<std::sync::atomic::AtomicBool>;
 
@@ -586,7 +646,7 @@ impl AgentTool for BashTool {
             "type": "object",
             "properties": {
                 "command": {"type": "string", "description": "Bash command to execute"},
-                "timeout": {"type": "number", "description": "Timeout in seconds (optional, no default timeout)"}
+                "timeout": {"type": "number", "description": timeout_description(self.default_timeout_seconds)}
             },
             "required": ["command"]
         })
@@ -608,13 +668,14 @@ impl AgentTool for BashTool {
             terminate: None,
             event_details: None,
         });
-        let mut timeout = resolve_timeout(args.get("timeout").and_then(Value::as_f64))?;
+        let timeout = resolve_timeout(args.get("timeout").and_then(Value::as_f64))?;
         let limits = self.limits_for_call.as_ref().and_then(|limits| limits(id));
         let max_output = limits.and_then(|limits| limits.max_output_bytes);
-        if let Some(limit) = limits.and_then(|limits| limits.timeout_seconds) {
-            let limit = resolve_timeout(Some(limit))?.expect("a limit was given");
-            timeout = Some(timeout.map_or(limit, |t| t.min(limit)));
-        }
+        let timeout = call_timeout(
+            timeout,
+            resolve_timeout(limits.and_then(|limits| limits.timeout_seconds))?,
+            resolve_timeout(self.default_timeout_seconds)?,
+        );
         if signal.is_cancelled() {
             return Err("Command aborted".into());
         }
@@ -630,7 +691,7 @@ impl BashTool {
         &self,
         shell: &ShellConfig,
         command: String,
-        timeout: Option<f64>,
+        timeout: Option<(f64, LimitedBy)>,
         max_output: Option<usize>,
         signal: CancellationToken,
         on_update: UpdateSink,
@@ -725,7 +786,7 @@ impl BashTool {
             });
         };
 
-        let deadline = timeout.map(|t| Instant::now() + Duration::from_secs_f64(t));
+        let deadline = timeout.map(|(t, _)| Instant::now() + Duration::from_secs_f64(t));
         let over_limit = || {
             max_output.is_some_and(|limit| output.lock_ignore_poison().total_raw_bytes() > limit)
         };
@@ -800,11 +861,13 @@ impl BashTool {
             }
             Ending::TimedOut => {
                 let (text, _) = format_output(&snapshot, last_line, "");
+                let (seconds, by) = timeout.unwrap_or((0.0, LimitedBy::Model));
                 Err(append_status(
                     &text,
                     &format!(
-                        "Command timed out after {} seconds",
-                        format_seconds(timeout.unwrap_or_default())
+                        "Command timed out after {} seconds{}",
+                        format_seconds(seconds),
+                        by.hint()
                     ),
                 ))
             }
@@ -855,6 +918,7 @@ mod tests {
             shell_path: None,
             limits_for_call: None,
             session_env: None,
+            default_timeout_seconds: None,
         }
     }
 
@@ -931,7 +995,10 @@ mod tests {
             )
             .await
             .unwrap_err();
-        assert_eq!(e, "Command timed out after 0.3 seconds");
+        assert!(
+            e.starts_with("Command timed out after 0.3 seconds (the limit of the permission mode"),
+            "{e}"
+        );
         let e = t
             .execute(
                 "2",
@@ -969,6 +1036,29 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(r.content[0].as_text().map(str::len), Some(5000));
+    }
+
+    /// What the text of a timeout proposes works: a command in the background with its output
+    /// in a file ends the call at once and runs on past the default limit.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_background_command_outlives_the_default() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut t = tool(dir.path());
+        t.default_timeout_seconds = Some(0.5);
+        let command = "(sleep 1; echo finished) > out.log 2>&1 &";
+        let args = json!({"command": command});
+        t.execute("1", args, CancellationToken::new(), noop())
+            .await
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while std::fs::read_to_string(dir.path().join("out.log")).unwrap() != "finished\n" {
+            assert!(
+                Instant::now() < deadline,
+                "the background command was stopped"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
     }
 
     // The shell tests need a POSIX shell and process groups (as the Python suite does).
@@ -1161,6 +1251,7 @@ mod tests {
             shell_path: None,
             limits_for_call: None,
             session_env: None,
+            default_timeout_seconds: None,
         };
         let e = t
             .execute(

@@ -120,6 +120,8 @@ pub async fn run_post_edit_checks(
         shell_path: None,
         limits_for_call: None,
         session_env,
+        // Each check has a `timeout` of its own.
+        default_timeout_seconds: None,
     };
     let quiet: UpdateSink = Arc::new(|_| {});
     let mut failures = Vec::new();
