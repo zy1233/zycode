@@ -56,10 +56,10 @@ A check of the chain with one attempt for each task. It does not compare the pro
 
 | Program | Counted | Passed | Requests | Input | Cached | Output | Requests without a token count | Own input count | Cost, $ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| old | 11 | 10 | 224 | 6,113,575 | 96% | 189,429 | 0 | 6,113,575 | 0.0957 |
-| new | 11 | 9 | 163 | 4,377,469 | 95% | 139,102 | 0 | 4,377,469 | 0.0714 |
+| old | 12 | 11 | 246 | 6,419,105 | 96% | 288,121 | 0 | 6,419,105 | 0.1325 |
+| new | 12 | 10 | 186 | 4,650,315 | 95% | 189,480 | 0 | 4,650,315 | 0.0910 |
 
-Spent in all: $0.1749 of $1, with the checks and the runs that do not count.
+Spent in all: $0.2314 of $1, with the checks and the runs that do not count.
 
 | Task | Program | Counted | Pass | Requests | Failed | Input | Output | Cost, $ | Time, s | Note |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -85,6 +85,8 @@ Spent in all: $0.1749 of $1, with the checks and the runs that do not count.
 | large-scale-text-editing | new | yes | False | 14 | 0 | 162,121 | 41,692 | 0.0164 | 1200.0 | AgentTimeoutError |
 | log-summary-date-ranges | old | yes | True | 9 | 0 | 60,548 | 3,277 | 0.0017 | 16.4 |  |
 | log-summary-date-ranges | new | yes | True | 7 | 0 | 65,460 | 3,186 | 0.0020 | 13.0 |  |
+| model-extraction-relu-logits | old | yes | True | 22 | 0 | 305,530 | 98,692 | 0.0368 | 359.0 |  |
+| model-extraction-relu-logits | new | yes | True | 23 | 0 | 272,846 | 50,378 | 0.0197 | 203.4 |  |
 
 To look at, before a pass counts (a mark is no verdict):
 

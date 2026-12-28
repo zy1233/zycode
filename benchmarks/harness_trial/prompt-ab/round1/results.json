@@ -770,7 +770,69 @@
    "tool_calls": 6,
    "signs": [],
    "whole_seconds": 35.0
+  },
+  {
+   "run": "model-extraction-relu-logits--old--20261228-091750",
+   "task": "model-extraction-relu-logits",
+   "program": "old",
+   "version": "old",
+   "counted": true,
+   "passed": true,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 359.0,
+   "setup_seconds": 0.7,
+   "requests": 22,
+   "tries": 22,
+   "input": 305530,
+   "cached": 281336,
+   "output": 98692,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.036798,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 305530,
+    "cached": 281336,
+    "output": 98692
+   },
+   "tool_calls": 21,
+   "signs": [],
+   "whole_seconds": 431.5
+  },
+  {
+   "run": "model-extraction-relu-logits--new--20261228-092502",
+   "task": "model-extraction-relu-logits",
+   "program": "new",
+   "version": "new",
+   "counted": true,
+   "passed": true,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 203.4,
+   "setup_seconds": 0.7,
+   "requests": 23,
+   "tries": 23,
+   "input": 272846,
+   "cached": 250732,
+   "output": 50378,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.019682,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 272846,
+    "cached": 250732,
+    "output": 50378
+   },
+   "tool_calls": 20,
+   "signs": [],
+   "whole_seconds": 237.7
   }
  ],
- "spent": 0.174941
+ "spent": 0.231422
 }
