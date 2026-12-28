@@ -56,10 +56,10 @@ A check of the chain with one attempt for each task. It does not compare the pro
 
 | Program | Counted | Passed | Requests | Input | Cached | Output | Requests without a token count | Own input count | Cost, $ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| old | 7 | 6 | 152 | 5,373,006 | 96% | 128,357 | 0 | 5,373,006 | 0.0699 |
-| new | 7 | 6 | 117 | 3,993,964 | 96% | 77,038 | 0 | 3,993,964 | 0.0455 |
+| old | 8 | 7 | 164 | 5,457,838 | 96% | 132,138 | 0 | 5,457,838 | 0.0720 |
+| new | 8 | 7 | 129 | 4,070,978 | 96% | 81,250 | 0 | 4,070,978 | 0.0478 |
 
-Spent in all: $0.1162 of $1, with the checks and the runs that do not count.
+Spent in all: $0.1205 of $1, with the checks and the runs that do not count.
 
 | Task | Program | Counted | Pass | Requests | Failed | Input | Output | Cost, $ | Time, s | Note |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -77,6 +77,8 @@ Spent in all: $0.1162 of $1, with the checks and the runs that do not count.
 | fix-code-vulnerability | new | yes | True | 16 | 0 | 180,616 | 6,219 | 0.0036 | 35.7 |  |
 | fix-git | old | yes | True | 8 | 0 | 48,872 | 2,483 | 0.0014 | 19.0 |  |
 | fix-git | new | yes | True | 8 | 0 | 53,175 | 2,779 | 0.0016 | 16.0 |  |
+| hf-model-inference | old | yes | True | 12 | 0 | 84,832 | 3,781 | 0.0021 | 81.7 |  |
+| hf-model-inference | new | yes | True | 12 | 0 | 77,014 | 4,212 | 0.0023 | 36.6 |  |
 
 To look at, before a pass counts (a mark is no verdict):
 
