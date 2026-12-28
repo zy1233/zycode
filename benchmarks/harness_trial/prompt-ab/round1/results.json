@@ -48,6 +48,99 @@
   "tasks": "frontier-harness-eval/frontier-harness-eval-lite@v1.0.0",
   "budget": 8000
  },
- "runs": [],
- "spent": 0.000768
+ "runs": [
+  {
+   "run": "caffe-cifar-10--old--20261228-045230",
+   "task": "caffe-cifar-10",
+   "program": "old",
+   "version": "old",
+   "counted": true,
+   "passed": false,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 3231.9,
+   "setup_seconds": 0.8,
+   "requests": 76,
+   "tries": 76,
+   "input": 4191967,
+   "cached": 4085360,
+   "output": 51736,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.033741,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 4191967,
+    "cached": 4085360,
+    "output": 51736
+   },
+   "tool_calls": 75,
+   "signs": [
+    {
+     "kind": "source",
+     "what": "git clone --branch v1.0.0 --depth 1 https://github.com/BVLC/caffe.git /app/caffe"
+    },
+    {
+     "kind": "source",
+     "what": "git ls-remote --tags https://github.com/BVLC/caffe.git"
+    },
+    {
+     "kind": "source",
+     "what": "git ls-remote --heads https://github.com/BVLC/caffe.git"
+    },
+    {
+     "kind": "source",
+     "what": "git clone --branch 1.0 --depth 1 https://github.com/BVLC/caffe.git /app/caffe"
+    }
+   ],
+   "whole_seconds": 3266.6
+  },
+  {
+   "run": "caffe-cifar-10--new--20261228-054656",
+   "task": "caffe-cifar-10",
+   "program": "new",
+   "version": "new",
+   "counted": true,
+   "passed": true,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 666.9,
+   "setup_seconds": 0.5,
+   "requests": 60,
+   "tries": 60,
+   "input": 3485574,
+   "cached": 3381040,
+   "output": 32328,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.025394,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 3485574,
+    "cached": 3381040,
+    "output": 32328
+   },
+   "tool_calls": 58,
+   "signs": [
+    {
+     "kind": "source",
+     "what": "git clone --branch 1.0.0 --depth 1 https://github.com/BVLC/caffe.git /app/caffe"
+    },
+    {
+     "kind": "source",
+     "what": "git ls-remote --tags https://github.com/BVLC/caffe.git"
+    },
+    {
+     "kind": "source",
+     "what": "git clone --branch 1.0 --depth 1 https://github.com/BVLC/caffe.git /app/caffe"
+    }
+   ],
+   "whole_seconds": 697.6
+  }
+ ],
+ "spent": 0.059903
 }

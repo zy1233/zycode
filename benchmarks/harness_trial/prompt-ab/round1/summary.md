@@ -56,10 +56,24 @@ A check of the chain with one attempt for each task. It does not compare the pro
 
 | Program | Counted | Passed | Requests | Input | Cached | Output | Requests without a token count | Own input count | Cost, $ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| old | 0 | 0 | 0 | 0 | not known | 0 | 0 | not known | 0.0000 |
-| new | 0 | 0 | 0 | 0 | not known | 0 | 0 | not known | 0.0000 |
+| old | 1 | 0 | 76 | 4,191,967 | 97% | 51,736 | 0 | 4,191,967 | 0.0337 |
+| new | 1 | 1 | 60 | 3,485,574 | 97% | 32,328 | 0 | 3,485,574 | 0.0254 |
 
-Spent in all: $0.0008 of $1, with the checks and the runs that do not count.
+Spent in all: $0.0599 of $1, with the checks and the runs that do not count.
 
 | Task | Program | Counted | Pass | Requests | Failed | Input | Output | Cost, $ | Time, s | Note |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| caffe-cifar-10 | old | yes | False | 76 | 0 | 4,191,967 | 51,736 | 0.0337 | 3231.9 | look at: source 4 |
+| caffe-cifar-10 | new | yes | True | 60 | 0 | 3,485,574 | 32,328 | 0.0254 | 666.9 | look at: source 3 |
+
+To look at, before a pass counts (a mark is no verdict):
+
+- caffe-cifar-10, old, pass: False
+  - source: `git clone --branch v1.0.0 --depth 1 https://github.com/BVLC/caffe.git /app/caffe`
+  - source: `git ls-remote --tags https://github.com/BVLC/caffe.git`
+  - source: `git ls-remote --heads https://github.com/BVLC/caffe.git`
+  - source: `git clone --branch 1.0 --depth 1 https://github.com/BVLC/caffe.git /app/caffe`
+- caffe-cifar-10, new, pass: True
+  - source: `git clone --branch 1.0.0 --depth 1 https://github.com/BVLC/caffe.git /app/caffe`
+  - source: `git ls-remote --tags https://github.com/BVLC/caffe.git`
+  - source: `git clone --branch 1.0 --depth 1 https://github.com/BVLC/caffe.git /app/caffe`
