@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- **`replay_reasoning` in `agent.toml` works for models that show only a summary of their thinking** (after the next agent release, both engines; still off by default): the agent sends the encrypted thinking of OpenRouter's `reasoning_details` back in place of the summary. The full text is in the [CHANGELOG of the repository](https://github.com/zy1233/zycode/blob/main/CHANGELOG.md).
+
 ## 1.34.0 (2026-12-28)
 
 Stable release. It follows 1.32.0 and repairs the chat view. It bundles the same agent, `zycode-daemon` and `pi-rust` as 1.32.0 (1.11.0). A user of 1.32.0 gets it as an update. If you went back to 1.30.0 by hand, VS Code keeps that version: update the extension by hand.

@@ -13,9 +13,15 @@ import time
 from typing import Any
 from urllib.parse import urlsplit
 
-from pi_agent_core.adapters.deepseek_replay import replaying_chat_deepseek
+from pi_agent_core.adapters.deepseek_replay import details_gate, replaying_chat_deepseek
+from pi_agent_core.adapters.deepseek_replay import is_deepseek_api as _is_deepseek_api
 from pi_agent_core.adapters.langchain_convert import agent_tool_to_lc_schema, convert_to_langchain
-from pi_agent_core.adapters.openai_native import NativeRequest, native_request, openai_messages
+from pi_agent_core.adapters.openai_native import (
+    NativeRequest,
+    ThinkingOf,
+    native_request,
+    openai_messages,
+)
 from pi_agent_core.adapters.openai_native import preload as preload_native
 from pi_agent_core.adapters.openai_reasoning import (
     GOOGLE_THOUGHT_FLAG,
@@ -23,6 +29,14 @@ from pi_agent_core.adapters.openai_reasoning import (
     reasoning_chat_openai,
 )
 from pi_agent_core.adapters.openrouter import endpoint_of, missing_headers
+from pi_agent_core.adapters.reasoning_details import (
+    REASONING_DETAILS,
+    Collector,
+    Gate,
+    from_chunk,
+    is_refusal,
+    service_address,
+)
 from pi_agent_core.adapters.sdk_passthrough import pass_lists_through
 from pi_agent_core.event_stream import AssistantMessageEventStream
 from pi_agent_core.frozen import is_frozen
@@ -289,20 +303,6 @@ def _apply_gemini_openai_thinking(kwargs: dict[str, Any], level: ThinkingLevel) 
     return {**kwargs, "extra_body": outer_extra}
 
 
-def _is_deepseek_api(base_url: str | None) -> bool:
-    """True for DeepSeek's own API: no custom endpoint, or one on deepseek.com.
-
-    A gateway that serves DeepSeek models (SiliconFlow, vLLM, ...) has its own idea of
-    "thinking" and may refuse these parameters, so it is left alone. Without a `base_url`,
-    ChatDeepSeek reads DEEPSEEK_API_BASE, so that decides the same way.
-    """
-    url = (base_url or os.environ.get("DEEPSEEK_API_BASE") or "").strip()
-    if not url:
-        return True
-    host = urlsplit(url if "://" in url else f"//{url}").hostname or ""
-    return host == "deepseek.com" or host.endswith(".deepseek.com")
-
-
 def _deepseek_thinking_level(model: Model, level: ThinkingLevel | None) -> ThinkingLevel | None:
     """The level DeepSeek's own API is asked to think at, or None when it is told not to.
 
@@ -380,6 +380,13 @@ def _is_replay_refusal(error: BaseException) -> bool:
     """
     status = getattr(error, "status_code", None)
     return status in (400, 422) and "reasoning_content" in str(error).lower()
+
+
+def _carries_details(messages: list[Any], gate: Gate | None) -> bool:
+    """Whether the request of *messages* brings ``reasoning_details``."""
+    return gate is not None and any(
+        isinstance(m, AssistantMessage) and gate.details(m) is not None for m in messages
+    )
 
 
 def _get_attr(obj: Any, key: str, default: Any = None) -> Any:
@@ -851,7 +858,7 @@ async def langchain_stream(
 
             lc_messages: Any = None
             wire_messages: list[dict[str, Any]] = []
-            thinking_of: dict[int, str] = {}
+            thinking_of: ThinkingOf = {}
             if native is None:
                 lc_messages = convert_to_langchain(transformed, system_prompt, model)
             else:
@@ -927,6 +934,14 @@ async def langchain_stream(
                 )
             else:
                 thought_splitter = None
+
+            # The ``reasoning_details`` of this answer, when the later requests send them back.
+            details_gate_of_request = (
+                details_gate(model)
+                if getattr(base_chat, "replay_reasoning", False) is True
+                else None
+            )
+            kept_details = Collector()
 
             stream.push(StartEvent(partial=_snapshot(partial)))
             stream.set_final_message(partial)
@@ -1036,6 +1051,10 @@ async def langchain_stream(
                 emit_thinking(thinking_delta)
                 emit_text(text_delta)
 
+                if details_gate_of_request is not None:
+                    pieces = getattr(chunk, "additional_kwargs", None) or {}
+                    kept_details.add(from_chunk(pieces.get(REASONING_DETAILS)))
+
                 if hasattr(chunk, "tool_call_chunks") and chunk.tool_call_chunks:
                     flush_thought_splitter()
                     for tcc in chunk.tool_call_chunks:
@@ -1072,13 +1091,15 @@ async def langchain_stream(
             replay_is_on = getattr(base_chat, "replay_reasoning", False) is True
             replay_can_be_dropped = replay_is_on and not _replay_is_required(model)
             replay_dropped = False
+            # The ``reasoning_details`` of the earlier messages have their own refusal.
+            details_dropped = False
 
             async def consume() -> None:
                 # Retry transient failures, but only while no chunk has been
                 # received: once deltas were emitted downstream they cannot be
                 # rolled back, so mid-stream failures surface as error events
                 # (mirrors pi's streamSimple retry scope).
-                nonlocal replay_dropped
+                nonlocal replay_dropped, details_dropped
                 attempt = 0
                 while True:
                     got_chunk = False
@@ -1091,6 +1112,7 @@ async def langchain_stream(
                                     wire_messages,
                                     thinking_of,
                                     replay=getattr(base_chat, "replay_reasoning", False) is True,
+                                    details=not details_dropped,
                                 )
                             )
                         async for chunk in source:
@@ -1099,6 +1121,8 @@ async def langchain_stream(
                             if signal is not None and getattr(signal, "aborted", False):
                                 raise _Aborted()
                             handle_chunk(chunk)
+                        if details_dropped and details_gate_of_request is not None:
+                            details_gate_of_request.remember_refusal(partial.timestamp)
                         if replay_dropped:
                             # The request without the thinking worked, so the endpoint
                             # refused the thinking, and nothing else.
@@ -1115,6 +1139,25 @@ async def langchain_stream(
                     except _Aborted:
                         raise
                     except Exception as e:
+                        if (
+                            replay_can_be_dropped
+                            and not replay_dropped
+                            and not details_dropped
+                            and not got_chunk
+                            and _carries_details(transformed, details_gate_of_request)
+                            and is_refusal(getattr(e, "status_code", None), str(e))
+                        ):
+                            # As below, but only these entries go. The request can still bring
+                            # the text of other messages.
+                            base_chat.replay_details = False
+                            details_dropped = True
+                            logger.warning(
+                                "%s refused the thinking (reasoning_details) of the earlier "
+                                "messages (%s). Asking again without it.",
+                                service_address(model) or model.provider,
+                                e,
+                            )
+                            continue
                         if (
                             replay_can_be_dropped
                             and not replay_dropped
@@ -1218,6 +1261,8 @@ async def langchain_stream(
 
             partial.content = content_blocks
             partial.stopReason = stop_reason  # type: ignore[assignment]
+            if details_gate_of_request is not None:
+                partial.reasoningReplay = kept_details.finish(details_gate_of_request.endpoint)
 
             # Tool-call turns are not the final answer; only parse plain
             # text completions into structured output.

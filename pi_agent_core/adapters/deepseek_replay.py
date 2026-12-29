@@ -24,12 +24,60 @@ gateway has the same shape: the OpenAI-format chat class of ``provider = "openai
 from __future__ import annotations
 
 import functools
+import os
 from collections.abc import Iterable, Sequence
 from typing import Any
+from urllib.parse import urlsplit
 
 from langchain_core.messages import BaseMessage
 
+from pi_agent_core.adapters.reasoning_details import REASONING_DETAILS, Gate, to_text
+from pi_agent_core.messages import AssistantMessage
+from pi_agent_core.types import Model
+
 REASONING_CONTENT = "reasoning_content"
+
+
+def is_deepseek_api(base_url: str | None) -> bool:
+    """True for DeepSeek's own API: no custom endpoint, or one on deepseek.com.
+
+    A gateway that serves DeepSeek models (SiliconFlow, vLLM, ...) has its own idea of
+    "thinking" and may refuse these parameters, so it is left alone. Without a `base_url`,
+    ChatDeepSeek reads DEEPSEEK_API_BASE, so that decides the same way.
+    """
+    url = (base_url or os.environ.get("DEEPSEEK_API_BASE") or "").strip()
+    if not url:
+        return True
+    host = urlsplit(url if "://" in url else f"//{url}").hostname or ""
+    return host == "deepseek.com" or host.endswith(".deepseek.com")
+
+
+def _is_official(model: Model) -> bool:
+    return model.provider.lower() == "deepseek" and is_deepseek_api(model.base_url)
+
+
+def details_gate(model: Model) -> Gate | None:
+    """The gate for the ``reasoning_details`` of a request that sends the thinking back.
+
+    DeepSeek's own API has no such field.
+    """
+    return None if _is_official(model) else Gate.of(model)
+
+
+def replayed_thinking(
+    message: AssistantMessage, model: Model, gate: Gate | None
+) -> str | list[dict[str, Any]]:
+    """What *message* sends back to *model*: its ``reasoning_details`` (a list), or its text.
+
+    The text of a message with ``reasoning_details`` is a summary, or another model's. So when
+    these cannot go, it sends an empty text. Only DeepSeek's own API must have what there is.
+    """
+    details = gate.details(message) if gate is not None else None
+    if details is not None:
+        return details
+    if message.reasoningReplay and not _is_official(model):
+        return ""
+    return reasoning_text(message.content)
 
 
 def reasoning_text(blocks: Iterable[Any]) -> str:
@@ -46,21 +94,30 @@ def reasoning_text(blocks: Iterable[Any]) -> str:
     )
 
 
-def apply_reasoning_replay(messages: Sequence[BaseMessage], wire: list[dict[str, Any]]) -> bool:
+def apply_reasoning_replay(
+    messages: Sequence[BaseMessage], wire: list[dict[str, Any]], *, details: bool = True
+) -> bool:
     """Put each assistant message's thinking into the request's messages, in place.
 
     *messages* are the LangChain messages the request was built from and *wire* is what
     LangChain made of them, one entry each. If they do not line up (a LangChain release that
     drops or merges messages) nothing is touched and the answer is False: a request without the
     field is the old, known behaviour, a misplaced one would be worse.
+
+    A message that has ``reasoning_details`` (``convert_to_langchain`` puts them there) sends
+    these in place of the text. With *details* off it sends neither.
     """
     if len(messages) != len(wire):
         return False
     for message, entry in zip(messages, wire, strict=True):
         if entry.get("role") != "assistant":
             continue
-        kept = message.additional_kwargs.get(REASONING_CONTENT)
-        entry[REASONING_CONTENT] = kept if isinstance(kept, str) else ""
+        entries = message.additional_kwargs.get(REASONING_DETAILS)
+        if details and entries:
+            entry[REASONING_DETAILS] = entries
+        else:
+            kept = message.additional_kwargs.get(REASONING_CONTENT)
+            entry[REASONING_CONTENT] = kept if isinstance(kept, str) else ""
         if entry.get("tool_calls") and entry.get("content") is None:
             entry["content"] = ""
     return True
@@ -83,6 +140,18 @@ def flatten_assistant_content(wire: list[dict[str, Any]]) -> None:
             )
 
 
+def keep_streamed_details(chunk: Any, generation_chunk: Any) -> None:
+    """Copy the ``reasoning_details`` of one streamed *chunk* into *generation_chunk*, in place."""
+    message = getattr(generation_chunk, "message", None)
+    choices = chunk.get("choices") if isinstance(chunk, dict) else None
+    if message is None or not isinstance(choices, list) or not choices:
+        return
+    delta = choices[0].get("delta") if isinstance(choices[0], dict) else None
+    pieces = delta.get(REASONING_DETAILS) if isinstance(delta, dict) else None
+    if pieces:
+        message.additional_kwargs[REASONING_DETAILS] = to_text(pieces)
+
+
 @functools.cache
 def replaying_chat_deepseek() -> type:
     """``ChatDeepSeek`` that sends ``reasoning_content`` back while ``replay_reasoning`` is on.
@@ -93,6 +162,14 @@ def replaying_chat_deepseek() -> type:
 
     class ReplayingChatDeepSeek(ChatDeepSeek):
         replay_reasoning: bool = False
+        # Off after the gateway refused the ``reasoning_details`` of this request.
+        replay_details: bool = True
+
+        def _convert_chunk_to_generation_chunk(self, chunk: Any, *args: Any, **kwargs: Any) -> Any:
+            generation_chunk = super()._convert_chunk_to_generation_chunk(chunk, *args, **kwargs)
+            if self.replay_reasoning:
+                keep_streamed_details(chunk, generation_chunk)
+            return generation_chunk
 
         def _get_request_payload(
             self, input_: Any, *, stop: list[str] | None = None, **kwargs: Any
@@ -100,7 +177,7 @@ def replaying_chat_deepseek() -> type:
             payload = super()._get_request_payload(input_, stop=stop, **kwargs)
             if self.replay_reasoning and isinstance(payload.get("messages"), list):
                 sent = self._convert_input(input_).to_messages()
-                apply_reasoning_replay(sent, payload["messages"])
+                apply_reasoning_replay(sent, payload["messages"], details=self.replay_details)
             return payload
 
     return ReplayingChatDeepSeek
