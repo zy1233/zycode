@@ -100,6 +100,15 @@ def _untruncated(
     )
 
 
+def _limit_passed(total_lines: int, max_lines: int) -> TruncatedBy:
+    """The limit that a cut names when no line passed the byte limit.
+
+    With all lines kept, only the last newline is over a limit, and that is the byte limit
+    (pi ``packages/durable``).
+    """
+    return "lines" if total_lines > max_lines else "bytes"
+
+
 def truncate_head(
     content: str,
     *,
@@ -135,7 +144,7 @@ def truncate_head(
 
     out: list[str] = []
     out_bytes = 0
-    truncated_by: TruncatedBy = "lines"
+    truncated_by = _limit_passed(total_lines, max_lines)
     for i, line in enumerate(lines[:max_lines]):
         line_bytes = _byte_len(line) + (1 if i > 0 else 0)  # +1 for the joining newline
         if out_bytes + line_bytes > max_bytes:
@@ -180,7 +189,7 @@ def truncate_tail(
 
     out: list[str] = []  # collected end-first, reversed at the end
     out_bytes = 0
-    truncated_by: TruncatedBy = "lines"
+    truncated_by = _limit_passed(total_lines, max_lines)
     last_line_partial = False
     for line in reversed(lines):
         if len(out) >= max_lines:

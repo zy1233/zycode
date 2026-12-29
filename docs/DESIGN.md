@@ -269,7 +269,7 @@ Anthropic 原生 image blocks；其他 provider 回退为 user-message 注入；
 
 ### 7.2 公共设施
 
-- **`truncate.py`**：`truncate_head`/`truncate_tail`/`truncate_line` + `TruncationResult`，数值与 pi 逐项相同
+- **`truncate.py`**：`truncate_head`/`truncate_tail`/`truncate_line` + `TruncationResult`，数值与 pi 逐项相同；一处例外：只有末尾换行符超出字节上限时，`truncatedBy` 是 `bytes`，与 pi 较新的 `packages/durable` 相同，旧的 `truncateHead` 写 `lines`
 - **`mutation_queue.py`**：按 `realpath` 归一的 `asyncio.Lock` 注册表，write/edit 同文件互斥
 - **`path_utils.py`**：`resolve_to_cwd`、glob→regex 翻译、图片魔数嗅探（stdlib 实现，不依赖 Pillow）
 

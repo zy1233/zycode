@@ -34,7 +34,10 @@ impl SseDecoder {
         if !self.buffer.is_empty() {
             let rest = std::mem::take(&mut self.buffer);
             let _ = self.feed(&rest);
-            let _ = self.feed(b"\n");
+            // With "\r" left, this line end makes the blank line, and `feed` gives the event.
+            if let Some(event) = self.feed(b"\n").pop() {
+                return Some(event);
+            }
         }
         if self.data.is_empty() {
             None
@@ -58,5 +61,19 @@ mod tests {
         );
         assert_eq!(d.feed(b": comment\n\ndata: x"), Vec::<String>::new());
         assert_eq!(d.finish().as_deref(), Some("x"));
+    }
+
+    /// The stream can end at each byte after the text of the `data:` line. The end inside the
+    /// CR LF of the blank line is the one where the last line end completes the event.
+    #[test]
+    fn an_event_is_kept_wherever_the_stream_ends() {
+        let whole = "data: x\r\n\r\n";
+        for end in "data: x".len()..=whole.len() {
+            let mut d = SseDecoder::default();
+            let mut events = d.feed(&whole.as_bytes()[..end]);
+            events.extend(d.finish());
+            assert_eq!(events, ["x"], "the stream ended after {:?}", &whole[..end]);
+            assert_eq!(d.finish(), None);
+        }
     }
 }
