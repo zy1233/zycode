@@ -238,6 +238,41 @@ def test_the_sum_cannot_pass_the_limit(start: Start):
     assert "limit of $0.5" in again.stopped
 
 
+def picture(characters: int) -> dict[str, Any]:
+    url = "data:image/jpeg;base64," + "A" * characters
+    return {"type": "image_url", "image_url": {"url": url}}
+
+
+def test_the_text_of_a_picture_is_not_counted_as_tokens(start: Start):
+    """replay-ab-2, 2026-12-29: 10 million characters of pictures, some 75,000 tokens, were held
+    as 5 million tokens. That stopped the test with $0.22 of $0.6 spent."""
+    limits = {"max_cost": 0.6, "price": (0.07, 0.35), "spent": 0.2234}
+    proxy, provider, send = start([(200, {"usage": {**USAGE, "cost": 0.005}})], **limits)
+    pictures = [picture(2_000_000) for _ in range(5)]
+    status = send(messages=[{"role": "user", "content": pictures}])[0]
+    assert (status, proxy.stopped, len(provider.seen)) == (200, None, 1)
+
+
+def test_a_picture_holds_a_fixed_cost_and_the_text_beside_it_still_counts(mod, start: Start):
+    """The limit stays safe: a picture is never free, and long text is held as before."""
+    proxy, _, _ = start([], **{**PRICED, "max_output": 0})
+    words = {"type": "text", "text": "x" * 1_000}
+
+    def held(*content: dict[str, Any]) -> float:
+        body = {"messages": [{"role": "tool", "content": list(content)}]}
+        size = len(json.dumps(body))
+        return proxy.highest({"characters": size, **mod.pictures(body)}) * 1e6
+
+    plain = held(words)
+    assert plain >= 500  # one token for two characters
+    one, two = held(words, picture(400_000)), held(words, picture(400_000), picture(90))
+    assert one - plain == pytest.approx(mod.PICTURE_TOKENS, abs=50)
+    assert two - plain == pytest.approx(2 * mod.PICTURE_TOKENS, abs=100)
+    # A data address that is only written in a text is text.
+    said = {"type": "text", "text": picture(400_000)["image_url"]["url"]}
+    assert held(said) >= 200_000
+
+
 @pytest.mark.parametrize(("cost", "fits"), [(0.05, True), (0.45, False)])
 def test_an_open_request_holds_its_highest_cost(start: Start, monkeypatch, cost, fits):
     proxy, _, _ = start([], **PRICED)
