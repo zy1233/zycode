@@ -34,21 +34,21 @@ A check of the chain with one attempt for each task. It does not compare the pro
    6004
   ],
   "seconds": [
-   1.5,
-   1.1
+   0.9,
+   1.2
   ],
   "provider": "Meta"
  },
  "thinking_check": {
-  "thinking": 4202,
+  "thinking": 7077,
   "entries": [
    "reasoning.summary",
    "reasoning.encrypted"
   ],
-  "encrypted": 21978,
-  "input_without": 595,
-  "input_with": 4803,
-  "arrived": 1.0014278914802475
+  "encrypted": 43823,
+  "input_without": 619,
+  "input_with": 7702,
+  "arrived": 1.0008478168715558
  },
  "model": "meta/muse-ember-1.1",
  "effort": "max",
@@ -67,10 +67,10 @@ A check of the chain with one attempt for each task. It does not compare the pro
 
 | Program | Counted | Passed | Requests | Input | Cached | Output | Requests without a token count | Own input count | Cost, $ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| off | 7 | 5 | 198 | 6,821,022 | 95% | 216,389 | 0 | 6,649,952 | 0.1119 |
-| on | 6 | 6 | 167 | 5,878,233 | 95% | 165,825 | 0 | 5,878,233 | 0.0912 |
+| off | 10 | 8 | 251 | 7,463,927 | 95% | 314,752 | 0 | 7,292,857 | 0.1514 |
+| on | 10 | 10 | 337 | 16,983,400 | 96% | 386,133 | 0 | 16,983,400 | 0.2141 |
 
-Spent in all: $0.2234 of $0.6, with the checks and the runs that do not count.
+Spent in all: $0.3928 of $0.6, with the checks and the runs that do not count.
 
 | Task | Program | Counted | Pass | Requests | Failed | Input | Output | Cost, $ | Time, s | Note |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -88,6 +88,13 @@ Spent in all: $0.2234 of $0.6, with the checks and the runs that do not count.
 | tune-mjcf | on | yes | True | 45 | 0 | 2,888,542 | 45,185 | 0.0309 | 691.2 | look at: web 2, source 5 |
 | video-processing | off | yes | True | 56 | 0 | 2,757,046 | 46,999 | 0.0275 | 472.6 |  |
 | video-processing | on | no | False | 28 | 3 | 861,365 | 15,216 | 0.0118 | 121.5 | NonZeroAgentExitCodeError; the next request could pass the limit of $0.6, $0.2234 is spent |
+| video-processing | on | yes | True | 46 | 0 | 2,546,799 | 40,998 | 0.0261 | 408.8 |  |
+| model-extraction-relu-logits | off | yes | True | 14 | 0 | 95,307 | 50,714 | 0.0185 | 197.8 |  |
+| model-extraction-relu-logits | on | yes | True | 64 | 0 | 7,106,416 | 138,875 | 0.0744 | 825.7 |  |
+| portfolio-optimization | off | yes | True | 16 | 0 | 186,242 | 36,380 | 0.0143 | 224.3 |  |
+| portfolio-optimization | on | yes | True | 29 | 0 | 794,234 | 31,190 | 0.0152 | 198.1 |  |
+| sqlite-with-gcov | off | yes | True | 23 | 0 | 361,356 | 11,269 | 0.0067 | 192.4 |  |
+| sqlite-with-gcov | on | yes | True | 31 | 0 | 657,718 | 9,245 | 0.0071 | 97.7 |  |
 
 To look at, before a pass counts (a mark is no verdict):
 
