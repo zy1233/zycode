@@ -278,7 +278,11 @@ fn parse_model_id(model_id: &str, parent: &Model) -> Model {
     } else {
         None
     };
-    model.replay_reasoning = same_model && parent.replay_reasoning;
+    model.replay_reasoning = if same_model {
+        parent.replay_reasoning
+    } else {
+        None
+    };
     model
 }
 
@@ -1079,16 +1083,16 @@ mod tests {
         parent.base_url = Some("https://gw".into());
         parent.reasoning = true;
         parent.supports_images = false;
-        parent.replay_reasoning = true;
+        parent.replay_reasoning = Some(true);
         let model = parse_model_id("anthropic/claude-opus-4-20250514", &parent);
         assert_eq!(model.provider, "anthropic");
         assert_eq!(model.model_id, "claude-opus-4-20250514");
         assert_eq!(model.base_url.as_deref(), Some("https://gw"));
         assert!(!model.reasoning);
         assert!(model.supports_images);
-        assert!(!model.replay_reasoning);
+        assert_eq!(model.replay_reasoning, None, "the endpoint decides");
         let same = parse_model_id("claude-x", &parent);
-        assert!(same.replay_reasoning);
+        assert_eq!(same.replay_reasoning, Some(true));
     }
 
     #[test]

@@ -15,7 +15,8 @@ string ``content`` rather than ``null``, as DeepSeek's own samples send it.
 Only the request to DeepSeek's own API while thinking is on is changed by default
 (``resolve_chat_model`` decides). A gateway that serves DeepSeek models has its own idea of both
 and may refuse the field, so it gets the thinking only when the user asks
-(``Model.replay_reasoning``, ``replay_reasoning`` in ``agent.toml``). The request to such a
+(``Model.replay_reasoning``, ``replay_reasoning`` in ``agent.toml``; OpenRouter gets its own
+``reasoning_details`` back without that). The request to such a
 gateway has the same shape: the OpenAI-format chat class of ``provider = "openai"`` uses
 ``apply_reasoning_replay`` and ``flatten_assistant_content`` too (``openai_reasoning``), and
 ``langchain_stream`` asks again without the thinking when the gateway refuses it.
@@ -31,7 +32,12 @@ from urllib.parse import urlsplit
 
 from langchain_core.messages import BaseMessage
 
-from pi_agent_core.adapters.reasoning_details import REASONING_DETAILS, Gate, to_text
+from pi_agent_core.adapters.reasoning_details import (
+    REASONING_DETAILS,
+    Gate,
+    details_by_default,
+    to_text,
+)
 from pi_agent_core.messages import AssistantMessage
 from pi_agent_core.types import Model
 
@@ -59,9 +65,11 @@ def _is_official(model: Model) -> bool:
 def details_gate(model: Model) -> Gate | None:
     """The gate for the ``reasoning_details`` of a request that sends the thinking back.
 
-    DeepSeek's own API has no such field.
+    None for a model that sends none, and for DeepSeek's own API, which has no such field.
     """
-    return None if _is_official(model) else Gate.of(model)
+    if _is_official(model) or not (model.replay_reasoning or details_by_default(model)):
+        return None
+    return Gate.of(model)
 
 
 def replayed_thinking(
@@ -95,7 +103,11 @@ def reasoning_text(blocks: Iterable[Any]) -> str:
 
 
 def apply_reasoning_replay(
-    messages: Sequence[BaseMessage], wire: list[dict[str, Any]], *, details: bool = True
+    messages: Sequence[BaseMessage],
+    wire: list[dict[str, Any]],
+    *,
+    details: bool = True,
+    text: bool = True,
 ) -> bool:
     """Put each assistant message's thinking into the request's messages, in place.
 
@@ -105,7 +117,8 @@ def apply_reasoning_replay(
     field is the old, known behaviour, a misplaced one would be worse.
 
     A message that has ``reasoning_details`` (``convert_to_langchain`` puts them there) sends
-    these in place of the text. With *details* off it sends neither.
+    these in place of the text. With *details* off it sends neither. With *text* off, only the
+    messages with ``reasoning_details`` change.
     """
     if len(messages) != len(wire):
         return False
@@ -115,6 +128,8 @@ def apply_reasoning_replay(
         entries = message.additional_kwargs.get(REASONING_DETAILS)
         if details and entries:
             entry[REASONING_DETAILS] = entries
+        elif not text:
+            continue
         else:
             kept = message.additional_kwargs.get(REASONING_CONTENT)
             entry[REASONING_CONTENT] = kept if isinstance(kept, str) else ""
@@ -162,12 +177,15 @@ def replaying_chat_deepseek() -> type:
 
     class ReplayingChatDeepSeek(ChatDeepSeek):
         replay_reasoning: bool = False
+        # Whether the answer keeps its ``reasoning_details`` and the request carries those of
+        # the earlier messages.
+        keep_details: bool = False
         # Off after the gateway refused the ``reasoning_details`` of this request.
         replay_details: bool = True
 
         def _convert_chunk_to_generation_chunk(self, chunk: Any, *args: Any, **kwargs: Any) -> Any:
             generation_chunk = super()._convert_chunk_to_generation_chunk(chunk, *args, **kwargs)
-            if self.replay_reasoning:
+            if self.keep_details:
                 keep_streamed_details(chunk, generation_chunk)
             return generation_chunk
 
@@ -175,9 +193,16 @@ def replaying_chat_deepseek() -> type:
             self, input_: Any, *, stop: list[str] | None = None, **kwargs: Any
         ) -> dict:
             payload = super()._get_request_payload(input_, stop=stop, **kwargs)
-            if self.replay_reasoning and isinstance(payload.get("messages"), list):
+            if (self.replay_reasoning or self.keep_details) and isinstance(
+                payload.get("messages"), list
+            ):
                 sent = self._convert_input(input_).to_messages()
-                apply_reasoning_replay(sent, payload["messages"], details=self.replay_details)
+                apply_reasoning_replay(
+                    sent,
+                    payload["messages"],
+                    details=self.keep_details and self.replay_details,
+                    text=self.replay_reasoning,
+                )
             return payload
 
     return ReplayingChatDeepSeek

@@ -908,10 +908,10 @@ class TestHarnessSubagentExecutor:
             assert _parse_model_id(same_spec, parent).replay_reasoning is True
 
         for other_spec in ("gpt-4o", "openai/gpt-4o", "anthropic/deepseek-flash"):
-            assert _parse_model_id(other_spec, parent).replay_reasoning is False
+            assert _parse_model_id(other_spec, parent).replay_reasoning is None
 
         plain = Model(provider="openai", model_id="deepseek-flash", base_url="https://gw/v1")
-        assert _parse_model_id("deepseek-flash", plain).replay_reasoning is False
+        assert _parse_model_id("deepseek-flash", plain).replay_reasoning is None
 
     def test_parse_model_id_preserves_stream_chunk_timeout_only_for_same_model(self) -> None:
         """The pause that a gateway makes belongs to one model entry, as the other two keys do."""

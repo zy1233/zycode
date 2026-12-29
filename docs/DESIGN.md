@@ -74,7 +74,7 @@ AgentMessage[] → transform_context() → convert_to_llm() → transform_messag
 | `pi_agent_core/queues.py` | steering / follow-up 消息队列 | — |
 | `pi_agent_core/adapters/langchain_stream.py` | `StreamFn`：LangChain `astream()` → pi 事件 | `packages/ai/src/stream.ts` |
 | `pi_agent_core/adapters/openai_native.py` | openai / deepseek 的请求不建 LangChain 消息：pi 消息 → OpenAI dict，SDK 的 chunk dict → delta。client、请求参数、超时、错误映射和 usage 仍用 LangChain 的 | `pi-ai` OpenAI Completions provider |
-| `pi_agent_core/adapters/reasoning_details.py` | OpenRouter 的 `reasoning_details`（可能是加密的思考）：流里合并、随消息保存、原样发回（`replay_reasoning` 打开时）；`pi-rust` 是 `reasoning_details.rs`，两边读同一份用例 | `openai-completions-reasoning.ts` |
+| `pi_agent_core/adapters/reasoning_details.py` | OpenRouter 的 `reasoning_details`（可能是加密的思考）：流里合并、随消息保存、原样发回（`replay_reasoning` 打开时；没有设置时只发给 OpenRouter）；请求被 400 或 422 拒绝时，去掉它们再发一次；`pi-rust` 是 `reasoning_details.rs`，两边读同一份用例 | `openai-completions-reasoning.ts` |
 | `pi_agent_core/adapters/langchain_convert.py` | pi ⇄ LangChain 消息互转 | `packages/ai/src/stream.ts` |
 | `pi_agent_core/adapters/langchain_tools.py` | LangChain `BaseTool` → `AgentTool` 适配 | 无（Python 特有） |
 | `pi_agent_core/coding_tools/` | 7 个内置编码工具 + 截断/路径/互斥公共设施 | `packages/coding-agent/src/core/tools/` |

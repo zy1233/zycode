@@ -2,10 +2,10 @@
 
 Some models show only a summary of their thinking, or none. The thinking itself comes as an
 encrypted entry (``reasoning.encrypted``), and only that entry gives the model its thinking back.
-With ``Model.replay_reasoning`` on, an answer keeps its entries (``AssistantMessage.
-reasoningReplay``) and the later requests carry them, unchanged and in their order, as pi's
-``openai-completions`` does. Such a message sends no ``reasoning_content``: its text is only a part
-of the thinking.
+With ``Model.replay_reasoning`` on, or not set and the endpoint is OpenRouter, an answer keeps its
+entries (``AssistantMessage.reasoningReplay``) and the later requests carry them, unchanged and in
+their order, as pi's ``openai-completions`` does. Such a message sends no ``reasoning_content``:
+its text is only a part of the thinking.
 
 An entry is of use only to the service that made it, so it goes back only to the same model at the
 same address. Behind that address, a gateway can still move a chat to another host, which cannot
@@ -23,6 +23,7 @@ import math
 from dataclasses import dataclass
 from typing import Any
 
+from pi_agent_core.adapters.openrouter import is_openrouter
 from pi_agent_core.messages import AssistantMessage
 from pi_agent_core.types import Model
 
@@ -57,6 +58,20 @@ def service_address(model: Model) -> str | None:
         host, slash, path = rest.partition("/")
         url = f"{scheme}://{host.rpartition('@')[2]}{slash}{path}"
     return url.rstrip("/").lower() or None
+
+
+def details_by_default(model: Model) -> bool:
+    """Whether a model entry with no ``replay_reasoning`` sends the ``reasoning_details`` back.
+
+    Only to OpenRouter, which documents that they go back unchanged. Its answers bring them for
+    the models that show only a summary too. The text of a message without them stays out: nothing
+    says whether it is the thinking or a summary.
+    """
+    return (
+        model.replay_reasoning is None
+        and model.provider.lower() in ("openai", "deepseek")
+        and is_openrouter(model.base_url)
+    )
 
 
 class Collector:
@@ -151,28 +166,35 @@ class Gate:
         _REFUSED[key] = (count, math.inf if count >= MAX_REFUSALS else now)
 
 
-_REFUSAL_WORDS = (
-    REASONING_DETAILS,
-    "encrypted content",
-    "encrypted_content",
-    "thought signature",
-    "thought_signature",
+# What providers say about a request that is too large, in lower case.
+_TOO_LARGE = (
+    "context length",
+    "context_length",
+    "context window",
+    "too long",
+    "too large",
+    "too many tokens",
+    "token count",
 )
 
 
 def is_refusal(status: Any, body: str) -> bool:
-    """Whether an answer refuses the entries of a request that carried some.
+    """Whether an answer can be a refusal of the entries of a request that carried some.
 
-    400 or 422, and the text names the field, encrypted content ("The encrypted content for item
-    rs_... could not be verified") or the signature of a thought. Another error, a request that
-    grew too large for example, must not take the thinking away.
+    400 or 422. The text need not say so. OpenRouter can hide the words of the provider ("Provider
+    returned error"), and each later request would carry the same entries, so the session could
+    not go on. If the entries are not to blame, the request without them fails too, and that error
+    is shown.
+
+    Two errors have their own cure and must not take the thinking away: a request that is too
+    large, and one that names only ``reasoning_content`` (``_is_replay_refusal``).
     """
     if status not in (400, 422):
         return False
     text = body.lower()
-    return any(words in text for words in _REFUSAL_WORDS) or (
-        "signature" in text and "thinking" in text
-    )
+    if "reasoning_content" in text and REASONING_DETAILS not in text:
+        return False
+    return not any(words in text for words in _TOO_LARGE)
 
 
 def to_text(pieces: Any) -> str:

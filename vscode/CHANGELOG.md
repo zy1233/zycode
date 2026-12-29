@@ -4,7 +4,7 @@
 
 ### Changed
 
-- **`replay_reasoning` in `agent.toml` works for models that show only a summary of their thinking** (after the next agent release, both engines; still off by default): the agent sends the encrypted thinking of OpenRouter's `reasoning_details` back in place of the summary. The full text is in the [CHANGELOG of the repository](https://github.com/zy1233/zycode/blob/main/CHANGELOG.md).
+- **On OpenRouter, a model that thinks gets its earlier thinking back** (after the next agent release, both engines): on by default for OpenRouter only, and only with a thinking level other than `off`. A request has more input, so it can cost more. `replay_reasoning = false` on the model in `agent.toml` turns it off. The full text is in the [CHANGELOG of the repository](https://github.com/zy1233/zycode/blob/main/CHANGELOG.md).
 
 ## 1.34.0 (2026-12-28)
 

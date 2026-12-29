@@ -75,7 +75,7 @@ def convert_to_langchain(
     is_anthropic = provider == "anthropic"
 
     # The messages that can bring their ``reasoning_details`` (``Model.replay_reasoning``).
-    gate = details_gate(model) if model is not None and model.replay_reasoning else None
+    gate = details_gate(model) if model is not None else None
 
     out: list[BaseMessage] = []
     if system_prompt:
@@ -168,7 +168,9 @@ def convert_to_langchain(
             # a gateway of the OpenAI format can take it when the user asks for that
             # (``Model.replay_reasoning``). The chat model decides whether this request sends it.
             replays = provider == "deepseek" or (
-                provider == "openai" and model is not None and model.replay_reasoning
+                provider == "openai"
+                and model is not None
+                and (model.replay_reasoning or gate is not None)
             )
             extra: dict[str, Any] = {}
             if replays and model is not None:

@@ -466,7 +466,7 @@ fn replaying_gateway(url: String) -> Model {
     let mut model = Model::new("openai", "gw-model");
     model.base_url = Some(url);
     model.reasoning = true;
-    model.replay_reasoning = true;
+    model.replay_reasoning = Some(true);
     model
 }
 
@@ -564,7 +564,7 @@ async fn a_refusal_of_the_request_without_thinking_is_an_error() {
 async fn without_replay_reasoning_no_thinking_goes_back() {
     let (url, bodies) = fake_server(vec![reply()]).await;
     let mut model = replaying_gateway(url);
-    model.replay_reasoning = false;
+    model.replay_reasoning = Some(false);
     let message = run_history(&fast_stream(), &model).await;
     assert_eq!(message.stop_reason, StopReason::Stop);
     let bodies = bodies.lock().unwrap();
@@ -610,6 +610,14 @@ fn refuses_encrypted() -> Answer {
 }
 
 async fn ask(model: &Model, messages: Vec<Message>) -> AssistantMessage {
+    ask_with(&fast_stream(), model, messages).await
+}
+
+async fn ask_with(
+    stream_fn: &OpenAiStream,
+    model: &Model,
+    messages: Vec<Message>,
+) -> AssistantMessage {
     let options = StreamOptions {
         reasoning: Some(zycode_core::ThinkingLevel::High),
         ..Default::default()
@@ -619,7 +627,7 @@ async fn ask(model: &Model, messages: Vec<Message>) -> AssistantMessage {
         messages,
         tools: vec![],
     };
-    let mut stream = fast_stream().stream(model, context, options).await;
+    let mut stream = stream_fn.stream(model, context, options).await;
     let mut last = None;
     while let Some(event) = stream.next().await {
         last = Some(event.partial);
@@ -693,7 +701,7 @@ async fn without_the_switch_nothing_is_kept_and_nothing_goes_back() {
     let (url, bodies) = fake_server(vec![thinking_call("ONE"), reply()]).await;
     let mut model = details_model(&url, "details-2");
     let mut kept = AssistantMessage::empty("langchain", "openai", "details-2");
-    model.replay_reasoning = false;
+    model.replay_reasoning = Some(false);
     let answer = ask(&model, vec![]).await;
     assert_eq!(answer.reasoning_replay, None);
     assert!(
@@ -732,16 +740,38 @@ async fn another_model_or_address_never_gets_them() {
     }
 }
 
+/// The error of a server that began its answer before the provider refused the request.
+fn error_in_the_stream(message: &str, code: u16) -> Value {
+    json!({"error": {"code": code, "message": message},
+        "choices": [{"index": 0, "delta": {"content": ""}, "finish_reason": "error"}]})
+}
+
+/// OpenRouter can hide the words of the provider.
+fn hidden_refusal() -> Answer {
+    Answer {
+        status: 400,
+        body: r#"{"error": {"message": "Provider returned error", "code": 400}}"#.into(),
+        stall: Duration::ZERO,
+    }
+}
+
 #[tokio::test]
 async fn refused_details_are_left_out_once_and_new_ones_go_back_again() {
+    refused_once("details-5", refuses_encrypted()).await;
+    refused_once("details-5-hidden", hidden_refusal()).await;
+    let late = ok(sse(&[error_in_the_stream("Provider returned error", 400)]));
+    refused_once("details-5-in-the-stream", late).await;
+}
+
+async fn refused_once(id: &str, refusal: Answer) {
     let (url, bodies) = fake_server(vec![
         thinking_call("AZURE"),
-        refuses_encrypted(),
+        refusal,
         thinking_call("OPENAI"),
         reply(),
     ])
     .await;
-    let model = details_model(&url, "details-5");
+    let model = details_model(&url, id);
     let first = ask(&model, vec![]).await;
     tokio::time::sleep(Duration::from_millis(5)).await;
     let mut history = and_result(&first);
@@ -760,6 +790,104 @@ async fn refused_details_are_left_out_once_and_new_ones_go_back_again() {
     let last = &bodies[3]["messages"];
     assert!(last[0].get("reasoning_details").is_none(), "the old host's");
     assert_eq!(last[2]["reasoning_details"], sent_details("OPENAI"));
+}
+
+#[tokio::test]
+async fn another_error_in_the_stream_is_not_a_refusal() {
+    let half = json!({"choices": [{"delta": {"content": "Hal"}}]});
+    for (id, events) in [
+        ("details-9", vec![error_in_the_stream("upstream died", 502)]),
+        (
+            "details-10",
+            vec![half, error_in_the_stream("Provider returned error", 400)],
+        ),
+    ] {
+        let (url, bodies) =
+            fake_server(vec![thinking_call("ONE"), ok(sse(&events)), reply()]).await;
+        let model = details_model(&url, id);
+        let first = ask(&model, vec![]).await;
+        let answer = ask(&model, and_result(&first)).await;
+        assert_eq!(answer.stop_reason, StopReason::Error, "{answer:?}");
+        ask(&model, and_result(&first)).await;
+        let bodies = bodies.lock().unwrap();
+        assert_eq!(bodies.len(), 3, "not asked again");
+        assert_eq!(
+            bodies[2]["messages"][0]["reasoning_details"],
+            sent_details("ONE")
+        );
+    }
+}
+
+/// The fake server under OpenRouter's name, and a model entry with no `replay_reasoning`.
+fn openrouter(url: &str, id: &str) -> (OpenAiStream, Model) {
+    let address = url
+        .trim_start_matches("http://")
+        .trim_end_matches("/v1")
+        .to_string();
+    let port = address.rsplit(':').next().unwrap();
+    let mut model = details_model(&format!("http://openrouter.ai:{port}/api/v1"), id);
+    model.replay_reasoning = None;
+    let mut stream_fn = fast_stream();
+    stream_fn.http.client = reqwest::Client::builder()
+        .no_proxy()
+        .resolve("openrouter.ai", address.parse().unwrap())
+        .build()
+        .unwrap();
+    (stream_fn, model)
+}
+
+#[tokio::test]
+async fn openrouter_gets_them_with_no_setting() {
+    let (url, bodies) = fake_server(vec![thinking_call("ONE"), reply(), reply()]).await;
+    let (stream_fn, unset) = openrouter(&url, "details-11");
+    let first = ask_with(&stream_fn, &unset, vec![]).await;
+    assert!(first.reasoning_replay.is_some(), "{first:?}");
+    // A message whose text is all that there is: nothing says that it is not a summary.
+    let mut plain = AssistantMessage::empty("langchain", "openai", "details-11");
+    plain.content = vec![
+        ContentBlock::Thinking {
+            thinking: "a text".into(),
+            signature: None,
+        },
+        ContentBlock::text("Hm."),
+    ];
+    let mut history = vec![Message::Assistant(plain)];
+    history.extend(and_result(&first));
+    ask_with(&stream_fn, &unset, history.clone()).await;
+    let mut on = unset.clone();
+    on.replay_reasoning = Some(true);
+    ask_with(&stream_fn, &on, history).await;
+
+    let bodies = bodies.lock().unwrap();
+    let sent = &bodies[1]["messages"];
+    assert_eq!(sent[0], json!({"role": "assistant", "content": "Hm."}));
+    assert_eq!(sent[1]["reasoning_details"], sent_details("ONE"));
+    assert!(sent[1].get("reasoning_content").is_none());
+    assert_eq!(sent[1]["content"], "");
+    // The message is the one that `replay_reasoning = true` sends.
+    assert_eq!(sent[1], bodies[2]["messages"][1]);
+    assert_eq!(bodies[2]["messages"][0]["reasoning_content"], "a text");
+}
+
+#[tokio::test]
+async fn a_refusal_with_no_setting_changes_nothing_else() {
+    let (url, bodies) = fake_server(vec![
+        thinking_call("ONE"),
+        hidden_refusal(),
+        reply(),
+        reply(),
+    ])
+    .await;
+    let (stream_fn, unset) = openrouter(&url, "details-12");
+    let first = ask_with(&stream_fn, &unset, vec![]).await;
+    let answer = ask_with(&stream_fn, &unset, and_result(&first)).await;
+    assert_eq!(answer.stop_reason, StopReason::Stop, "{answer:?}");
+    // What an agent sends that never knew the entries.
+    let mut off = unset.clone();
+    off.replay_reasoning = Some(false);
+    ask_with(&stream_fn, &off, and_result(&first)).await;
+    let bodies = bodies.lock().unwrap();
+    assert_eq!(bodies[2], bodies[3]);
 }
 
 #[tokio::test]

@@ -140,9 +140,10 @@ def openai_messages(
     can get the thinking back, as in ``convert_to_langchain``.
     """
     provider = model.provider.lower()
-    replays = provider == "deepseek" or (provider == "openai" and model.replay_reasoning)
-
-    gate = details_gate(model) if replays else None
+    gate = details_gate(model)
+    replays = provider == "deepseek" or (
+        provider == "openai" and (model.replay_reasoning or gate is not None)
+    )
 
     out: list[dict[str, Any]] = []
     thinking_of: ThinkingOf = {}
@@ -235,7 +236,7 @@ def finish_messages(
     model: Model,
     *,
     replay: bool,
-    details: bool = True,
+    details: bool = False,
 ) -> list[dict[str, Any]]:
     """Take the steps that the chat class takes after ``_convert_message_to_dict``.
 
@@ -243,8 +244,9 @@ def finish_messages(
     role "developer". ``ChatDeepSeek`` sends the content of an assistant message as text, and a
     list content of a tool message as JSON. With *replay*, each assistant message carries its
     thinking as ``reasoning_content`` (``apply_reasoning_replay``), and the ``openai`` class then
-    sends its content as text (``flatten_assistant_content``). A message whose thinking is a list
-    carries it as ``reasoning_details``, or nothing with *details* off.
+    sends its content as text (``flatten_assistant_content``). With *details*, a message whose
+    thinking is a list carries it as ``reasoning_details`` in place of that, also without
+    *replay*.
 
     A changed entry is a copy. So the list that the ``on_payload`` hook saw does not change, and a
     request that is made again without the thinking starts from it. An entry that the thinking
@@ -253,7 +255,7 @@ def finish_messages(
     provider = model.provider.lower()
     deepseek = provider == "deepseek"
     developer = provider == "openai" and bool(_O_SERIES.match(model.model_id))
-    if not (deepseek or developer or replay):
+    if not (deepseek or developer or replay or details):
         return messages
     out = list(messages)
     for i, entry in enumerate(messages):
@@ -267,7 +269,9 @@ def finish_messages(
                 out[i] = {**entry, "content": json.dumps(content)}
         elif role == "assistant":
             flatten = deepseek and isinstance(content, list)
-            if not (flatten or replay):
+            kept = thinking_of.get(id(entry))
+            entries = kept if details and isinstance(kept, list) else None
+            if not (flatten or replay or entries):
                 continue
             changed = dict(entry)
             if flatten:
@@ -277,10 +281,9 @@ def finish_messages(
                     if isinstance(block, dict) and block.get("type") == "text"
                 ]
                 changed["content"] = "".join(text_parts) if text_parts else ""
-            if replay:
-                kept = thinking_of.get(id(entry))
-                if isinstance(kept, list) and details:
-                    changed[REASONING_DETAILS] = kept
+            if replay or entries:
+                if entries:
+                    changed[REASONING_DETAILS] = entries
                 elif isinstance(kept, list):
                     changed[REASONING_CONTENT] = ""
                 else:
@@ -417,7 +420,7 @@ class NativeRequest:
         thinking_of: ThinkingOf,
         *,
         replay: bool,
-        details: bool = True,
+        details: bool = False,
     ) -> list[dict[str, Any]]:
         return finish_messages(messages, thinking_of, self._model, replay=replay, details=details)
 
@@ -431,7 +434,7 @@ class NativeRequest:
         timeout = getattr(chat, "stream_chunk_timeout", None)
         name = chat.model_name
         deepseek = self._deepseek
-        details = getattr(chat, "replay_reasoning", False) is True
+        details = getattr(chat, "keep_details", False) is True
         create_usage = parts.create_usage_metadata
         try:
             raw = await parts.await_stream_open(

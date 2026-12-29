@@ -89,14 +89,14 @@ async def test_the_harness_model_keeps_replay_reasoning(
 
 
 @pytest.mark.asyncio
-async def test_the_harness_model_does_not_replay_reasoning_unless_asked(
+async def test_the_harness_model_leaves_replay_reasoning_to_the_endpoint(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
     config = CliConfig(provider="openai", model_id="deepseek-flash", thinking_level="high")
 
     harness = await build_model(tmp_path, monkeypatch, config)
 
-    assert harness.model.replay_reasoning is False
+    assert harness.model.replay_reasoning is None
 
 
 @pytest.mark.asyncio

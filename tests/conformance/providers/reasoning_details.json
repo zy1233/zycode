@@ -91,8 +91,28 @@
     {"status": 400, "body": "Thought signature is not valid", "refused": true},
     {"status": 400, "body": "This model's maximum context length is 8192 tokens.", "refused": false},
     {"status": 400, "body": "Unknown parameter: 'messages[2].reasoning_content'.", "refused": false},
+    {"status": 400, "body": "{\"error\": {\"message\": \"Provider returned error\", \"code\": 400, \"metadata\": {\"error_type\": \"invalid_request\"}}}", "refused": true},
+    {"status": 400, "body": "prompt is too long: 210000 tokens > 200000 maximum", "refused": false},
+    {"status": 400, "body": "The input token count (1200000) exceeds the maximum number of tokens allowed", "refused": false},
+    {"status": 200, "body": "Provider returned error", "refused": false},
     {"status": 500, "body": "The encrypted content could not be verified", "refused": false},
     {"status": 429, "body": "reasoning_details", "refused": false}
+  ],
+  "default": [
+    {"provider": "openai", "base_url": "https://openrouter.ai/api/v1", "replay_reasoning": null, "level": "high", "text": false, "details": true},
+    {"provider": "deepseek", "base_url": "https://openrouter.ai/api/v1", "replay_reasoning": null, "level": "low", "text": false, "details": true},
+    {"provider": "OpenAI", "base_url": "https://eu.openrouter.ai/api/v1/", "replay_reasoning": null, "level": "high", "text": false, "details": true},
+    {"provider": "openai", "base_url": "https://openrouter.ai/api/v1", "replay_reasoning": true, "level": "high", "text": true, "details": true},
+    {"provider": "openai", "base_url": "https://openrouter.ai/api/v1", "replay_reasoning": false, "level": "high", "text": false, "details": false},
+    {"provider": "openai", "base_url": "https://openrouter.ai/api/v1", "replay_reasoning": null, "level": "off", "text": false, "details": false},
+    {"provider": "openai", "base_url": "https://openrouter.ai/api/v1", "replay_reasoning": true, "level": "off", "text": false, "details": false},
+    {"provider": "openai", "base_url": "https://openrouter.ai/api/v1", "replay_reasoning": null, "level": null, "text": false, "details": false},
+    {"provider": "anthropic", "base_url": "https://openrouter.ai/api", "replay_reasoning": null, "level": "high", "text": false, "details": false},
+    {"provider": "openai", "base_url": "https://gateway.example/v1", "replay_reasoning": null, "level": "high", "text": false, "details": false},
+    {"provider": "openai", "base_url": "https://openrouter.ai.example.com/v1", "replay_reasoning": null, "level": "high", "text": false, "details": false},
+    {"provider": "openai", "base_url": "https://gateway.example/v1", "replay_reasoning": true, "level": "high", "text": true, "details": true},
+    {"provider": "openai", "base_url": null, "replay_reasoning": null, "level": "high", "text": false, "details": false},
+    {"provider": "deepseek", "base_url": "https://api.deepseek.com", "replay_reasoning": null, "level": "high", "text": true, "details": false}
   ],
   "session": {
     "about": "The message as a session file has it. Both engines read it and write the same text. The estimate counts the 2,900 tokens of thinking, not the 13 characters of the summary.",

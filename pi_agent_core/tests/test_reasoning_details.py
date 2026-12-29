@@ -251,19 +251,32 @@ async def test_another_model_or_address_never_gets_them(chain: Chain, change: di
     assert sent["reasoning_content"] == ""  # nor the summary
 
 
+def error_in_the_stream(message: str, code: int = 400) -> dict[str, Any]:
+    """The error of a server that began its answer before the provider refused the request."""
+    return chunk({"content": ""}, "error", error={"code": code, "message": message})
+
+
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "refusal",
+    [
+        error(400, REFUSES_ENCRYPTED),
+        # OpenRouter can hide the words of the provider.
+        error(400, "Provider returned error"),
+        [error_in_the_stream("Provider returned error")],
+    ],
+    ids=["named", "hidden", "in-the-stream"],
+)
 async def test_refused_details_are_left_out_once_and_new_ones_go_back_again(
-    chain: Chain, caplog: pytest.LogCaptureFixture
+    chain: Chain, caplog: pytest.LogCaptureFixture, refusal: Any
 ):
-    chain.serve(
-        thinking_call("AZURE"), error(400, REFUSES_ENCRYPTED), thinking_call("OPENAI"), TEXT
-    )
+    chain.serve(thinking_call("AZURE"), refusal, thinking_call("OPENAI"), TEXT)
     first = await chain.ask(chain.model(), [])
     first.timestamp -= 10
     history = and_result(first)
     second = await chain.ask(chain.model(), history)
     assert second.stopReason == "toolUse", second
-    assert "refused the thinking (reasoning_details)" in caplog.text
+    assert "with the thinking (reasoning_details) of the earlier" in caplog.text
     history += and_result(second)
     await chain.ask(chain.model(), history)
 
@@ -273,6 +286,87 @@ async def test_refused_details_are_left_out_once_and_new_ones_go_back_again(
     old, new = chain.sent(3)
     assert "reasoning_details" not in old
     assert new["reasoning_details"] == sent_details("OPENAI")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "broken",
+    [
+        [error_in_the_stream("upstream died", 502)],
+        [chunk({"content": "Hal"}), error_in_the_stream("Provider returned error")],
+    ],
+    ids=["another-code", "after-the-first-chunk"],
+)
+async def test_another_error_in_the_stream_is_not_a_refusal(chain: Chain, broken: list[dict]):
+    chain.serve(thinking_call("ONE"), broken, TEXT)
+    first = await chain.ask(chain.model(), [])
+    answer = await chain.ask(chain.model(), and_result(first))
+    assert answer.stopReason == "error"
+    assert len(chain.server.bodies) == 2
+    await chain.ask(chain.model(), and_result(first))
+    assert chain.sent(2)[0]["reasoning_details"] == sent_details("ONE")
+
+
+OPENROUTER = "https://openrouter.ai/api/v1"
+
+
+@pytest.mark.asyncio
+async def test_openrouter_gets_them_with_no_setting(chain: Chain):
+    chain.serve(thinking_call("ONE"), TEXT, TEXT)
+    unset = chain.model(base_url=OPENROUTER, replay_reasoning=None)
+    first = await chain.ask(unset, [])
+    assert first.reasoningReplay == {"endpoint": OPENROUTER, "details": sent_details("ONE")}
+    # A message whose text is all that there is: nothing says that it is not a summary.
+    plain = AssistantMessage(
+        content=[{"type": "thinking", "thinking": "a text"}, {"type": "text", "text": "Hm."}],
+        provider=chain.provider,
+        model="muse",
+        timestamp=now(),
+    )
+    said = first.model_copy(
+        update={"content": [first.content[0], {"type": "text", "text": "I read it."}]}
+    )
+    history = [plain, *and_result(first), said]
+    await chain.ask(unset, history)
+    old, new, last = chain.sent(1)
+    assert "reasoning" not in str(old)
+    assert "reasoning_content" not in new
+    # The message is the one that ``replay_reasoning = true`` sends.
+    await chain.ask(chain.model(base_url=OPENROUTER), history)
+    assert chain.sent(2)[1:] == [new, last]
+    assert last == {
+        "role": "assistant",
+        "content": "I read it.",
+        "reasoning_details": sent_details("ONE"),
+    }
+    assert new["reasoning_details"] == sent_details("ONE")
+    assert new["content"] == ""
+
+
+@pytest.mark.asyncio
+async def test_a_refusal_with_no_setting_changes_nothing_else(chain: Chain):
+    chain.serve(thinking_call("ONE"), error(400, "Provider returned error"), TEXT)
+    unset = chain.model(base_url=OPENROUTER, replay_reasoning=None)
+    history = and_result(await chain.ask(unset, []))
+    answer = await chain.ask(unset, history)
+    assert answer.stopReason == "stop", answer
+    # What an agent sends that never knew the entries.
+    off = chain.model(base_url=OPENROUTER, replay_reasoning=False)
+    await chain.ask(off, history)
+    assert chain.sent(2) == chain.sent(3)
+
+
+@pytest.mark.parametrize("case", VECTORS["default"], ids=str)
+def test_who_gets_the_thinking(case: dict[str, Any]):
+    model = Model(
+        provider=case["provider"],
+        model_id="m",
+        base_url=case["base_url"],
+        replay_reasoning=case["replay_reasoning"],
+        reasoning=True,
+    )
+    assert ls_mod._replays_reasoning(model, case["level"]) is case["text"]
+    assert ls_mod._keeps_details(model, case["level"]) is case["details"]
 
 
 @pytest.mark.asyncio

@@ -707,11 +707,11 @@ def test_invalid_thinking_format_is_ignored_with_a_note(tmp_path: Path, raw: str
 # ---------------------------------------------------------------------------------------------
 
 
-def test_replay_reasoning_is_off_unless_it_is_set(tmp_path: Path):
+def test_replay_reasoning_that_is_not_set_leaves_it_to_the_endpoint(tmp_path: Path):
     config = _load(tmp_path, '[model]\nprovider = "openai"\nid = "g"\n')
 
-    assert config.replay_reasoning is False
-    assert config.default_choice().replay_reasoning is False
+    assert config.replay_reasoning is None
+    assert config.default_choice().replay_reasoning is None
     assert config.auto.notes == ()
 
 
@@ -755,7 +755,7 @@ replay_reasoning = false
     choices = config.model_choices()
 
     assert [c.id for c in choices] == ["main", "other", "secondary", "tertiary"]
-    assert [c.replay_reasoning for c in choices] == [True, False, True, False]
+    assert [c.replay_reasoning for c in choices] == [True, None, True, False]
     assert config.auto.notes == ()
 
 
@@ -776,7 +776,7 @@ id = "claude"
 """.strip(),
     )
 
-    assert [c.replay_reasoning for c in config.model_choices()] == [True, False]
+    assert [c.replay_reasoning for c in config.model_choices()] == [True, None]
 
 
 @pytest.mark.parametrize("raw", ['"yes"', '"true"', "1", "0", "[]", '""'])
@@ -784,8 +784,8 @@ def test_a_replay_reasoning_that_is_not_a_boolean_is_ignored_with_a_note(tmp_pat
     """It sends more to the endpoint, so a text like ``"yes"`` is not read as ``true``."""
     config = _load(tmp_path, f'[model]\nprovider = "openai"\nid = "g"\nreplay_reasoning = {raw}\n')
 
-    assert config.replay_reasoning is False
-    assert config.default_choice().replay_reasoning is False
+    assert config.replay_reasoning is None
+    assert config.default_choice().replay_reasoning is None
     (note,) = config.auto.notes
     assert note == "replay_reasoning of [model] must be true or false. It is ignored."
 
@@ -796,7 +796,7 @@ def test_a_bad_replay_reasoning_in_a_models_entry_names_the_entry(tmp_path: Path
         '[model]\nprovider = "openai"\nid = "g"\n\n[[models]]\nid = "h"\nreplay_reasoning = "on"\n',
     )
 
-    assert [c.replay_reasoning for c in config.model_choices()] == [False, False]
+    assert [c.replay_reasoning for c in config.model_choices()] == [None, None]
     (note,) = config.auto.notes
     assert 'the "h" entry of [[models]]' in note
 

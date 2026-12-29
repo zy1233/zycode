@@ -3,7 +3,7 @@
 //!
 //! Some models show only a summary of their thinking, or none. The thinking itself comes as an
 //! encrypted entry (`reasoning.encrypted`), and only that entry gives the model its thinking back.
-//! With `replay_reasoning` on, an answer keeps its entries (`AssistantMessage::reasoning_replay`)
+//! With `replay_reasoning` on, or not set and the endpoint is OpenRouter, an answer keeps its entries (`AssistantMessage::reasoning_replay`)
 //! and the later requests carry them, unchanged and in their order, as pi's `openai-completions`
 //! does. Such a message sends no `reasoning_content`: its text is only a part of the thinking.
 //!
@@ -23,6 +23,17 @@ pub const REASONING_DETAILS: &str = "reasoning_details";
 
 /// After so many refusals the entries stay out until the process ends.
 const MAX_REFUSALS: u32 = 3;
+
+/// What providers say about a request that is too large, in lower case.
+const TOO_LARGE: [&str; 7] = [
+    "context length",
+    "context_length",
+    "context window",
+    "too long",
+    "too large",
+    "too many tokens",
+    "token count",
+];
 
 /// The address of the service of `model`, in one form: no user name, no query, no `/` at the end,
 /// lower case. `None` with no `base_url`: the default addresses give no entries.
@@ -187,25 +198,21 @@ impl Gate {
     }
 }
 
-/// Whether an answer refuses the entries of a request that carried some: 400 or 422, and the text
-/// names the field, encrypted content ("The encrypted content for item rs_... could not be
-/// verified") or the signature of a thought. Another error, a request that grew too large for
-/// example, must not take the thinking away.
+/// Whether an answer can be a refusal of the entries of a request that carried some: 400 or 422.
+/// The text need not say so. OpenRouter can hide the words of the provider ("Provider returned
+/// error"), and each later request would carry the same entries, so the session could not go on.
+/// If the entries are not to blame, the request without them fails too, and that error is shown.
+///
+/// Two errors have their own cure and must not take the thinking away: a request that is too
+/// large, and one that names only `reasoning_content` (`is_replay_refusal`).
 pub fn is_refusal(status: u16, body: &str) -> bool {
     if !matches!(status, 400 | 422) {
         return false;
     }
     let text = body.to_lowercase();
-    [
-        REASONING_DETAILS,
-        "encrypted content",
-        "encrypted_content",
-        "thought signature",
-        "thought_signature",
-    ]
-    .iter()
-    .any(|words| text.contains(words))
-        || (text.contains("signature") && text.contains("thinking"))
+    let names_only_the_text =
+        text.contains("reasoning_content") && !text.contains(REASONING_DETAILS);
+    !names_only_the_text && !TOO_LARGE.iter().any(|words| text.contains(words))
 }
 
 /// Whether the messages of a request bring entries.

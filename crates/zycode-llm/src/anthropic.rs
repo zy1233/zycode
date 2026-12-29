@@ -528,7 +528,7 @@ mod tests {
     fn the_reasoning_details_of_another_service_never_go_to_anthropic() {
         let mut model = Model::new("anthropic", "claude");
         model.reasoning = true;
-        model.replay_reasoning = true;
+        model.replay_reasoning = Some(true);
         model.base_url = Some("https://openrouter.ai/api".into());
         let mut assistant = AssistantMessage::empty("langchain", "anthropic", "claude");
         assistant.content.push(ContentBlock::Thinking {

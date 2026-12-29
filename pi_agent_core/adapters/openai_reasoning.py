@@ -31,7 +31,7 @@ message, so this is opt-in, and ``langchain_stream`` asks again without it when 
 
 The text of the thinking is all of it only for some models. For the others, OpenRouter gives the
 thinking as ``reasoning_details`` too, and these go back in place of the text
-(``reasoning_details``).
+(``reasoning_details``). OpenRouter gets these also with ``replay_reasoning`` not set.
 """
 
 from __future__ import annotations
@@ -46,6 +46,7 @@ from pi_agent_core.adapters.deepseek_replay import (
     flatten_assistant_content,
     keep_streamed_details,
 )
+from pi_agent_core.adapters.reasoning_details import REASONING_DETAILS
 
 REASONING_CONTENT = "reasoning_content"
 GOOGLE_THOUGHT_FLAG = "_google_thought"
@@ -251,6 +252,9 @@ def reasoning_chat_openai() -> type:
         # adapter decides (``langchain_stream.resolve_chat_model``), and it can turn it off
         # again when the gateway refuses the field.
         replay_reasoning: bool = False
+        # Whether the answer keeps its ``reasoning_details`` and the request carries those of
+        # the earlier messages.
+        keep_details: bool = False
         # Off after the gateway refused the ``reasoning_details`` of this request.
         replay_details: bool = True
 
@@ -259,7 +263,7 @@ def reasoning_chat_openai() -> type:
         def _convert_chunk_to_generation_chunk(self, chunk: Any, *args: Any, **kwargs: Any) -> Any:
             generation_chunk = super()._convert_chunk_to_generation_chunk(chunk, *args, **kwargs)
             keep_streamed_reasoning(chunk, generation_chunk)
-            if self.replay_reasoning:
+            if self.keep_details:
                 keep_streamed_details(chunk, generation_chunk)
             return generation_chunk
 
@@ -268,10 +272,24 @@ def reasoning_chat_openai() -> type:
         ) -> dict:
             payload = super()._get_request_payload(input_, stop=stop, **kwargs)
             # The Responses API has ``input``, not ``messages``: nothing to add there.
-            if self.replay_reasoning and isinstance(payload.get("messages"), list):
+            if (self.replay_reasoning or self.keep_details) and isinstance(
+                payload.get("messages"), list
+            ):
                 sent = self._convert_input(input_).to_messages()
-                if apply_reasoning_replay(sent, payload["messages"], details=self.replay_details):
-                    flatten_assistant_content(payload["messages"])
+                lined_up = apply_reasoning_replay(
+                    sent,
+                    payload["messages"],
+                    details=self.keep_details and self.replay_details,
+                    text=self.replay_reasoning,
+                )
+                if lined_up:
+                    flatten_assistant_content(
+                        [
+                            entry
+                            for entry in payload["messages"]
+                            if self.replay_reasoning or REASONING_DETAILS in entry
+                        ]
+                    )
             return payload
 
     return ReasoningChatOpenAI

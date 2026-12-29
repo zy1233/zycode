@@ -65,8 +65,8 @@ class Model:
     # with `include_thoughts=True`). None uses "gemini" for Google's own OpenAI-compatible
     # hosts and "openai" elsewhere.
     thinking_format: ThinkingFormat | None = None
-    # Send the thinking of the earlier assistant messages back to the endpoint, as the field
-    # `reasoning_content` (opt-in; the adapter does it for `provider = "openai"` and for a
+    # `True`: send the thinking of the earlier assistant messages back to the endpoint, as the field
+    # `reasoning_content` (the adapter does it for `provider = "openai"` and for a
     # `provider = "deepseek"` gateway). A model that thinks across tool calls (DeepSeek and the
     # gateways that serve it) loses its own line of thought when it gets none of it back. It is
     # sent only while thinking is asked for. An endpoint that refuses the field is noticed: the
@@ -74,7 +74,10 @@ class Model:
     # always gets the thinking back. Thinking that came as `reasoning_details` (OpenRouter; some
     # models give it only encrypted) goes back as such, to the same model at the same address
     # (`adapters/reasoning_details`).
-    replay_reasoning: bool = False
+    # `False`: send none.
+    # `None`: not set. OpenRouter gets the `reasoning_details` that it gave, and no
+    # `reasoning_content`. Any other endpoint gets none.
+    replay_reasoning: bool | None = None
     # How long to wait for the next chunk of a streamed answer, in seconds. When the time is up,
     # the stream ends with an error. The adapter gives the value to LangChain's
     # `stream_chunk_timeout` (providers "openai" and "deepseek"). `0` means no limit. `None`: not
