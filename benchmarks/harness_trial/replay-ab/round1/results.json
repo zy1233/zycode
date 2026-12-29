@@ -1,0 +1,120 @@
+{
+ "facts": {
+  "free_requests_left_today": 1000,
+  "free_requests_per_day": 1000,
+  "providers": [
+   "Meta"
+  ],
+  "tags": [
+   "meta"
+  ],
+  "price": [
+   {
+    "input": 0.07,
+    "cached": 0.002,
+    "output": 0.35
+   }
+  ],
+  "context": 1048576,
+  "max_output": 943718,
+  "quantization": "unknown",
+  "tools": true,
+  "model_check": {
+   "calls_tools": true,
+   "input": [
+    6068,
+    6068
+   ],
+   "cached": [
+    0,
+    6004
+   ],
+   "seconds": [
+    2.0,
+    1.1
+   ],
+   "provider": "Meta"
+  },
+  "thinking_check": {
+   "input_without": 515,
+   "input_with": 2721
+  },
+  "model": "meta/muse-ember-1.1",
+  "effort": "max",
+  "output_limit": 131072,
+  "one_provider": true,
+  "max_cost": 0.6,
+  "builds": {
+   "off": "a62823e6a18d121867b426422a8f14580ccbced75beb303e2c4080a47658f494",
+   "on": "a62823e6a18d121867b426422a8f14580ccbced75beb303e2c4080a47658f494 replay_reasoning=true"
+  },
+  "harbor": "0.31.0",
+  "tasks": "frontier-harness-eval/frontier-harness-eval-lite@v1.0.0",
+  "budget": 4000
+ },
+ "runs": [
+  {
+   "run": "kv-store-grpc--off--20261229-013300",
+   "task": "kv-store-grpc",
+   "program": "off",
+   "version": "off",
+   "counted": true,
+   "passed": true,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 70.6,
+   "setup_seconds": 0.7,
+   "requests": 19,
+   "tries": 19,
+   "input": 138092,
+   "cached": 125212,
+   "output": 13450,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.00586,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 138092,
+    "cached": 125212,
+    "output": 13450
+   },
+   "tool_calls": 19,
+   "signs": [],
+   "whole_seconds": 96.5
+  },
+  {
+   "run": "kv-store-grpc--on--20261229-013437",
+   "task": "kv-store-grpc",
+   "program": "on",
+   "version": "on",
+   "counted": true,
+   "passed": true,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 45.9,
+   "setup_seconds": 0.8,
+   "requests": 11,
+   "tries": 11,
+   "input": 64464,
+   "cached": 56572,
+   "output": 9032,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.003827,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 64464,
+    "cached": 56572,
+    "output": 9032
+   },
+   "tool_calls": 10,
+   "signs": [],
+   "whole_seconds": 66.7
+  }
+ ],
+ "spent": 0.010516
+}
