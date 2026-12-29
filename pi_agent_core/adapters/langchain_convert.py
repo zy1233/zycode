@@ -9,7 +9,13 @@ from typing import Any
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage, ToolMessage
 from pydantic import BaseModel
 
-from pi_agent_core.adapters.deepseek_replay import REASONING_CONTENT, reasoning_text
+from pi_agent_core.adapters.deepseek_replay import (
+    REASONING_CONTENT,
+    details_gate,
+    reasoning_text,
+    replayed_thinking,
+)
+from pi_agent_core.adapters.reasoning_details import REASONING_DETAILS
 from pi_agent_core.messages import (
     AssistantMessage,
     ImageContent,
@@ -67,6 +73,9 @@ def convert_to_langchain(
     provider = (model.provider if model else "").lower()
     supports_images = model.supports_images if model else True
     is_anthropic = provider == "anthropic"
+
+    # The messages that can bring their ``reasoning_details`` (``Model.replay_reasoning``).
+    gate = details_gate(model) if model is not None else None
 
     out: list[BaseMessage] = []
     if system_prompt:
@@ -159,10 +168,20 @@ def convert_to_langchain(
             # a gateway of the OpenAI format can take it when the user asks for that
             # (``Model.replay_reasoning``). The chat model decides whether this request sends it.
             replays = provider == "deepseek" or (
-                provider == "openai" and model is not None and model.replay_reasoning
+                provider == "openai"
+                and model is not None
+                and (model.replay_reasoning or gate is not None)
             )
-            kept = reasoning_text(msg.content) if replays else ""
-            extra = {REASONING_CONTENT: kept} if kept else {}
+            extra: dict[str, Any] = {}
+            if replays and model is not None:
+                thinking = replayed_thinking(msg, model, gate)
+                if isinstance(thinking, list):
+                    extra[REASONING_DETAILS] = thinking
+                elif thinking:
+                    extra[REASONING_CONTENT] = thinking
+            elif replays:
+                kept = reasoning_text(msg.content)
+                extra = {REASONING_CONTENT: kept} if kept else {}
             if tool_calls:
                 ai = AIMessage(content=content, tool_calls=tool_calls, additional_kwargs=extra)
             else:

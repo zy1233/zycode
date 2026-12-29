@@ -340,8 +340,27 @@ pub async fn read_sse(
     signal: &CancellationToken,
     b: &mut PartialBuilder,
     tx: &UnboundedSender<AssistantMessageEvent>,
-    mut on_event: impl FnMut(&mut PartialBuilder, &Value) -> bool,
+    on_event: impl FnMut(&mut PartialBuilder, &Value) -> bool,
 ) -> bool {
+    let never = |_: u16, _: &str| false;
+    read_sse_with(response, signal, b, tx, on_event, &never)
+        .await
+        .unwrap_or(false)
+}
+
+/// [`read_sse`], and an error that is the first payload goes to `refused` with its `code`, as the
+/// status of [`post_with`] does: a server can start its answer (HTTP 200) before it knows that
+/// the provider behind it refuses the request. `Err`: `refused` took it, and the builder is not
+/// ended.
+pub async fn read_sse_with(
+    response: reqwest::Response,
+    signal: &CancellationToken,
+    b: &mut PartialBuilder,
+    tx: &UnboundedSender<AssistantMessageEvent>,
+    mut on_event: impl FnMut(&mut PartialBuilder, &Value) -> bool,
+    refused: &(dyn Fn(u16, &str) -> bool + Sync),
+) -> Result<bool, String> {
+    let mut first = true;
     let mut bytes = response.bytes_stream();
     let mut decoder = SseDecoder::default();
     loop {
@@ -350,7 +369,7 @@ pub async fn read_sse(
             _ = signal.cancelled() => {
                 b.fail(true, ABORTED);
                 send_all(b, tx);
-                return false;
+                return Ok(false);
             }
             n = bytes.next() => n,
         };
@@ -359,13 +378,13 @@ pub async fn read_sse(
             Some(Err(e)) => {
                 b.fail(false, format!("Stream failed: {e}"));
                 send_all(b, tx);
-                return false;
+                return Ok(false);
             }
             None => (decoder.finish().into_iter().collect(), true),
         };
         for payload in payloads {
             if payload.trim() == "[DONE]" {
-                return true;
+                return Ok(true);
             }
             let Ok(event) = serde_json::from_str::<Value>(&payload) else {
                 tracing::debug!("skipping a chunk that is not JSON");
@@ -377,18 +396,28 @@ pub async fn read_sse(
                     .and_then(Value::as_str)
                     .map(str::to_string)
                     .unwrap_or_else(|| err.to_string());
+                let code = err.get("code").and_then(Value::as_u64);
+                if first
+                    && refused(
+                        code.and_then(|c| u16::try_from(c).ok()).unwrap_or(0),
+                        &err.to_string(),
+                    )
+                {
+                    return Err(message);
+                }
                 b.fail(false, message);
                 send_all(b, tx);
-                return false;
+                return Ok(false);
             }
+            first = false;
             let go_on = on_event(b, &event);
             send_all(b, tx);
             if !go_on {
-                return true;
+                return Ok(true);
             }
         }
         if last {
-            return true;
+            return Ok(true);
         }
     }
 }

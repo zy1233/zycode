@@ -177,8 +177,8 @@ class ModelChoice:
     context_window: int | None = None
     thinking_format: ThinkingFormat | None = None
     # Send the thinking of earlier assistant messages back to the endpoint
-    # (``Model.replay_reasoning``).
-    replay_reasoning: bool = False
+    # (``Model.replay_reasoning``). ``None``: not written, and the endpoint decides.
+    replay_reasoning: bool | None = None
     # The seconds that the agent waits for the next chunk of an answer before it ends the stream
     # with an error (``Model.stream_chunk_timeout``). ``0``: no limit. ``None``: not written, and
     # the default applies (``resolve_chat_model``).
@@ -475,8 +475,9 @@ class CliConfig:
     reasoning: bool | None = None
     thinking_format: ThinkingFormat | None = None
     # ``[model] replay_reasoning``: send the thinking of earlier assistant messages back to the
-    # endpoint of the default model (``Model.replay_reasoning``). Off unless the user asks.
-    replay_reasoning: bool = False
+    # endpoint of the default model (``Model.replay_reasoning``). ``None``: not set, and only
+    # OpenRouter gets it.
+    replay_reasoning: bool | None = None
     # ``[model] stream_chunk_timeout_seconds``: the seconds that the agent waits for the next chunk
     # of an answer of the default model (``ModelChoice.stream_chunk_timeout_seconds``). ``None``:
     # not set.
@@ -856,7 +857,7 @@ def _from_toml(data: dict[str, Any]) -> CliConfig:
         thinking_format_raw = data.get("thinking_format")
     thinking_format = _model_thinking_format(thinking_format_raw, "[model]")
 
-    def _model_replay_reasoning(value: object, where: str) -> bool:
+    def _model_replay_reasoning(value: object, where: str) -> bool | None:
         replay, note = _replay_reasoning(value, where)
         if note is not None:
             format_notes.append(note)
@@ -2035,17 +2036,18 @@ def _thinking_format(value: object, where: str) -> tuple[ThinkingFormat | None, 
     return None, f'thinking_format of {where} must be "openai" or "gemini". It is ignored.'
 
 
-def _replay_reasoning(value: object, where: str) -> tuple[bool, str | None]:
-    """The ``replay_reasoning`` of one model: ``(on, None)``, or ``(False, note)``.
+def _replay_reasoning(value: object, where: str) -> tuple[bool | None, str | None]:
+    """The ``replay_reasoning`` of one model: ``(value, None)``, or ``(None, note)``.
 
     Only ``true`` and ``false`` are values. It is a setting that sends more to the endpoint, so
-    a text such as ``"yes"`` is not read as ``true``: it is dropped, and the note says so.
+    a text such as ``"yes"`` is not read as ``true``: it is dropped, and the note says so. With
+    no value, ``None``: the endpoint decides (``Model.replay_reasoning``).
     """
     if value is None:
-        return False, None
+        return None, None
     if isinstance(value, bool):
         return value, None
-    return False, f"replay_reasoning of {where} must be true or false. It is ignored."
+    return None, f"replay_reasoning of {where} must be true or false. It is ignored."
 
 
 def _stream_chunk_timeout(value: object, where: str) -> tuple[float | None, str | None]:

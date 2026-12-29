@@ -67,10 +67,16 @@ api_key_env = "REAL_LLM_API_KEY" # key for `provider` only; other providers use 
 # each assistant message. A model that thinks across tool calls (DeepSeek, and the gateways that
 # serve it, with `provider = "openai"` or `provider = "deepseek"`) loses its own line of thought
 # when none of it comes back, and works out the same conclusions again in every turn. Only while
-# thinking is on (`thinking_level` is not "off"). Off unless you set it: the OpenAI API and some
-# gateways refuse an unknown field of a message. If a gateway does, the agent notices (400 or 422
-# that names `reasoning_content`), asks again without the thinking, and sends none to that model
-# until it restarts. DeepSeek's own API needs no setting: it always gets the thinking back.
+# thinking is on (`thinking_level` is not "off"). Off unless you set it, but see OpenRouter below:
+# the OpenAI API and some gateways refuse an unknown field of a message. If a gateway does, the
+# agent notices (400 or 422 that names `reasoning_content`), asks again without the thinking, and
+# sends none to that model until it restarts. DeepSeek's own API needs no setting: it always gets
+# the thinking back.
+# Some models show only a summary and give the thinking encrypted (`reasoning_details` of
+# OpenRouter). The session file then keeps it, and it goes back in place of the summary, only to the
+# same model at the same address. If the gateway refuses it, the agent asks again without it.
+# OpenRouter gets its `reasoning_details` back also when this is not set. The requests are larger
+# and can cost more; `false` turns it off.
 # replay_reasoning = true
 # The context window of the model, in tokens (a whole number). With it the agent tells a client how
 # full the context is (ACP `usage_update`; the VS Code extension shows it as a Context row), and

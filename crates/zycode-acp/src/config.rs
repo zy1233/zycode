@@ -47,7 +47,8 @@ pub struct ModelChoice {
     pub supports_images: Option<bool>,
     pub context_window: Option<u64>,
     pub thinking_format: Option<ThinkingFormat>,
-    pub replay_reasoning: bool,
+    /// `None`: not written, and the endpoint decides (`Model::replay_reasoning`).
+    pub replay_reasoning: Option<bool>,
     pub reasoning: Option<bool>,
     /// The tokenizer that `pi/session/context` counts with: a name of `data/tokenizers.json`,
     /// or `"none"` for the estimate. `None`: not written, and the manifest picks one from the
@@ -66,7 +67,7 @@ impl ModelChoice {
             supports_images: None,
             context_window: None,
             thinking_format: None,
-            replay_reasoning: false,
+            replay_reasoning: None,
             reasoning: None,
             tokenizer: None,
         }
@@ -1368,10 +1369,7 @@ fn read_choice(
             }),
         context_window,
         thinking_format,
-        replay_reasoning: table
-            .get("replay_reasoning")
-            .and_then(Toml::as_bool)
-            .unwrap_or(false),
+        replay_reasoning: table.get("replay_reasoning").and_then(Toml::as_bool),
         reasoning: table.get("reasoning").and_then(Toml::as_bool),
         tokenizer,
         id,
@@ -1704,6 +1702,32 @@ id = "c"
         assert_eq!(config.models[1].base_url.as_deref(), Some("https://gw/v1"));
         assert_eq!(config.models[1].context_window, None);
         assert_eq!(config.models[2].base_url, None);
+    }
+
+    #[test]
+    fn replay_reasoning_is_what_the_entry_says_and_never_inherited() {
+        let config = config_of(
+            r#"
+[model]
+provider = "openai"
+id = "a"
+replay_reasoning = true
+[[models]]
+id = "b"
+[[models]]
+id = "c"
+replay_reasoning = false
+[[models]]
+id = "d"
+replay_reasoning = "yes"
+"#,
+        );
+        let read: Vec<Option<bool>> = config
+            .models
+            .iter()
+            .map(|m| m.to_model(ThinkingLevel::High).replay_reasoning)
+            .collect();
+        assert_eq!(read, [Some(true), None, Some(false), None]);
     }
 
     /// `tokenizer` of a model: a name of the manifest or `none`, never inherited; another value

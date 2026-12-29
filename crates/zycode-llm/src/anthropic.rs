@@ -523,4 +523,27 @@ mod tests {
         assert_eq!(user[1]["content"][0]["cache_control"], ephemeral());
         assert_eq!(user[2], json!({"type": "text", "text": "next"}));
     }
+
+    #[test]
+    fn the_reasoning_details_of_another_service_never_go_to_anthropic() {
+        let mut model = Model::new("anthropic", "claude");
+        model.reasoning = true;
+        model.replay_reasoning = Some(true);
+        model.base_url = Some("https://openrouter.ai/api".into());
+        let mut assistant = AssistantMessage::empty("langchain", "anthropic", "claude");
+        assistant.content.push(ContentBlock::Thinking {
+            thinking: "a summary".into(),
+            signature: None,
+        });
+        assistant.content.push(ContentBlock::text("done"));
+        assistant.reasoning_replay = Some(zycode_core::ReasoningReplay {
+            endpoint: "https://openrouter.ai/api".into(),
+            details: vec![json!({"type": "reasoning.encrypted", "data": "SECRET"})],
+        });
+        let out = convert_messages(&model, &[Message::Assistant(assistant)]);
+        assert_eq!(
+            Value::Array(out),
+            json!([{"role": "assistant", "content": [{"type": "text", "text": "done"}]}])
+        );
+    }
 }

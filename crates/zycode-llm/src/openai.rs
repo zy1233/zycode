@@ -5,7 +5,8 @@
 //! own API or a gateway that serves DeepSeek models: the own API gets `thinking` switched on or
 //! off and the thinking of earlier messages back as `reasoning_content` (`deepseek_replay.py`);
 //! a gateway gets no thinking parameters, and the thinking back only when the model entry asks
-//! (`replay_reasoning`), as `provider = "openai"` does.
+//! (`replay_reasoning`), as `provider = "openai"` does. Thinking that came as `reasoning_details`
+//! goes back as such (`reasoning_details.rs`).
 
 use std::collections::HashSet;
 use std::sync::{LazyLock, Mutex};
@@ -23,6 +24,7 @@ use zycode_core::{
 
 use crate::http::{self, HttpSettings, Outcome, send_all};
 use crate::openrouter;
+use crate::reasoning_details::{self, Collector, Gate, REASONING_DETAILS};
 
 pub const DEFAULT_BASE_URL: &str = "https://api.openai.com/v1";
 /// `langchain_deepseek`'s `DEFAULT_API_BASE`; `DEEPSEEK_API_BASE` replaces it.
@@ -167,10 +169,10 @@ fn replay_key(model: &Model) -> (String, String) {
     )
 }
 
-/// Whether the request carries the thinking of the earlier assistant messages
-/// (`_replays_reasoning`). Both gates of thinking must be open; then DeepSeek's own API always
-/// gets it, and another endpoint only when the model entry asks (`replay_reasoning`) and the
-/// endpoint has not refused it in this process.
+/// Whether the request carries the thinking of each earlier assistant message, as text when there
+/// is nothing better (`_replays_reasoning`). Both gates of thinking must be open; then DeepSeek's
+/// own API always gets it, and another endpoint only when the model entry asks
+/// (`replay_reasoning = true`) and the endpoint has not refused it in this process.
 pub fn replays_reasoning(model: &Model, level: Option<ThinkingLevel>) -> bool {
     let provider = model.provider.to_ascii_lowercase();
     if provider != "openai" && provider != "deepseek" {
@@ -182,11 +184,42 @@ pub fn replays_reasoning(model: &Model, level: Option<ThinkingLevel>) -> bool {
     if is_official_deepseek(model) {
         return true;
     }
-    model.replay_reasoning
+    model.replay_reasoning == Some(true)
         && !REPLAY_REFUSED
             .lock()
             .map(|set| set.contains(&replay_key(model)))
             .unwrap_or(false)
+}
+
+/// Whether an entry with no `replay_reasoning` sends the `reasoning_details` back
+/// (`details_by_default`): only to OpenRouter, which documents that they go back unchanged. Its
+/// answers bring them for the models that show only a summary too. The text of a message without
+/// them stays out: nothing says whether it is the thinking or a summary.
+fn details_by_default(model: &Model, level: Option<ThinkingLevel>) -> bool {
+    let provider = model.provider.to_ascii_lowercase();
+    model.replay_reasoning.is_none()
+        && matches!(provider.as_str(), "openai" | "deepseek")
+        && model.thinking_enabled(level)
+        && openrouter::is_openrouter(model.base_url.as_deref().unwrap_or(""))
+}
+
+/// What a request sends back of the thinking of the earlier assistant messages.
+#[derive(Debug, Clone, Default)]
+struct Replay {
+    /// Every message carries `reasoning_content`, unless it carries its `reasoning_details`.
+    text: bool,
+    /// The messages that can bring their `reasoning_details` do.
+    details: Option<Gate>,
+}
+
+impl Replay {
+    fn of(model: &Model, level: Option<ThinkingLevel>) -> Self {
+        let text = replays_reasoning(model, level);
+        Self {
+            text,
+            details: details_gate(model, text || details_by_default(model, level)),
+        }
+    }
 }
 
 /// An answer that refuses `reasoning_content` on a message (`_is_replay_refusal`): 400 (OpenAI:
@@ -262,9 +295,23 @@ pub fn convert_messages(model: &Model, context: &LlmContext) -> Vec<Value> {
 /// The `messages` of the request. With `replay`, every assistant message carries its thinking
 /// as `reasoning_content` (an empty string when it has none: DeepSeek wants the field on all
 /// of them), and one with tool calls has `""` as its content, not `null`
-/// (`apply_reasoning_replay`).
+/// (`apply_reasoning_replay`). One that kept its `reasoning_details` carries these in place of the
+/// text, when it can ([`Gate`]).
 pub fn convert_messages_with(model: &Model, context: &LlmContext, replay: bool) -> Vec<Value> {
-    convert_messages_for(model, context, context.system_prompt.as_deref(), replay)
+    let system = context.system_prompt.as_deref();
+    let replay = Replay {
+        text: replay,
+        details: details_gate(model, replay),
+    };
+    convert_messages_for(model, context, system, &replay)
+}
+
+/// The gate for the `reasoning_details` of a request. DeepSeek's own API has no such field.
+fn details_gate(model: &Model, replay: bool) -> Option<Gate> {
+    if !replay || is_official_deepseek(model) {
+        return None;
+    }
+    Gate::of(model)
 }
 
 /// The `messages` of the request with `system` as the system prompt (the context's, or the
@@ -273,7 +320,7 @@ fn convert_messages_for(
     model: &Model,
     context: &LlmContext,
     system: Option<&str>,
-    replay: bool,
+    replay: &Replay,
 ) -> Vec<Value> {
     let mut out = Vec::new();
     if let Some(system) = system
@@ -335,14 +382,25 @@ fn convert_messages_for(
                     );
                     entry.insert("tool_calls".into(), Value::Array(calls));
                 }
-                if replay {
+                let entries = replay.details.as_ref().and_then(|g| g.details(assistant));
+                if replay.text || entries.is_some() {
                     if entry.get("content") == Some(&Value::Null) {
                         entry.insert("content".into(), Value::String(String::new()));
                     }
-                    entry.insert(
-                        REASONING_CONTENT.into(),
-                        Value::String(reasoning_text(&assistant.content)),
-                    );
+                    if let Some(entries) = entries {
+                        entry.insert(REASONING_DETAILS.into(), Value::Array(entries.to_vec()));
+                    } else {
+                        // The text of a message with entries is a summary, or another model's.
+                        // Only DeepSeek's own API must have what there is.
+                        let hidden =
+                            assistant.reasoning_replay.is_some() && !is_official_deepseek(model);
+                        let text = if hidden {
+                            String::new()
+                        } else {
+                            reasoning_text(&assistant.content)
+                        };
+                        entry.insert(REASONING_CONTENT.into(), Value::String(text));
+                    }
                 }
                 out.push(Value::Object(entry));
             }
@@ -392,19 +450,17 @@ fn convert_messages_for(
     out
 }
 
-/// The request body. It carries the thinking of earlier messages when [`replays_reasoning`]
-/// says so.
+/// The request body. It carries the thinking of earlier messages as [`Replay::of`] says.
 pub fn request_body(model: &Model, context: &LlmContext, options: &StreamOptions) -> Value {
-    let replay = replays_reasoning(model, options.reasoning);
-    request_body_with(model, context, options, replay)
+    let replay = Replay::of(model, options.reasoning);
+    request_body_for(model, context, options, &replay)
 }
 
-/// The request body, with or without the thinking of earlier messages.
-pub fn request_body_with(
+fn request_body_for(
     model: &Model,
     context: &LlmContext,
     options: &StreamOptions,
-    replay: bool,
+    replay: &Replay,
 ) -> Value {
     let mut body = Map::new();
     body.insert("model".into(), model.model_id.clone().into());
@@ -538,10 +594,12 @@ struct ChunkState {
     /// `provider = "openai"` only: Gemini's thoughts inside the text (tags are parsed only
     /// when the request asked for Gemini thinking).
     splitter: Option<crate::thought::ThoughtTagSplitter>,
+    /// The `reasoning_details`, when the later requests send them back.
+    details: Option<Collector>,
 }
 
 impl ChunkState {
-    fn new(model: &Model, options: &StreamOptions) -> Self {
+    fn new(model: &Model, options: &StreamOptions, keep_details: bool) -> Self {
         let splitter = model.provider.eq_ignore_ascii_case("openai").then(|| {
             crate::thought::ThoughtTagSplitter::new(
                 thinking_format(model) == ThinkingFormat::Gemini
@@ -553,6 +611,7 @@ impl ChunkState {
             open_call: None,
             finish: None,
             splitter,
+            details: keep_details.then(Collector::default),
         }
     }
 
@@ -620,6 +679,11 @@ impl ChunkState {
             if let Some(thinking) = thinking {
                 b.thinking_delta(thinking);
             }
+            if let Some(kept) = self.details.as_mut()
+                && let Some(pieces) = delta.get(REASONING_DETAILS)
+            {
+                kept.add(pieces);
+            }
             if let Some(text) = delta.get("content").and_then(Value::as_str) {
                 let google_thought =
                     delta.pointer("/extra_content/google/thought") == Some(&Value::Bool(true));
@@ -678,11 +742,12 @@ async fn run(
     b.parse_structured_output(options.response_schema.is_some());
     b.start();
     send_all(&mut b, &tx);
-    let replay = replays_reasoning(&model, options.reasoning);
-    // DeepSeek's own API needs the thinking, so it is not asked again without it.
-    let replay_can_be_dropped = replay && !is_official_deepseek(&model);
+    let mut replay = Replay::of(&model, options.reasoning);
+    // The answer keeps its entries, also after the request went without the older ones.
+    let details = replay.details.clone();
     let mut replay_dropped = false;
-    let mut body = request_body_with(&model, &context, &options, replay);
+    let mut details_dropped = false;
+    let mut body = request_body_for(&model, &context, &options, &replay);
     let mut headers = Vec::new();
     if let Some(key) = options.api_key.as_deref().filter(|k| !k.is_empty()) {
         headers.push(("authorization", format!("Bearer {key}")));
@@ -690,10 +755,19 @@ async fn run(
     let url = endpoint(&model);
     openrouter::add_attribution(&mut headers, &url);
     let signal = options.signal.clone();
-    let response = loop {
-        let may_refuse = replay_can_be_dropped && !replay_dropped;
-        let refused = move |status: u16, text: &str| may_refuse && is_replay_refusal(status, text);
-        match http::post_with(
+    let mut state = loop {
+        // DeepSeek's own API needs the thinking, so it is not asked again without it.
+        let has_text = replay.text && !is_official_deepseek(&model);
+        let has_details = replay.details.is_some() && reasoning_details::carried(&body["messages"]);
+        // Which of the two the endpoint refused. The entries go first: without them, the request
+        // may still bring the text of other messages.
+        let of_details = std::sync::atomic::AtomicBool::new(false);
+        let refused = |status: u16, text: &str| {
+            let entries = has_details && reasoning_details::is_refusal(status, text);
+            of_details.store(entries, std::sync::atomic::Ordering::Relaxed);
+            entries || (has_text && is_replay_refusal(status, text))
+        };
+        let answer = http::post_with(
             &http,
             &url,
             &headers,
@@ -704,32 +778,57 @@ async fn run(
             &tx,
             &refused,
         )
-        .await
-        {
-            Ok(Outcome::Response(r)) => break r,
+        .await;
+        let refusal = match answer {
+            Err(message) => message,
             Ok(Outcome::Ended) => return,
-            Err(message) => {
-                // The refusal came before the first chunk, so nothing was shown: ask again at
-                // once, without the thinking. It is not a retry of a transient failure.
-                tracing::warn!(
-                    endpoint = %http::url_for_log(&endpoint(&model)),
-                    model = %model.model_id,
-                    message = %http::text_for_log(&message),
-                    "the endpoint refused reasoning_content on the earlier messages; asking again without it"
-                );
-                replay_dropped = true;
-                body = request_body_with(&model, &context, &options, false);
+            Ok(Outcome::Response(response)) => {
+                let mut state = ChunkState::new(&model, &options, details.is_some());
+                let read = http::read_sse_with(
+                    response,
+                    &signal,
+                    &mut b,
+                    &tx,
+                    |b, chunk| {
+                        state.apply(b, chunk);
+                        true
+                    },
+                    &refused,
+                )
+                .await;
+                match read {
+                    Ok(true) => break state,
+                    Ok(false) => return,
+                    Err(message) => message,
+                }
             }
+        };
+        // The refusal came before the first chunk, so nothing was shown: ask again at once,
+        // without what it refused. It is not a retry of a transient failure.
+        if of_details.load(std::sync::atomic::Ordering::Relaxed) {
+            tracing::warn!(
+                endpoint = %http::url_for_log(&endpoint(&model)),
+                model = %model.model_id,
+                message = %http::text_for_log(&refusal),
+                "the endpoint refused a request with the thinking (reasoning_details) of the \
+                 earlier messages; asking again without it"
+            );
+            details_dropped = true;
+            replay.details = None;
+        } else {
+            tracing::warn!(
+                endpoint = %http::url_for_log(&endpoint(&model)),
+                model = %model.model_id,
+                message = %http::text_for_log(&refusal),
+                "the endpoint refused reasoning_content on the earlier messages; asking again without it"
+            );
+            replay_dropped = true;
+            replay = Replay::default();
         }
+        body = request_body_for(&model, &context, &options, &replay);
     };
-    let mut state = ChunkState::new(&model, &options);
-    let ok = http::read_sse(response, &signal, &mut b, &tx, |b, chunk| {
-        state.apply(b, chunk);
-        true
-    })
-    .await;
-    if !ok {
-        return;
+    if details_dropped && let Some(gate) = &details {
+        gate.remember_refusal(b.message().timestamp);
     }
     if replay_dropped {
         // The request without the thinking worked, so the endpoint refused the thinking and
@@ -747,6 +846,11 @@ async fn run(
     }
     state.flush_splitter(&mut b);
     state.finish_calls(&mut b);
+    if let Some(gate) = &details
+        && let Some(kept) = state.details.take().and_then(|d| d.finish(gate.endpoint()))
+    {
+        b.set_reasoning_replay(kept);
+    }
     b.done(state.finish.unwrap_or(StopReason::Stop));
     send_all(&mut b, &tx);
 }
@@ -857,7 +961,7 @@ mod tests {
         model.base_url = Some("https://gateway.example.test/v1".into());
         model.reasoning = true;
         assert!(!replays_reasoning(&model, high), "the entry does not ask");
-        model.replay_reasoning = true;
+        model.replay_reasoning = Some(true);
         assert!(replays_reasoning(&model, high));
         assert!(!replays_reasoning(&model, Some(ThinkingLevel::Off)));
         assert!(!replays_reasoning(&model, None));
@@ -866,7 +970,7 @@ mod tests {
 
         let mut other = Model::new("anthropic", "c");
         other.reasoning = true;
-        other.replay_reasoning = true;
+        other.replay_reasoning = Some(true);
         assert!(!replays_reasoning(&other, high), "only the OpenAI format");
 
         let mut official = Model::new("deepseek", "deepseek-reasoner");
@@ -886,12 +990,32 @@ mod tests {
         gateway.base_url = Some("https://gateway.example.test/deepseek".into());
         assert!(!is_official_deepseek(&gateway));
         assert!(!replays_reasoning(&gateway, high));
-        gateway.replay_reasoning = true;
+        gateway.replay_reasoning = Some(true);
         assert!(replays_reasoning(&gateway, high));
         REPLAY_REFUSED
             .lock_ignore_poison()
             .insert(replay_key(&gateway));
         assert!(!replays_reasoning(&gateway, high), "it refused before");
+    }
+
+    #[test]
+    fn who_gets_the_thinking() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests/conformance/providers/reasoning_details.json"
+        );
+        let vectors: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        for case in vectors["default"].as_array().unwrap() {
+            let mut model = Model::new(case["provider"].as_str().unwrap(), "who-model");
+            model.base_url = case["base_url"].as_str().map(str::to_string);
+            model.replay_reasoning = case["replay_reasoning"].as_bool();
+            model.reasoning = true;
+            let level = serde_json::from_value(case["level"].clone()).unwrap();
+            let replay = Replay::of(&model, level);
+            assert_eq!(replay.text, case["text"].as_bool().unwrap(), "{case}");
+            let details = replay.details.is_some();
+            assert_eq!(details, case["details"].as_bool().unwrap(), "{case}");
+        }
     }
 
     #[test]

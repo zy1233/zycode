@@ -64,7 +64,10 @@ pub struct Model {
     pub reasoning: bool,
     pub base_url: Option<String>,
     pub thinking_format: Option<ThinkingFormat>,
-    pub replay_reasoning: bool,
+    /// Whether the thinking of the earlier assistant messages goes back to the endpoint. `None`:
+    /// not set, and only OpenRouter gets it, as the `reasoning_details` that it gave
+    /// (`zycode-llm/src/openai.rs`).
+    pub replay_reasoning: Option<bool>,
 }
 
 impl Model {
@@ -78,7 +81,7 @@ impl Model {
             reasoning: false,
             base_url: None,
             thinking_format: None,
-            replay_reasoning: false,
+            replay_reasoning: None,
         }
     }
 

@@ -13,9 +13,15 @@ import time
 from typing import Any
 from urllib.parse import urlsplit
 
-from pi_agent_core.adapters.deepseek_replay import replaying_chat_deepseek
+from pi_agent_core.adapters.deepseek_replay import details_gate, replaying_chat_deepseek
+from pi_agent_core.adapters.deepseek_replay import is_deepseek_api as _is_deepseek_api
 from pi_agent_core.adapters.langchain_convert import agent_tool_to_lc_schema, convert_to_langchain
-from pi_agent_core.adapters.openai_native import NativeRequest, native_request, openai_messages
+from pi_agent_core.adapters.openai_native import (
+    NativeRequest,
+    ThinkingOf,
+    native_request,
+    openai_messages,
+)
 from pi_agent_core.adapters.openai_native import preload as preload_native
 from pi_agent_core.adapters.openai_reasoning import (
     GOOGLE_THOUGHT_FLAG,
@@ -23,6 +29,15 @@ from pi_agent_core.adapters.openai_reasoning import (
     reasoning_chat_openai,
 )
 from pi_agent_core.adapters.openrouter import endpoint_of, missing_headers
+from pi_agent_core.adapters.reasoning_details import (
+    REASONING_DETAILS,
+    Collector,
+    Gate,
+    details_by_default,
+    from_chunk,
+    is_refusal,
+    service_address,
+)
 from pi_agent_core.adapters.sdk_passthrough import pass_lists_through
 from pi_agent_core.event_stream import AssistantMessageEventStream
 from pi_agent_core.frozen import is_frozen
@@ -289,20 +304,6 @@ def _apply_gemini_openai_thinking(kwargs: dict[str, Any], level: ThinkingLevel) 
     return {**kwargs, "extra_body": outer_extra}
 
 
-def _is_deepseek_api(base_url: str | None) -> bool:
-    """True for DeepSeek's own API: no custom endpoint, or one on deepseek.com.
-
-    A gateway that serves DeepSeek models (SiliconFlow, vLLM, ...) has its own idea of
-    "thinking" and may refuse these parameters, so it is left alone. Without a `base_url`,
-    ChatDeepSeek reads DEEPSEEK_API_BASE, so that decides the same way.
-    """
-    url = (base_url or os.environ.get("DEEPSEEK_API_BASE") or "").strip()
-    if not url:
-        return True
-    host = urlsplit(url if "://" in url else f"//{url}").hostname or ""
-    return host == "deepseek.com" or host.endswith(".deepseek.com")
-
-
 def _deepseek_thinking_level(model: Model, level: ThinkingLevel | None) -> ThinkingLevel | None:
     """The level DeepSeek's own API is asked to think at, or None when it is told not to.
 
@@ -357,7 +358,7 @@ def _replays_reasoning(model: Model, level: ThinkingLevel | None) -> bool:
     Both gates of thinking must be open (`model.reasoning` and a `level` other than "off"): a
     request that does not ask for thinking sends none back, as it sends no other parameter of
     it. Then DeepSeek's own API always gets it, and any other endpoint gets it only when the
-    model entry asks (`Model.replay_reasoning`) and the endpoint has not refused it before
+    model entry asks (`Model.replay_reasoning = True`) and the endpoint has not refused it before
     (`_REPLAY_REFUSED`). Only `openai` and `deepseek` have a chat class that can send it.
     """
     if model.provider.lower() not in ("openai", "deepseek"):
@@ -366,7 +367,16 @@ def _replays_reasoning(model: Model, level: ThinkingLevel | None) -> bool:
         return False
     if _replay_is_required(model):
         return True
-    return model.replay_reasoning and _replay_key(model) not in _REPLAY_REFUSED
+    return model.replay_reasoning is True and _replay_key(model) not in _REPLAY_REFUSED
+
+
+def _keeps_details(model: Model, level: ThinkingLevel | None) -> bool:
+    """Whether the answer keeps its ``reasoning_details``, and the request of *model* carries those
+    of the earlier messages: with the thinking (`_replays_reasoning`), and for OpenRouter also when
+    the model entry says nothing (`details_by_default`)."""
+    if details_gate(model) is None or not level or level == "off" or not model.reasoning:
+        return False
+    return details_by_default(model) or _replays_reasoning(model, level)
 
 
 def _is_replay_refusal(error: BaseException) -> bool:
@@ -380,6 +390,24 @@ def _is_replay_refusal(error: BaseException) -> bool:
     """
     status = getattr(error, "status_code", None)
     return status in (400, 422) and "reasoning_content" in str(error).lower()
+
+
+def _status_of(error: BaseException) -> Any:
+    """The HTTP status of *error*, or the ``code`` of an error that came inside the stream.
+
+    A server can start its answer (HTTP 200) before it knows that the provider behind it refuses
+    the request.
+    """
+    status = getattr(error, "status_code", None)
+    body = getattr(error, "body", None)
+    return body.get("code") if status is None and isinstance(body, dict) else status
+
+
+def _carries_details(messages: list[Any], gate: Gate | None) -> bool:
+    """Whether the request of *messages* brings ``reasoning_details``."""
+    return gate is not None and any(
+        isinstance(m, AssistantMessage) and gate.details(m) is not None for m in messages
+    )
 
 
 def _get_attr(obj: Any, key: str, default: Any = None) -> Any:
@@ -698,6 +726,7 @@ def resolve_chat_model(
         kwargs.setdefault("stream_usage", True)
         # The thinking goes back to the gateway only if the model entry asks for it.
         kwargs["replay_reasoning"] = _replays_reasoning(model, reasoning)
+        kwargs["keep_details"] = _keeps_details(model, reasoning)
         _with_stream_chunk_timeout(kwargs, chat_cls, model, reasoning)
         return pass_lists_through(chat_cls(**kwargs))
     if provider == "anthropic":
@@ -721,6 +750,7 @@ def resolve_chat_model(
         # was asked to think (and gets nothing it did not ask for); a gateway is left alone
         # unless the model entry asks for it.
         kwargs["replay_reasoning"] = _replays_reasoning(model, reasoning)
+        kwargs["keep_details"] = _keeps_details(model, reasoning)
         _with_stream_chunk_timeout(kwargs, chat_cls, model, reasoning)
         return pass_lists_through(chat_cls(**kwargs))
 
@@ -851,7 +881,7 @@ async def langchain_stream(
 
             lc_messages: Any = None
             wire_messages: list[dict[str, Any]] = []
-            thinking_of: dict[int, str] = {}
+            thinking_of: ThinkingOf = {}
             if native is None:
                 lc_messages = convert_to_langchain(transformed, system_prompt, model)
             else:
@@ -927,6 +957,12 @@ async def langchain_stream(
                 )
             else:
                 thought_splitter = None
+
+            # The ``reasoning_details`` of this answer, when the later requests send them back.
+            details_gate_of_request = (
+                details_gate(model) if getattr(base_chat, "keep_details", False) is True else None
+            )
+            kept_details = Collector()
 
             stream.push(StartEvent(partial=_snapshot(partial)))
             stream.set_final_message(partial)
@@ -1036,6 +1072,10 @@ async def langchain_stream(
                 emit_thinking(thinking_delta)
                 emit_text(text_delta)
 
+                if details_gate_of_request is not None:
+                    pieces = getattr(chunk, "additional_kwargs", None) or {}
+                    kept_details.add(from_chunk(pieces.get(REASONING_DETAILS)))
+
                 if hasattr(chunk, "tool_call_chunks") and chunk.tool_call_chunks:
                     flush_thought_splitter()
                     for tcc in chunk.tool_call_chunks:
@@ -1072,13 +1112,16 @@ async def langchain_stream(
             replay_is_on = getattr(base_chat, "replay_reasoning", False) is True
             replay_can_be_dropped = replay_is_on and not _replay_is_required(model)
             replay_dropped = False
+            # The ``reasoning_details`` of the earlier messages have their own refusal, and
+            # OpenRouter gets them without an opt-in.
+            details_dropped = False
 
             async def consume() -> None:
                 # Retry transient failures, but only while no chunk has been
                 # received: once deltas were emitted downstream they cannot be
                 # rolled back, so mid-stream failures surface as error events
                 # (mirrors pi's streamSimple retry scope).
-                nonlocal replay_dropped
+                nonlocal replay_dropped, details_dropped
                 attempt = 0
                 while True:
                     got_chunk = False
@@ -1091,6 +1134,8 @@ async def langchain_stream(
                                     wire_messages,
                                     thinking_of,
                                     replay=getattr(base_chat, "replay_reasoning", False) is True,
+                                    details=details_gate_of_request is not None
+                                    and not (details_dropped or replay_dropped),
                                 )
                             )
                         async for chunk in source:
@@ -1099,6 +1144,8 @@ async def langchain_stream(
                             if signal is not None and getattr(signal, "aborted", False):
                                 raise _Aborted()
                             handle_chunk(chunk)
+                        if details_dropped and details_gate_of_request is not None:
+                            details_gate_of_request.remember_refusal(partial.timestamp)
                         if replay_dropped:
                             # The request without the thinking worked, so the endpoint
                             # refused the thinking, and nothing else.
@@ -1116,6 +1163,24 @@ async def langchain_stream(
                         raise
                     except Exception as e:
                         if (
+                            not replay_dropped
+                            and not details_dropped
+                            and not got_chunk
+                            and _carries_details(transformed, details_gate_of_request)
+                            and is_refusal(_status_of(e), str(e))
+                        ):
+                            # As below, but only these entries go. The request can still bring
+                            # the text of other messages.
+                            base_chat.replay_details = False
+                            details_dropped = True
+                            logger.warning(
+                                "%s refused a request with the thinking (reasoning_details) of "
+                                "the earlier messages (%s). Asking again without it.",
+                                service_address(model) or model.provider,
+                                e,
+                            )
+                            continue
+                        if (
                             replay_can_be_dropped
                             and not replay_dropped
                             and not got_chunk
@@ -1125,6 +1190,7 @@ async def langchain_stream(
                             # ask again at once, without the thinking. It is not a retry of a
                             # transient failure, and it does not use one.
                             base_chat.replay_reasoning = False
+                            base_chat.replay_details = False
                             replay_dropped = True
                             logger.warning(
                                 "%s refused reasoning_content on the earlier messages (%s). "
@@ -1218,6 +1284,8 @@ async def langchain_stream(
 
             partial.content = content_blocks
             partial.stopReason = stop_reason  # type: ignore[assignment]
+            if details_gate_of_request is not None:
+                partial.reasoningReplay = kept_details.finish(details_gate_of_request.endpoint)
 
             # Tool-call turns are not the final answer; only parse plain
             # text completions into structured output.

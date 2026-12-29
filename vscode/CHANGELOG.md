@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- **On OpenRouter, a model that thinks gets its earlier thinking back** (after the next agent release, both engines): on by default for OpenRouter only, and only with a thinking level other than `off`. A request has more input, so it can cost more. `replay_reasoning = false` on the model in `agent.toml` turns it off. The full text is in the [CHANGELOG of the repository](https://github.com/zy1233/zycode/blob/main/CHANGELOG.md).
+
 ## 1.34.0 (2026-12-28)
 
 Stable release. It follows 1.32.0 and repairs the chat view. It bundles the same agent, `zycode-daemon` and `pi-rust` as 1.32.0 (1.11.0). A user of 1.32.0 gets it as an update. If you went back to 1.30.0 by hand, VS Code keeps that version: update the extension by hand.

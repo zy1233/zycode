@@ -20,8 +20,8 @@ pub use agent_loop::{
 };
 pub use events::{AgentEvent, AgentEventKind, EventSink};
 pub use messages::{
-    AssistantMessage, ContentBlock, Message, StopReason, ToolCall, ToolResultMessage, Usage,
-    UserContent, UserMessage,
+    AssistantMessage, ContentBlock, Message, ReasoningReplay, StopReason, ToolCall,
+    ToolResultMessage, Usage, UserContent, UserMessage,
 };
 pub use model::{Model, ThinkingLevel};
 pub use stream::{AssistantEventKind, AssistantMessageEvent, AssistantStream, StreamFn};

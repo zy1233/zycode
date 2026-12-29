@@ -228,6 +228,36 @@ pub struct AssistantMessage {
         skip_serializing_if = "Option::is_none"
     )]
     pub structured_output: Option<Value>,
+    /// The thinking as the service gave it, for a request that sends it back
+    /// (`Model::replay_reasoning`). `pi-python` writes the same field.
+    #[serde(
+        default,
+        rename = "reasoningReplay",
+        deserialize_with = "replay_or_none",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub reasoning_replay: Option<ReasoningReplay>,
+}
+
+/// The `reasoning_details` of one answer (OpenRouter's structured thinking). Some models show only
+/// a summary of their thinking, or none: the thinking itself is in here, encrypted. The entries go
+/// back unchanged and in their order, and only to the model and the address that made them.
+///
+/// It is a field of the message and not the `signature` of a thinking block: Anthropic's API reads
+/// a `signature` as its own.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ReasoningReplay {
+    /// The address of the service, as the adapter compares it (no user name, no query).
+    pub endpoint: String,
+    pub details: Vec<Value>,
+}
+
+/// A value of another shape is no thinking to send back. It must not make the session unreadable.
+fn replay_or_none<'de, D>(deserializer: D) -> Result<Option<ReasoningReplay>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(serde_json::from_value(Value::deserialize(deserializer)?).ok())
 }
 
 fn default_api() -> String {
@@ -252,6 +282,7 @@ impl AssistantMessage {
             error_message: None,
             timestamp: now_ms(),
             structured_output: None,
+            reasoning_replay: None,
         }
     }
 
