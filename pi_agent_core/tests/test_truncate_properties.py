@@ -10,7 +10,7 @@ output, so the tests also say which part of the input the output is.
 
 from __future__ import annotations
 
-from hypothesis import assume, given
+from hypothesis import assume, example, given
 from hypothesis import strategies as st
 
 from pi_agent_core.coding_tools.truncate import truncate_head, truncate_tail
@@ -91,6 +91,24 @@ def test_the_totals_describe_the_input_and_not_the_output(
         assert result.truncated == (lines > max_lines or _byte_len(content) > max_bytes)
 
 
+@given(content=_LINE_TEXT, max_lines=_MAX_LINES, max_bytes=_MAX_BYTES)
+@example(content="hello\nworld\n", max_lines=2, max_bytes=11)
+@example(content="a\n", max_lines=10, max_bytes=1)
+def test_truncated_by_names_a_limit_that_the_input_is_over(
+    content: str, max_lines: int, max_bytes: int
+) -> None:
+    # In the examples only the last newline is over the byte limit, and no line is dropped. pi's
+    # older truncateHead says "lines" there; its newer copy (``packages/durable``) says "bytes".
+    for truncate in (truncate_head, truncate_tail):
+        result = truncate(content, max_lines=max_lines, max_bytes=max_bytes)
+        over = {
+            "lines": result.total_lines > max_lines,
+            "bytes": result.total_bytes > max_bytes,
+            None: not result.truncated,
+        }
+        assert over[result.truncated_by], (truncate.__name__, result.truncated_by, over)
+
+
 @given(
     lines=st.lists(
         st.text(alphabet=st.sampled_from("ab é😀"), max_size=12), min_size=2, max_size=8
@@ -102,8 +120,6 @@ def test_head_keeps_every_line_that_fits_exactly_at_the_byte_limit(
 ) -> None:
     # Random limits seldom fall on a line end, so an off-by-one passes them. Here the limit is
     # the size of the first k lines: exactly those k lines fit, and one byte less keeps k - 1.
-    # Known edge, inherited from pi's truncateHead and not covered here: when only a trailing
-    # newline is over the limit, no line is dropped and ``truncated_by`` stays "lines".
     assume(lines[-1] != "")
     content = "\n".join(lines)
     k = data.draw(st.integers(min_value=1, max_value=len(lines) - 1))

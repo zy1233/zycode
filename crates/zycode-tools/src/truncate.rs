@@ -103,6 +103,16 @@ fn untruncated(
     }
 }
 
+/// The limit that a cut names when no line passed the byte limit. With all lines kept, only the
+/// last newline is over a limit, and that is the byte limit (pi `packages/durable`).
+fn limit_passed(total_lines: usize, max_lines: usize) -> TruncatedBy {
+    if total_lines > max_lines {
+        TruncatedBy::Lines
+    } else {
+        TruncatedBy::Bytes
+    }
+}
+
 /// Keep the first lines and bytes. Never returns a partial line.
 pub fn truncate_head(content: &str, max_lines: usize, max_bytes: usize) -> TruncationResult {
     let total_bytes = content.len();
@@ -128,7 +138,7 @@ pub fn truncate_head(content: &str, max_lines: usize, max_bytes: usize) -> Trunc
     }
     let mut out = Vec::new();
     let mut out_bytes = 0;
-    let mut truncated_by = TruncatedBy::Lines;
+    let mut truncated_by = limit_passed(total_lines, max_lines);
     for (i, line) in lines.iter().take(max_lines).enumerate() {
         let line_bytes = line.len() + usize::from(i > 0);
         if out_bytes + line_bytes > max_bytes {
@@ -176,7 +186,7 @@ pub fn truncate_tail(content: &str, max_lines: usize, max_bytes: usize) -> Trunc
     }
     let mut out: Vec<&str> = Vec::new();
     let mut out_bytes = 0;
-    let mut truncated_by = TruncatedBy::Lines;
+    let mut truncated_by = limit_passed(total_lines, max_lines);
     let mut last_line_partial = false;
     for line in lines.iter().rev() {
         if out.len() >= max_lines {
@@ -237,6 +247,28 @@ mod tests {
         let r = truncate_tail("x\nabcdef", 10, 3);
         assert_eq!(r.content, "def");
         assert!(r.last_line_partial);
+    }
+
+    /// The first case is from pi: `packages/durable/test/env-truncate.test.ts`.
+    #[test]
+    fn a_last_newline_over_the_byte_limit_is_the_byte_limit() {
+        for truncate in [truncate_head, truncate_tail] {
+            for (content, max_lines, max_bytes, by) in [
+                ("hello\nworld\n", 2, 11, TruncatedBy::Bytes),
+                ("a\n", 10, 1, TruncatedBy::Bytes),
+                ("a\n", 1, 1, TruncatedBy::Bytes),
+                ("a\nb\n", 2, 3, TruncatedBy::Bytes),
+                ("a\nb\n", 1, 100, TruncatedBy::Lines),
+                ("a\nb\n", 1, 1, TruncatedBy::Lines),
+            ] {
+                let r = truncate(content, max_lines, max_bytes);
+                assert_eq!(
+                    r.truncated_by,
+                    Some(by),
+                    "{content:?} {max_lines} {max_bytes}"
+                );
+            }
+        }
     }
 
     #[test]
