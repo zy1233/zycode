@@ -29,7 +29,9 @@ transcripts are still in ``--work``, looks for lookups again. It changes no save
 
 ``--build NAME=FILE`` (twice or more) compares local builds of zycode in place of the three
 programs, for example with the old and the new text of a prompt. They run in the order given, so
-give them the other way round in the next round.
+give them the other way round in the next round. ``--set NAME:replay_reasoning=true`` turns that
+setting on for one of them: the earlier thinking of the model goes back to it. The checks then ask
+the provider first if the model gets that text, and stop when it does not.
 
 The marks of ``answer_lookups.py`` stand beside each run ("look at"). They are the same check for
 every program and no verdict: a person reads them and decides, before a pass counts.
@@ -52,6 +54,7 @@ import time
 import urllib.error
 import urllib.request
 from collections import Counter
+from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
@@ -100,7 +103,11 @@ PROGRAMS: dict[str, dict[str, Any]] = {
 }
 
 
-def local_builds(given: list[str]) -> dict[str, dict[str, Any]]:
+# Settings of zycode (``arena_zycode_agent.py``) that ``--set`` may change for one build.
+SWITCHES = ("replay_reasoning",)
+
+
+def local_builds(given: list[str], switches: Sequence[str] = ()) -> dict[str, dict[str, Any]]:
     """The programs of ``--build NAME=FILE``: zycode with a file in place of the release."""
     found: dict[str, dict[str, Any]] = {}
     for word in given:
@@ -113,6 +120,12 @@ def local_builds(given: list[str]) -> dict[str, dict[str, Any]]:
         found[name] = {**PROGRAMS["zycode"], **more}
     if len(found) == 1:
         raise Problem("one --build compares nothing; give two")
+    for word in switches:
+        name, _, rest = word.partition(":")
+        key, _, value = rest.partition("=")
+        if name not in found or key not in SWITCHES or value not in ("true", "false"):
+            raise Problem(f"--set needs NAME:KEY=true or false, with a KEY of {SWITCHES}: {word}")
+        found[name][key] = value
     return found
 
 
@@ -307,6 +320,57 @@ def highest_price(offers: list[dict[str, Any]]) -> tuple[float, float]:
     return dearest[0], dearest[1]
 
 
+def described_builds() -> dict[str, str]:
+    """The checksum of each build, with its changed settings."""
+    return {
+        name: " ".join([p["sha256"], *(f"{key}={p[key]}" for key in SWITCHES if key in p)])
+        for name, p in PROGRAMS.items()
+    }
+
+
+def send(proxy: CountProxy, body: dict[str, Any]) -> bytes:
+    """One request of the checks through the proxy, as a program would send it."""
+    request = urllib.request.Request(
+        f"{proxy.url('check', proxy.server.server_address[0])}/chat/completions",
+        json.dumps({"model": "x", "stream": True, **body}).encode(),
+        {"Content-Type": "application/json"},
+    )
+    direct = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with direct.open(request, timeout=900) as answer:
+            return bytes(answer.read())
+    except urllib.error.HTTPError as error:
+        text = scrubbed(error.read().decode("utf-8", "replace"))
+        raise Problem(f"the model answered {error.code}: {text}") from error
+
+
+def try_the_thinking(proxy: CountProxy) -> dict[str, Any]:
+    """Does the model get earlier thinking? The same history without it and with it.
+
+    A provider can take the field and drop it without a word. Then both requests count alike.
+    """
+    calls = [
+        {"id": "c1", "type": "function", "function": {"name": "shell", "arguments": "{}"}},
+    ]
+    parameters = {"type": "object", "properties": {"command": {"type": "string"}}}
+    tool = {"type": "function", "function": {"name": "shell", "parameters": parameters}}
+    counts = []
+    for thinking in ("", " ".join(f"Step {n}: the number {n} is noted." for n in range(200))):
+        past = {"role": "assistant", "content": "", "tool_calls": calls}
+        messages = [
+            {"role": "user", "content": "Run the tool once, then answer with the word done."},
+            {**past, "reasoning_content": thinking},
+            {"role": "tool", "tool_call_id": "c1", "content": "ok"},
+        ]
+        send(proxy, {"messages": messages, "tools": [tool]})
+        counts.append(proxy.settle("check", 60)[-1].get("input") or 0)
+    return {"input_without": counts[0], "input_with": counts[1]}
+
+
+# The text of ``try_the_thinking`` has 200 sentences of 7 words, so far more tokens than this.
+THINKING_ARRIVED = 1000
+
+
 def try_the_model(proxy: CountProxy) -> dict[str, Any]:
     """Two equal requests: does the model call a tool, and does the answer name cached tokens?"""
     rules = " ".join(f"Rule {n}: answer with one call of the tool `shell`." for n in range(400))
@@ -316,21 +380,9 @@ def try_the_model(proxy: CountProxy) -> dict[str, Any]:
         {"role": "system", "content": rules},
         {"role": "user", "content": "Print the word hello with echo."},
     ]
-    body = {"model": "x", "stream": True, "messages": messages, "tools": [tool]}
     called = False
     for _ in range(2):
-        request = urllib.request.Request(
-            f"{proxy.url('check', proxy.server.server_address[0])}/chat/completions",
-            json.dumps(body).encode(),
-            {"Content-Type": "application/json"},
-        )
-        direct = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-        try:
-            with direct.open(request, timeout=900) as answer:
-                called = b'"tool_calls"' in answer.read() or called
-        except urllib.error.HTTPError as error:
-            text = scrubbed(error.read().decode("utf-8", "replace"))
-            raise Problem(f"the model answered {error.code}: {text}") from error
+        called = b'"tool_calls"' in send(proxy, {"messages": messages, "tools": [tool]}) or called
     seen = proxy.settle("check", 60)[-2:]
     return {
         "calls_tools": called,
@@ -583,7 +635,7 @@ def prepare(args: argparse.Namespace) -> tuple[Path, CountProxy, str, dict[str, 
     before = saved.get("model", args.model)
     if before != args.model:
         raise Problem(f"{args.out} has results of {before}; give a new folder with --out")
-    builds = {name: p["sha256"] for name, p in PROGRAMS.items()} if args.build else None
+    builds = described_builds() if args.build else None
     if saved and saved.get("builds") != builds:
         raise Problem(f"{args.out} has results of other programs; give a new folder with --out")
     args.work.mkdir(parents=True, exist_ok=True)
@@ -635,6 +687,11 @@ def prepare(args: argparse.Namespace) -> tuple[Path, CountProxy, str, dict[str, 
     say(f"the model says: {json.dumps(facts['model_check'])}")
     if not facts["model_check"]["calls_tools"]:
         raise Problem("the model did not call a tool")
+    if any(p.get("replay_reasoning") == "true" for p in PROGRAMS.values()):
+        facts["thinking_check"] = found = try_the_thinking(proxy)
+        say(f"earlier thinking: {json.dumps(found)}")
+        if found["input_with"] - found["input_without"] < THINKING_ARRIVED:
+            raise Problem("the model does not get the earlier thinking, so there is no difference")
     facts |= {"model": args.model, "effort": settings.effort, "output_limit": settings.max_output}
     facts |= {"one_provider": bool(args.provider), "max_cost": args.max_cost}
     if args.build:
@@ -744,6 +801,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--build", action="append", default=[], metavar="NAME=FILE", help="a local zycode build"
     )
+    parser.add_argument(
+        "--set", action="append", default=[], metavar="NAME:KEY=VALUE", help="for one --build"
+    )
     parser.add_argument("--tasks", nargs="+", default=list(TASKS))
     parser.add_argument("--tasks-folder", type=Path, help="local tasks in place of the download")
     parser.add_argument("--out", type=Path, default=REPO / "benchmarks" / "harness_trial")
@@ -762,9 +822,9 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.command == "wait":
         return wait(args)
-    if args.build:
+    if args.build or args.set:
         try:
-            chosen = local_builds(args.build)
+            chosen = local_builds(args.build, args.set)
         except Problem as problem:
             print(f"PROBLEM: {problem}", flush=True)
             return 1
