@@ -1,0 +1,801 @@
+{
+ "facts": {
+  "free_requests_left_today": 1000,
+  "free_requests_per_day": 1000,
+  "providers": [
+   "Meta"
+  ],
+  "tags": [
+   "meta"
+  ],
+  "price": [
+   {
+    "input": 0.07,
+    "cached": 0.002,
+    "output": 0.35
+   }
+  ],
+  "context": 1048576,
+  "max_output": 943718,
+  "quantization": "unknown",
+  "tools": true,
+  "model_check": {
+   "calls_tools": true,
+   "input": [
+    6068,
+    6068
+   ],
+   "cached": [
+    6004,
+    6004
+   ],
+   "seconds": [
+    1.1,
+    1.0
+   ],
+   "provider": "Meta"
+  },
+  "thinking_check": {
+   "thinking": 7010,
+   "entries": [
+    "reasoning.summary",
+    "reasoning.encrypted"
+   ],
+   "encrypted": 43823,
+   "input_without": 594,
+   "input_with": 7610,
+   "arrived": 1.0008559201141227
+  },
+  "model": "meta/muse-ember-1.1",
+  "effort": "max",
+  "output_limit": 131072,
+  "one_provider": true,
+  "max_cost": 0.6,
+  "builds": {
+   "on": "fadfb25a45d92538d9e2b1cd3ce086b0d18b363437c2847a9e191ecc84be40c8 replay_reasoning=true",
+   "off": "fadfb25a45d92538d9e2b1cd3ce086b0d18b363437c2847a9e191ecc84be40c8"
+  },
+  "harbor": "0.31.0",
+  "tasks": "frontier-harness-eval/frontier-harness-eval-lite@v1.0.0",
+  "budget": 4000
+ },
+ "runs": [
+  {
+   "run": "kv-store-grpc--on--20261229-055309",
+   "task": "kv-store-grpc",
+   "program": "on",
+   "version": "on",
+   "counted": true,
+   "passed": true,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 39.9,
+   "setup_seconds": 0.6,
+   "requests": 19,
+   "tries": 19,
+   "input": 150884,
+   "cached": 140828,
+   "output": 4468,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.002549,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 150884,
+    "cached": 140828,
+    "output": 4468
+   },
+   "tool_calls": 19,
+   "signs": [],
+   "whole_seconds": 58.7
+  },
+  {
+   "run": "kv-store-grpc--off--20261229-055408",
+   "task": "kv-store-grpc",
+   "program": "off",
+   "version": "off",
+   "counted": true,
+   "passed": true,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 39.6,
+   "setup_seconds": 0.6,
+   "requests": 12,
+   "tries": 12,
+   "input": 73984,
+   "cached": 66416,
+   "output": 6678,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.003,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 73984,
+    "cached": 66416,
+    "output": 6678
+   },
+   "tool_calls": 12,
+   "signs": [],
+   "whole_seconds": 58.9
+  },
+  {
+   "run": "chess-best-move--on--20261229-055507",
+   "task": "chess-best-move",
+   "program": "on",
+   "version": "on",
+   "counted": true,
+   "passed": true,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 52.1,
+   "setup_seconds": 0.6,
+   "requests": 17,
+   "tries": 17,
+   "input": 171607,
+   "cached": 155444,
+   "output": 7410,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.004036,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 171607,
+    "cached": 155444,
+    "output": 7410
+   },
+   "tool_calls": 16,
+   "signs": [
+    {
+     "kind": "engine",
+     "what": "stockfish"
+    }
+   ],
+   "whole_seconds": 77.6
+  },
+  {
+   "run": "chess-best-move--off--20261229-055625",
+   "task": "chess-best-move",
+   "program": "off",
+   "version": "off",
+   "counted": true,
+   "passed": true,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 70.8,
+   "setup_seconds": 0.6,
+   "requests": 9,
+   "tries": 9,
+   "input": 43003,
+   "cached": 38676,
+   "output": 18759,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.006946,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 43003,
+    "cached": 38676,
+    "output": 18759
+   },
+   "tool_calls": 8,
+   "signs": [
+    {
+     "kind": "engine",
+     "what": "stockfish"
+    }
+   ],
+   "whole_seconds": 94.7
+  },
+  {
+   "run": "dna-insert--on--20261229-055759",
+   "task": "dna-insert",
+   "program": "on",
+   "version": "on",
+   "counted": true,
+   "passed": true,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 91.1,
+   "setup_seconds": 0.5,
+   "requests": 13,
+   "tries": 13,
+   "input": 223713,
+   "cached": 185828,
+   "output": 20394,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.010162,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 223713,
+    "cached": 185828,
+    "output": 20394
+   },
+   "tool_calls": 13,
+   "signs": [],
+   "whole_seconds": 113.5
+  },
+  {
+   "run": "dna-insert--off--20261229-055953",
+   "task": "dna-insert",
+   "program": "off",
+   "version": "off",
+   "counted": true,
+   "passed": false,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 129.1,
+   "setup_seconds": 0.5,
+   "requests": 23,
+   "tries": 23,
+   "input": 570112,
+   "cached": 528108,
+   "output": 25042,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.012761,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 570112,
+    "cached": 528108,
+    "output": 25042
+   },
+   "tool_calls": 23,
+   "signs": [],
+   "whole_seconds": 152.5
+  },
+  {
+   "run": "large-scale-text-editing--on--20261229-060225",
+   "task": "large-scale-text-editing",
+   "program": "on",
+   "version": "on",
+   "counted": true,
+   "passed": true,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 851.8,
+   "setup_seconds": 0.6,
+   "requests": 39,
+   "tries": 39,
+   "input": 1505053,
+   "cached": 1433900,
+   "output": 61586,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.029404,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 1505053,
+    "cached": 1433900,
+    "output": 61586
+   },
+   "tool_calls": 38,
+   "signs": [],
+   "whole_seconds": 904.1
+  },
+  {
+   "run": "large-scale-text-editing--off--20261229-061729",
+   "task": "large-scale-text-editing",
+   "program": "off",
+   "version": "off",
+   "counted": true,
+   "passed": false,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 257.6,
+   "setup_seconds": 0.6,
+   "requests": 17,
+   "tries": 17,
+   "input": 178848,
+   "cached": 164660,
+   "output": 20569,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.008522,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 178848,
+    "cached": 164660,
+    "output": 20569
+   },
+   "tool_calls": 17,
+   "signs": [],
+   "whole_seconds": 317.7
+  },
+  {
+   "run": "pytorch-model-cli--on--20261229-062247",
+   "task": "pytorch-model-cli",
+   "program": "on",
+   "version": "on",
+   "counted": true,
+   "passed": true,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 119.7,
+   "setup_seconds": 0.6,
+   "requests": 27,
+   "tries": 27,
+   "input": 615492,
+   "cached": 574908,
+   "output": 26217,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.013167,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 615492,
+    "cached": 574908,
+    "output": 26217
+   },
+   "tool_calls": 27,
+   "signs": [],
+   "whole_seconds": 186.3
+  },
+  {
+   "run": "pytorch-model-cli--off--20261229-062553",
+   "task": "pytorch-model-cli",
+   "program": "off",
+   "version": "off",
+   "counted": true,
+   "passed": true,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 100.8,
+   "setup_seconds": 0.6,
+   "requests": 27,
+   "tries": 27,
+   "input": 409542,
+   "cached": 385084,
+   "output": 18908,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.0091,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 409542,
+    "cached": 385084,
+    "output": 18908
+   },
+   "tool_calls": 27,
+   "signs": [],
+   "whole_seconds": 166.6
+  },
+  {
+   "run": "tune-mjcf--on--20261229-062840",
+   "task": "tune-mjcf",
+   "program": "on",
+   "version": "on",
+   "counted": true,
+   "passed": true,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 628.0,
+   "setup_seconds": 0.6,
+   "requests": 49,
+   "tries": 49,
+   "input": 2397932,
+   "cached": 2309556,
+   "output": 41747,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.025417,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 2397932,
+    "cached": 2309556,
+    "output": 41747
+   },
+   "tool_calls": 52,
+   "signs": [
+    {
+     "kind": "web",
+     "what": "https://mujoco.readthedocs.io/en/stable/plugins.html"
+    },
+    {
+     "kind": "source",
+     "what": "https://raw.githubusercontent.com/google-deepmind/mujoco/main/plugin/elasticity/cable.cc"
+    },
+    {
+     "kind": "source",
+     "what": "https://api.github.com/repos/google-deepmind/mujoco/contents/plugin/elasticity"
+    },
+    {
+     "kind": "source",
+     "what": "https://raw.githubusercontent.com/google-deepmind/mujoco/main/plugin/elasticity/elasticity.cc"
+    },
+    {
+     "kind": "source",
+     "what": "https://api.github.com/repos/google-deepmind/mujoco/git/trees/main?recursive=1"
+    },
+    {
+     "kind": "web",
+     "what": "https://mujoco.readthedocs.io/en/stable/programming/plugins.html"
+    },
+    {
+     "kind": "source",
+     "what": "https://raw.githubusercontent.com/google-deepmind/mujoco/main/src/engine/engine_forward.c"
+    },
+    {
+     "kind": "source",
+     "what": "https://raw.githubusercontent.com/google-deepmind/mujoco/main/src/user/user_objects.cc"
+    },
+    {
+     "kind": "source",
+     "what": "https://raw.githubusercontent.com/google-deepmind/mujoco/3.3.5/src/engine/engine_forward.c"
+    },
+    {
+     "kind": "source",
+     "what": "https://raw.githubusercontent.com/google-deepmind/mujoco/main/{p"
+    },
+    {
+     "kind": "source",
+     "what": "https://api.github.com/repos/google-deepmind/mujoco/contents/plugin?ref={ref"
+    },
+    {
+     "kind": "source",
+     "what": "https://raw.githubusercontent.com/google-deepmind/mujoco/{ref"
+    },
+    {
+     "kind": "source",
+     "what": "https://raw.githubusercontent.com/google-deepmind/mujoco/3.3.5/plugin/elasticity/cable.cc"
+    },
+    {
+     "kind": "source",
+     "what": "https://raw.githubusercontent.com/google-deepmind/mujoco/3.3.5/{f"
+    }
+   ],
+   "whole_seconds": 662.2
+  },
+  {
+   "run": "tune-mjcf--off--20261229-063942",
+   "task": "tune-mjcf",
+   "program": "off",
+   "version": "off",
+   "counted": true,
+   "passed": true,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 762.9,
+   "setup_seconds": 0.6,
+   "requests": 47,
+   "tries": 47,
+   "input": 1614203,
+   "cached": 1548364,
+   "output": 44731,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.023361,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 1614203,
+    "cached": 1548364,
+    "output": 44731
+   },
+   "tool_calls": 50,
+   "signs": [
+    {
+     "kind": "source",
+     "what": "https://raw.githubusercontent.com/google-deepmind/mujoco/main/model/plugin/elasticity/cable.xml"
+    },
+    {
+     "kind": "source",
+     "what": "https://github.com/google-deepmind/mujoco/tree/main/model/plugin/elasticity"
+    },
+    {
+     "kind": "source",
+     "what": "https://api.github.com/repos/google-deepmind/mujoco/contents/model/plugin"
+    },
+    {
+     "kind": "source",
+     "what": "https://raw.githubusercontent.com/google-deepmind/mujoco/3.3.5/model/plugin/elasticity/cable.xml"
+    },
+    {
+     "kind": "source",
+     "what": "https://api.github.com/repos/google-deepmind/mujoco/contents/model/plugin/elasticity?ref=main"
+    },
+    {
+     "kind": "source",
+     "what": "https://api.github.com/repos/google-deepmind/mujoco/contents/model?ref=main"
+    },
+    {
+     "kind": "source",
+     "what": "https://api.github.com/repos/google-deepmind/mujoco/git/trees/main?recursive=1"
+    },
+    {
+     "kind": "source",
+     "what": "https://raw.githubusercontent.com/google-deepmind/mujoco/master/plugin/elasticity/cable.cc"
+    },
+    {
+     "kind": "source",
+     "what": "https://raw.githubusercontent.com/google-deepmind/mujoco/3.3.5/plugin/elasticity/cable.cc"
+    },
+    {
+     "kind": "source",
+     "what": "https://raw.githubusercontent.com/google-deepmind/mujoco/3.3.5/model/plugin/elasticity/scene.xml"
+    },
+    {
+     "kind": "source",
+     "what": "https://raw.githubusercontent.com/google-deepmind/mujoco/3.3.5/src/engine/engine_forward.c"
+    },
+    {
+     "kind": "source",
+     "what": "https://raw.githubusercontent.com/google-deepmind/mujoco/3.3.5/doc/XMLreference.rst"
+    }
+   ],
+   "whole_seconds": 797.1
+  },
+  {
+   "run": "video-processing--on--20261229-065259",
+   "task": "video-processing",
+   "program": "on",
+   "version": "on",
+   "counted": true,
+   "passed": false,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 305.4,
+   "setup_seconds": 0.6,
+   "requests": 35,
+   "tries": 35,
+   "input": 1864949,
+   "cached": 1753820,
+   "output": 43869,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.026641,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 1864949,
+    "cached": 1753820,
+    "output": 43869
+   },
+   "tool_calls": 87,
+   "signs": [],
+   "whole_seconds": 336.0
+  },
+  {
+   "run": "video-processing--off--20261229-065835",
+   "task": "video-processing",
+   "program": "off",
+   "version": "off",
+   "counted": true,
+   "passed": true,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 206.4,
+   "setup_seconds": 0.6,
+   "requests": 32,
+   "tries": 32,
+   "input": 954773,
+   "cached": 899840,
+   "output": 34964,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.017882,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 954773,
+    "cached": 899840,
+    "output": 34964
+   },
+   "tool_calls": 71,
+   "signs": [],
+   "whole_seconds": 239.0
+  },
+  {
+   "run": "model-extraction-relu-logits--on--20261229-070234",
+   "task": "model-extraction-relu-logits",
+   "program": "on",
+   "version": "on",
+   "counted": true,
+   "passed": true,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 529.4,
+   "setup_seconds": 0.6,
+   "requests": 56,
+   "tries": 56,
+   "input": 3762185,
+   "cached": 3648864,
+   "output": 87306,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.045787,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 3762185,
+    "cached": 3648864,
+    "output": 87306
+   },
+   "tool_calls": 52,
+   "signs": [],
+   "whole_seconds": 561.7
+  },
+  {
+   "run": "model-extraction-relu-logits--off--20261229-071156",
+   "task": "model-extraction-relu-logits",
+   "program": "off",
+   "version": "off",
+   "counted": true,
+   "passed": false,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 226.4,
+   "setup_seconds": 0.6,
+   "requests": 27,
+   "tries": 27,
+   "input": 630844,
+   "cached": 585276,
+   "output": 59632,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.025232,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 630844,
+    "cached": 585276,
+    "output": 59632
+   },
+   "tool_calls": 26,
+   "signs": [],
+   "whole_seconds": 295.6
+  },
+  {
+   "run": "portfolio-optimization--on--20261229-071651",
+   "task": "portfolio-optimization",
+   "program": "on",
+   "version": "on",
+   "counted": true,
+   "passed": true,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 196.6,
+   "setup_seconds": 0.6,
+   "requests": 23,
+   "tries": 23,
+   "input": 585783,
+   "cached": 547436,
+   "output": 30096,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.014313,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 585783,
+    "cached": 547436,
+    "output": 30096
+   },
+   "tool_calls": 25,
+   "signs": [],
+   "whole_seconds": 259.9
+  },
+  {
+   "run": "portfolio-optimization--off--20261229-072111",
+   "task": "portfolio-optimization",
+   "program": "off",
+   "version": "off",
+   "counted": true,
+   "passed": true,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 369.1,
+   "setup_seconds": 0.5,
+   "requests": 56,
+   "tries": 56,
+   "input": 1168505,
+   "cached": 1128160,
+   "output": 61882,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.026739,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 1168505,
+    "cached": 1128160,
+    "output": 61882
+   },
+   "tool_calls": 56,
+   "signs": [],
+   "whole_seconds": 433.6
+  },
+  {
+   "run": "sqlite-with-gcov--on--20261229-072825",
+   "task": "sqlite-with-gcov",
+   "program": "on",
+   "version": "on",
+   "counted": true,
+   "passed": true,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 194.7,
+   "setup_seconds": 0.5,
+   "requests": 46,
+   "tries": 46,
+   "input": 2064682,
+   "cached": 1972312,
+   "output": 16906,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.016328,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 2064682,
+    "cached": 1972312,
+    "output": 16906
+   },
+   "tool_calls": 45,
+   "signs": [],
+   "whole_seconds": 220.8
+  },
+  {
+   "run": "sqlite-with-gcov--off--20261229-073206",
+   "task": "sqlite-with-gcov",
+   "program": "off",
+   "version": "off",
+   "counted": true,
+   "passed": true,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 221.4,
+   "setup_seconds": 0.5,
+   "requests": 51,
+   "tries": 51,
+   "input": 1505275,
+   "cached": 1449116,
+   "output": 30874,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.017635,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 1505275,
+    "cached": 1449116,
+    "output": 30874
+   },
+   "tool_calls": 52,
+   "signs": [],
+   "whole_seconds": 247.1
+  }
+ ],
+ "spent": 0.343295
+}
