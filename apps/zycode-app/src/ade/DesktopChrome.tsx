@@ -272,7 +272,7 @@ export function buildMenuSections(
         {
           label: t("menu.daemon.keepInTray"),
           checked: store.minimizeToTray(),
-          onSelect: () => store.minimizeToTray.update((v) => !v),
+          onSelect: () => store.setMinimizeToTray(!store.minimizeToTray()),
         },
       ],
     },
@@ -403,11 +403,33 @@ export function buildTrayMenu(
   actions: DesktopActions,
 ): MenuItemEntry[] {
   const status = store.daemonStatus();
+  const pendingCount = store.allPendingApprovals().length;
+  const questionCount = store.allPendingQuestions().length;
   const statusLabel = store.connected()
     ? t("tray.statusOnline", { pid: status?.pid ?? "?", count: store.sessions().length })
     : t("tray.statusOffline");
 
   return [
+    pendingCount > 0
+      ? {
+          label: t("tray.pendingApprovals", { count: pendingCount }),
+          onSelect: () => {
+            actions.showMainWindow();
+            store.setupWizardOpen.set(false);
+            store.activeTab.set("approvals");
+          },
+        }
+      : null,
+    questionCount > 0
+      ? {
+          label: t("tray.pendingQuestions", { count: questionCount }),
+          onSelect: () => {
+            actions.showMainWindow();
+            store.openPendingQuestion();
+          },
+        }
+      : null,
+    pendingCount + questionCount > 0 ? { type: "separator" as const } : null,
     {
       label: t("tray.show"),
       onSelect: () => actions.showMainWindow(),
@@ -447,7 +469,7 @@ export function buildTrayMenu(
     {
       label: t("tray.keepInTray"),
       checked: store.minimizeToTray(),
-      onSelect: () => store.minimizeToTray.update((v) => !v),
+      onSelect: () => store.setMinimizeToTray(!store.minimizeToTray()),
     },
     { type: "separator" },
     {

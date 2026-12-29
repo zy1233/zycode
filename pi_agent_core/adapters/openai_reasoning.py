@@ -28,6 +28,10 @@ gateway that takes ``reasoning_content`` on an assistant message can get it: wit
 for, the chat class puts the thinking of each assistant message into the request, in the shape of
 ``provider = "deepseek"`` (``deepseek_replay``). The OpenAI API itself refuses unknown fields of a
 message, so this is opt-in, and ``langchain_stream`` asks again without it when a gateway refuses.
+
+The text of the thinking is all of it only for some models. For the others, OpenRouter gives the
+thinking as ``reasoning_details`` too, and these go back in place of the text
+(``reasoning_details``).
 """
 
 from __future__ import annotations
@@ -40,6 +44,7 @@ from langchain_core.messages import AIMessageChunk
 from pi_agent_core.adapters.deepseek_replay import (
     apply_reasoning_replay,
     flatten_assistant_content,
+    keep_streamed_details,
 )
 
 REASONING_CONTENT = "reasoning_content"
@@ -246,12 +251,16 @@ def reasoning_chat_openai() -> type:
         # adapter decides (``langchain_stream.resolve_chat_model``), and it can turn it off
         # again when the gateway refuses the field.
         replay_reasoning: bool = False
+        # Off after the gateway refused the ``reasoning_details`` of this request.
+        replay_details: bool = True
 
         # ``*args`` and ``**kwargs``: this is a private LangChain method, and a later release
         # may add a parameter. It is passed on as it is.
         def _convert_chunk_to_generation_chunk(self, chunk: Any, *args: Any, **kwargs: Any) -> Any:
             generation_chunk = super()._convert_chunk_to_generation_chunk(chunk, *args, **kwargs)
             keep_streamed_reasoning(chunk, generation_chunk)
+            if self.replay_reasoning:
+                keep_streamed_details(chunk, generation_chunk)
             return generation_chunk
 
         def _get_request_payload(
@@ -261,7 +270,7 @@ def reasoning_chat_openai() -> type:
             # The Responses API has ``input``, not ``messages``: nothing to add there.
             if self.replay_reasoning and isinstance(payload.get("messages"), list):
                 sent = self._convert_input(input_).to_messages()
-                if apply_reasoning_replay(sent, payload["messages"]):
+                if apply_reasoning_replay(sent, payload["messages"], details=self.replay_details):
                     flatten_assistant_content(payload["messages"])
             return payload
 

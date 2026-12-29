@@ -11,7 +11,7 @@ import {
   type SlashArgCommand,
   type SlashArgOption,
 } from "../core/composer.js";
-import type { ContextCardView } from "../core/context-breakdown.js";
+import { CONTEXT_GRID_COLUMNS, contextCellTooltip, type ContextCardView } from "../core/context-breakdown.js";
 import { toolCopyText } from "../core/copy.js";
 import { parseMarkdown } from "../core/markdown.js";
 import { MarkdownStream } from "../core/markdownStream.js";
@@ -208,7 +208,21 @@ const composer = el(
   input,
   composerBar,
 );
-root.append(header, banner, transcript, btwPanel, composer);
+const contextTooltipSwatch = el("span", { class: "context-swatch", ariaHidden: true });
+const contextTooltipText = el("span", { class: "context-tooltip-text" });
+const contextTooltip = el(
+  "div",
+  {
+    id: "context-cell-tooltip",
+    class: "context-tooltip",
+    role: "tooltip",
+    dataset: { testid: "context-tooltip" },
+  },
+  contextTooltipSwatch,
+  contextTooltipText,
+);
+contextTooltip.setAttribute("popover", "hint");
+root.append(header, banner, transcript, btwPanel, composer, contextTooltip);
 
 /**
  * The text of an answer is drawn at most once in this time. A draw reads the whole text again and makes
@@ -1848,6 +1862,223 @@ function addNotice(level: string, text: string, actions?: NoticeAction[]): HTMLE
   return node;
 }
 
+let activeContextCell: HTMLElement | null = null;
+let activeContextGrid: HTMLElement | null = null;
+let activeContextScrollTop = 0;
+let contextTooltipHideTimer: number | undefined;
+
+function cancelContextTooltipHide(): void {
+  if (contextTooltipHideTimer !== undefined) {
+    window.clearTimeout(contextTooltipHideTimer);
+    contextTooltipHideTimer = undefined;
+  }
+}
+
+function isContextTooltipOpen(): boolean {
+  try {
+    if (contextTooltip.matches(":popover-open")) return true;
+  } catch {
+    // Older engines that lack `:popover-open` rely on `.visible`.
+  }
+  return contextTooltip.classList.contains("visible");
+}
+
+function clearContextGridHighlight(): void {
+  if (!activeContextGrid) return;
+  activeContextGrid.classList.remove("is-hovered-group");
+  for (const matched of Array.from(activeContextGrid.querySelectorAll(".context-cell.is-match"))) {
+    matched.classList.remove("is-match");
+  }
+  activeContextGrid = null;
+}
+
+function hideContextTooltip(): void {
+  cancelContextTooltipHide();
+  if (activeContextCell) {
+    activeContextCell.removeAttribute("aria-describedby");
+    activeContextCell = null;
+  }
+  clearContextGridHighlight();
+  const popoverEl = contextTooltip as HTMLElement & { hidePopover?: () => void };
+  if (typeof popoverEl.hidePopover === "function") {
+    try {
+      if (isContextTooltipOpen()) popoverEl.hidePopover();
+    } catch {
+      // Ignore if already closed.
+    }
+  }
+  contextTooltip.classList.remove("visible");
+  delete contextTooltip.dataset.open;
+  delete contextTooltip.dataset.placement;
+}
+
+function scheduleHideContextTooltip(): void {
+  cancelContextTooltipHide();
+  contextTooltipHideTimer = window.setTimeout(() => {
+    contextTooltipHideTimer = undefined;
+    hideContextTooltip();
+  }, 80);
+}
+
+function showContextTooltip(cell: HTMLElement): void {
+  cancelContextTooltipHide();
+  const text = cell.dataset.tooltip;
+  if (!text) {
+    hideContextTooltip();
+    return;
+  }
+  const kind = cell.dataset.kind ?? "free";
+  if (activeContextCell && activeContextCell !== cell) {
+    activeContextCell.removeAttribute("aria-describedby");
+  }
+  activeContextCell = cell;
+  activeContextScrollTop = transcript.scrollTop;
+  cell.setAttribute("aria-describedby", contextTooltip.id);
+
+  const grid = cell.closest<HTMLElement>(".context-grid");
+  if (activeContextGrid && activeContextGrid !== grid) clearContextGridHighlight();
+  if (grid) {
+    activeContextGrid = grid;
+    for (const prev of Array.from(grid.querySelectorAll(".context-cell.is-match"))) prev.classList.remove("is-match");
+    if (kind !== "free") {
+      grid.classList.add("is-hovered-group");
+      for (const sibling of Array.from(grid.querySelectorAll<HTMLElement>(".context-cell"))) {
+        if (sibling.dataset.kind === kind) sibling.classList.add("is-match");
+      }
+    } else {
+      grid.classList.remove("is-hovered-group");
+    }
+  }
+
+  contextTooltipSwatch.className = kind === "free" ? "context-swatch free" : `context-swatch part-${kind}`;
+  contextTooltipText.textContent = text;
+
+  const popoverEl = contextTooltip as HTMLElement & { showPopover?: () => void };
+  contextTooltip.classList.add("visible");
+  contextTooltip.dataset.open = "true";
+  if (typeof popoverEl.showPopover === "function") {
+    try {
+      if (!contextTooltip.matches(":popover-open")) popoverEl.showPopover();
+    } catch {
+      // Fall back to fixed `.visible` overlay when top-layer popover cannot open.
+    }
+  }
+
+  const cellRect = cell.getBoundingClientRect();
+  const gridRect = grid ? grid.getBoundingClientRect() : cellRect;
+  const tipRect = contextTooltip.getBoundingClientRect();
+  const pad = 8;
+  const gap = 6;
+  const vw = window.innerWidth || document.documentElement.clientWidth;
+  const vh = window.innerHeight || document.documentElement.clientHeight;
+  let left = cellRect.left + cellRect.width / 2 - tipRect.width / 2;
+  left = Math.max(pad, Math.min(left, Math.max(pad, vw - tipRect.width - pad)));
+  let top = gridRect.top - tipRect.height - gap;
+  let placement: "top" | "bottom" = "top";
+  if (top < pad) {
+    const below = gridRect.bottom + gap;
+    if (below + tipRect.height <= vh - pad || vh - below >= gridRect.top) {
+      top = below;
+      placement = "bottom";
+    } else {
+      top = pad;
+    }
+  }
+  contextTooltip.style.left = `${Math.round(left)}px`;
+  contextTooltip.style.top = `${Math.round(top)}px`;
+  contextTooltip.dataset.placement = placement;
+}
+
+function contextGridColumns(grid: HTMLElement): number {
+  const cols = window.getComputedStyle(grid).gridTemplateColumns.trim().split(/\s+/).filter(Boolean).length;
+  return cols > 0 ? cols : CONTEXT_GRID_COLUMNS;
+}
+
+transcript.addEventListener("mouseover", (event) => {
+  const target = event.target instanceof HTMLElement ? event.target.closest<HTMLElement>(".context-cell") : null;
+  if (target) showContextTooltip(target);
+});
+
+transcript.addEventListener("mouseout", (event) => {
+  const target = event.target instanceof HTMLElement ? event.target.closest<HTMLElement>(".context-cell") : null;
+  if (!target) return;
+  const related = event.relatedTarget instanceof Node ? event.relatedTarget : null;
+  if (related instanceof HTMLElement && related.closest(".context-cell")) return;
+  if (related && contextTooltip.contains(related)) return;
+  scheduleHideContextTooltip();
+});
+
+transcript.addEventListener("focusin", (event) => {
+  const target = event.target instanceof HTMLElement ? event.target.closest<HTMLElement>(".context-cell") : null;
+  if (target) showContextTooltip(target);
+});
+
+transcript.addEventListener("focusout", (event) => {
+  const target = event.target instanceof HTMLElement ? event.target.closest<HTMLElement>(".context-cell") : null;
+  if (!target) return;
+  const related = event.relatedTarget instanceof HTMLElement ? event.relatedTarget.closest<HTMLElement>(".context-cell") : null;
+  if (related) return;
+  hideContextTooltip();
+});
+
+transcript.addEventListener("keydown", (event) => {
+  const cell = event.target instanceof HTMLElement ? event.target.closest<HTMLButtonElement>(".context-cell") : null;
+  if (!cell) return;
+  if (event.key === "Escape") {
+    if (isContextTooltipOpen()) {
+      event.preventDefault();
+      hideContextTooltip();
+    }
+    return;
+  }
+  const grid = cell.closest<HTMLElement>(".context-grid");
+  if (!grid) return;
+  const cells = Array.from(grid.querySelectorAll<HTMLButtonElement>(".context-cell"));
+  const current = cells.indexOf(cell);
+  if (current < 0) return;
+  const cols = contextGridColumns(grid);
+  let next = current;
+  switch (event.key) {
+    case "ArrowRight":
+      next = Math.min(cells.length - 1, current + 1);
+      break;
+    case "ArrowLeft":
+      next = Math.max(0, current - 1);
+      break;
+    case "ArrowDown":
+      next = Math.min(cells.length - 1, current + cols);
+      break;
+    case "ArrowUp":
+      next = Math.max(0, current - cols);
+      break;
+    case "Home":
+      next = 0;
+      break;
+    case "End":
+      next = cells.length - 1;
+      break;
+    default:
+      return;
+  }
+  event.preventDefault();
+  if (next === current) return;
+  cell.tabIndex = -1;
+  const nextCell = cells[next]!;
+  nextCell.tabIndex = 0;
+  nextCell.focus();
+});
+
+transcript.addEventListener("scroll", () => {
+  if (activeContextCell && transcript.scrollTop !== activeContextScrollTop) hideContextTooltip();
+});
+
+contextTooltip.addEventListener("pointerenter", cancelContextTooltipHide);
+contextTooltip.addEventListener("pointerleave", scheduleHideContextTooltip);
+
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && activeContextCell) hideContextTooltip();
+});
+
 /**
  * The detailed usage card (`/context`): a grid of 100 cells, one cell is 1% of the window, coloured by
  * part; a legend row for each part; the stable prefix; how the parts were counted. The host builds the
@@ -1858,12 +2089,32 @@ function addContextCard(id: string, card: ContextCardView): HTMLElement {
   const filled = card.cells.filter((cell) => cell !== null).length;
   const grid = el("div", {
     class: "context-grid",
-    role: "img",
+    role: "group",
     ariaLabel: `${filled} of ${card.cells.length} cells used`,
   });
-  for (const cell of card.cells) {
-    grid.append(el("span", { class: cell === null ? "context-cell free" : `context-cell part-${cell}` }));
-  }
+  const tooltipByKind = new Map<string | null, string>();
+  const tooltipFor = (kind: string | null): string => {
+    const cached = tooltipByKind.get(kind);
+    if (cached !== undefined) return cached;
+    const computed = contextCellTooltip(card, kind);
+    tooltipByKind.set(kind, computed);
+    return computed;
+  };
+  card.cells.forEach((cell, idx) => {
+    const tip = tooltipFor(cell);
+    const button = el("button", {
+      type: "button",
+      class: cell === null ? "context-cell free" : `context-cell part-${cell}`,
+      ariaLabel: tip,
+      dataset: {
+        kind: cell ?? "free",
+        tooltip: tip,
+        index: String(idx),
+      },
+    });
+    button.tabIndex = idx === 0 ? 0 : -1;
+    grid.append(button);
+  });
   const legend = el("div", { class: "context-legend", role: "table" });
   for (const row of card.rows) {
     legend.append(
@@ -1937,6 +2188,7 @@ function resetTranscript(items: TranscriptItem[]): void {
   const isInitial = awaitingInitialReset;
   awaitingInitialReset = false;
   stopThoughtClock();
+  hideContextTooltip();
   transcript.replaceChildren();
   for (const entry of messageEls.values()) {
     entry.draw.cancel();

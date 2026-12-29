@@ -21,6 +21,18 @@ import {
   toggleOption,
   typeOther,
 } from "./src/ade/formQuestions";
+import {
+  CONTEXT_GRID_COLUMNS,
+  contextCellTooltip,
+  contextGridRows,
+} from "./src/ade/contextBreakdown";
+import { buildTrayMenu } from "./src/ade/DesktopChrome";
+import { alertTarget, pendingAlerts } from "./src/ade/pendingAlerts";
+import {
+  createAdeStore,
+  MINIMIZE_TO_TRAY_STORAGE_KEY,
+  resolveWindowCloseAction,
+} from "./src/ade/store";
 
 const DESKTOP = { width: 1280, height: 860, platform: "linux" as const };
 const HARNESS = "./src/ade/OptimizationsHarness.tsx";
@@ -755,5 +767,306 @@ describe("Form questions (ask_user_question)", () => {
       action: "accept",
       content: { q1: "MySQL", q2: ["Lint", "Tests", "Fuzz"] },
     });
+  });
+});
+
+describe("Context card grid and tooltips", () => {
+  test("splits 100 cells into 4 rows of 25 and formats per-cell tooltip labels", () => {
+    const card = {
+      header: "12.0k / 200k tokens (6.00%)",
+      cells: [...Array<string>(6).fill("tool_definitions"), ...Array<null>(94).fill(null)],
+      rows: [
+        { kind: "tool_definitions", label: "Tool definitions", tokens: "3.4k", share: "34%", detail: "12 tools" },
+        { kind: "free", label: "Free", tokens: "188k" },
+      ],
+      counter: "Part sizes are estimates.",
+      count: "local" as const,
+    };
+    const rows = contextGridRows(card.cells);
+    expect(CONTEXT_GRID_COLUMNS).toBe(25);
+    expect(rows).toHaveLength(4);
+    expect(rows.every((r) => r.length === 25)).toBe(true);
+    expect(contextCellTooltip(card, "tool_definitions")).toBe(
+      "Tool definitions (12 tools) · 3.4k tokens · 6% of window (34% of used)",
+    );
+    expect(contextCellTooltip(card, null)).toBe("Free · 188k tokens · 94% of window");
+
+    const noWindowCard = {
+      ...card,
+      cells: Array<string>(100).fill("tool_definitions"),
+      rows: [card.rows[0]!],
+    };
+    expect(contextCellTooltip(noWindowCard, "tool_definitions")).toBe(
+      "Tool definitions (12 tools) · 3.4k tokens (34%)",
+    );
+  });
+
+  test("renders 4 full-width rows of 25 cells and shows tooltips when hovering cells", async () => {
+    const app = await open(HARNESS, {
+      ...DESKTOP,
+      host: { params: { mode: "context-card" } },
+      clock: {},
+    });
+    await app.waitFor("id:context-card-grid");
+
+    // 4 rows (within 3-5 rows max) and no 5th row.
+    expect(app.shows("id:context-card-grid-row-0")).toBe(true);
+    expect(app.shows("id:context-card-grid-row-3")).toBe(true);
+    expect(app.shows("id:context-card-grid-row-4")).toBe(false);
+
+    // Grid spans the inner width of the card (768px card minus 32px horizontal padding).
+    const shell = app.layout("id:context-card-shell");
+    const grid = app.layout("id:context-card-grid");
+    const cell0 = app.layout("id:context-card-cell-0");
+    const cell24 = app.layout("id:context-card-cell-24");
+    const cell25 = app.layout("id:context-card-cell-25");
+    expect(shell).not.toBeNull();
+    expect(grid).not.toBeNull();
+    expect(cell0).not.toBeNull();
+    expect(cell24).not.toBeNull();
+    expect(cell25).not.toBeNull();
+    expect(grid!.width).toBeGreaterThanOrEqual(shell!.width - 40);
+    expect(Math.round(cell0!.y)).toBe(Math.round(cell24!.y));
+    expect(cell25!.y).toBeGreaterThan(cell0!.y);
+
+    // Hovering a filled cell shows its category tooltip.
+    await app.hover("id:context-card-cell-0");
+    await app.clock!.runFor(200);
+    await app.waitUntil(
+      () => app.texts().includes("Tool definitions (12 tools) · 3.4k tokens · 6% of window (34% of used)"),
+      { timeout: 5000 },
+    );
+
+    // Moving to a free cell shows the free-space tooltip.
+    await app.hover("id:context-card-cell-50");
+    await app.clock!.runFor(200);
+    await app.waitUntil(
+      () => app.texts().includes("Free · 188k tokens · 94% of window"),
+      { timeout: 5000 },
+    );
+  });
+});
+
+describe("Window close behavior", () => {
+  test("hides to tray when tray exists, minimizes when tray is missing, and quits when configured or on OS shutdown", () => {
+    expect(resolveWindowCloseAction(true, "closeButton", true)).toBe("hide");
+    expect(resolveWindowCloseAction(true, "shortcut", true)).toBe("hide");
+    expect(resolveWindowCloseAction(true, undefined, true)).toBe("hide");
+    expect(resolveWindowCloseAction(true, "closeButton", false)).toBe("minimize");
+    expect(resolveWindowCloseAction(false, "closeButton", true)).toBe("quit");
+    expect(resolveWindowCloseAction(false, "closeButton", false)).toBe("quit");
+    expect(resolveWindowCloseAction(true, "system", true)).toBe("quit");
+    expect(resolveWindowCloseAction(true, "system", false)).toBe("quit");
+  });
+
+  test("surfaces pending approvals at the top of the tray menu", () => {
+    const store = createAdeStore();
+    const actions = {
+      showMainWindow: () => {},
+      hideMainWindow: () => {},
+      toggleSidebar: () => {},
+      quitApp: () => {},
+    };
+    const labels = () =>
+      buildTrayMenu(store, actions)
+        .filter(
+          (x): x is { label: string } =>
+            typeof x === "object" && x !== null && "label" in x && typeof x.label === "string",
+        )
+        .map((x) => x.label);
+
+    expect(labels().some((l) => l.includes("Pending Approvals"))).toBe(false);
+
+    store.snapshots.set({
+      s1: {
+        snapshot_seq: 1,
+        daemon_epoch: "epoch-1",
+        committed_messages: [],
+        in_flight_assistant: null,
+        running_tools: [],
+        pending_approvals: [
+          {
+            request_id: "ap-1",
+            session_id: "s1",
+            tool_name: "bash",
+            summary: "echo hi",
+            payload: {},
+            requested_at_ms: 1,
+            seq: 1,
+            options: [],
+          },
+        ],
+        pending_steers: [],
+        session_meta: {
+          session_id: "s1",
+          cwd: "/tmp",
+          status: "busy",
+          engine: "rust",
+          thinking_level: "off",
+          permission_mode: "ask",
+        },
+      },
+    });
+    expect(labels()[0]).toBe("Review Pending Approvals (1)");
+  });
+
+  test("surfaces the agent's open questions in the tray menu, and opens the chat that asks", () => {
+    const store = createAdeStore();
+    let shown = 0;
+    const actions = {
+      showMainWindow: () => {
+        shown += 1;
+      },
+      hideMainWindow: () => {},
+      toggleSidebar: () => {},
+      quitApp: () => {},
+    };
+    const questionItem = () =>
+      buildTrayMenu(store, actions).find(
+        (x): x is { label: string; onSelect: () => void } =>
+          typeof x === "object" &&
+          x !== null &&
+          "label" in x &&
+          typeof x.label === "string" &&
+          x.label.startsWith("Answer the Agent's Questions"),
+      );
+    const snapshot = (sessionId: string) => ({
+      snapshot_seq: 1,
+      daemon_epoch: "epoch-1",
+      committed_messages: [],
+      in_flight_assistant: null,
+      running_tools: [],
+      pending_approvals: [],
+      pending_steers: [],
+      session_meta: {
+        session_id: sessionId,
+        cwd: "/tmp",
+        status: "busy" as const,
+        engine: "rust",
+        thinking_level: "off",
+        permission_mode: "ask",
+      },
+    });
+    const question = (sessionId: string, requestId: string, at: number) => ({
+      request_id: requestId,
+      session_id: sessionId,
+      params: {},
+      requested_at_ms: at,
+    });
+
+    expect(questionItem()).toBe(undefined);
+
+    store.snapshots.set({ s1: snapshot("s1"), s2: snapshot("s2") });
+    store.pendingQuestions.set({
+      s1: [question("s1", "q-new", 20)],
+      s2: [question("s2", "q-old", 10)],
+      // A deleted session: no snapshot, so its question counts no more.
+      gone: [question("gone", "q-gone", 1)],
+    });
+    store.activeSessionId.set("s1");
+    store.activeTab.set("settings");
+    expect(store.allPendingQuestions().map((q) => q.request_id)).toEqual(["q-old", "q-new"]);
+    expect(questionItem()?.label).toBe("Answer the Agent's Questions (2)");
+
+    // The menu item shows the window and the chat with the oldest question.
+    questionItem()!.onSelect();
+    expect(shown).toBe(1);
+    expect(store.activeTab()).toBe("chat");
+    expect(store.activeSessionId()).toBe("s2");
+
+    // A pressed notification names its question.
+    store.openPendingQuestion("q-new");
+    expect(store.activeSessionId()).toBe("s1");
+
+    store.pendingQuestions.set({});
+    expect(questionItem()).toBe(undefined);
+  });
+
+  test("notifies of approvals and questions, oldest first, without the text of a question", () => {
+    const alerts = pendingAlerts(
+      [
+        {
+          request_id: "ap-1",
+          session_id: "s1",
+          tool_name: "bash",
+          summary: "echo hi",
+          payload: {},
+          requested_at_ms: 20,
+          seq: 1,
+          options: [],
+        },
+      ],
+      [
+        {
+          request_id: "q-1",
+          session_id: "s2",
+          params: { message: "Which secret database?" },
+          requested_at_ms: 10,
+        },
+      ],
+    );
+    expect(alerts).toEqual([
+      {
+        id: "question:q-1",
+        title: "zycode has a question for you",
+        body: "The agent waits for your answer.",
+      },
+      {
+        id: "approval:ap-1",
+        title: "zycode needs your approval",
+        body: "Action waiting for approval: bash",
+      },
+    ]);
+    expect(alerts.map((alert) => alertTarget(alert.id))).toEqual([
+      { kind: "question", requestId: "q-1" },
+      { kind: "approval", requestId: "ap-1" },
+    ]);
+    expect(alertTarget("tray-hidden")).toBe(null);
+  });
+
+  test("defaults to Hide to System Tray in Settings, switches to Quit App, and persists across restarts", async () => {
+    const app = await open("./App.tsx", DESKTOP);
+    await app.waitFor("id:nav-ade-settings");
+    await app.press("id:nav-ade-settings");
+    await app.waitFor("id:settings-window-close-card");
+
+    // Default behavior is Hide to System Tray.
+    expect(app.shows("id:settings-close-tray")).toBe(true);
+    expect(app.shows("id:settings-close-quit")).toBe(true);
+    expect(app.texts()).toContain("Window Close: Hide to Tray");
+
+    // Switch to Quit App in Settings and verify storage persistence and Daemon button sync.
+    await app.press("id:settings-close-quit");
+    await app.waitUntil(
+      () => app.storage()[MINIMIZE_TO_TRAY_STORAGE_KEY] === "false",
+      { timeout: 5000 },
+    );
+    await app.waitUntil(
+      () => app.texts().includes("Window Close: Quit & Stop Daemon"),
+      { timeout: 5000 },
+    );
+
+    // Restores Quit App preference from storage on next launch and can switch back to tray.
+    const restored = await open("./App.tsx", {
+      ...DESKTOP,
+      storage: { [MINIMIZE_TO_TRAY_STORAGE_KEY]: "false" },
+    });
+    await restored.waitFor("id:nav-ade-settings");
+    await restored.press("id:nav-ade-settings");
+    await restored.waitFor("id:settings-window-close-card");
+    await restored.waitUntil(
+      () => restored.texts().includes("Window Close: Quit & Stop Daemon"),
+      { timeout: 5000 },
+    );
+
+    await restored.press("id:settings-close-tray");
+    await restored.waitUntil(
+      () => restored.storage()[MINIMIZE_TO_TRAY_STORAGE_KEY] === "true",
+      { timeout: 5000 },
+    );
+    await restored.waitUntil(
+      () => restored.texts().includes("Window Close: Hide to Tray"),
+      { timeout: 5000 },
+    );
   });
 });

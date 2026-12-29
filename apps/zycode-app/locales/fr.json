@@ -4,7 +4,9 @@
     "subtitle": "Environnement de développement d'agents",
     "brand": "zycode",
     "trayOnline": "zycode — Démon en ligne (PID %{pid})",
-    "trayOffline": "zycode — Démon hors ligne"
+    "trayOffline": "zycode — Démon hors ligne",
+    "trayApprovals": "zycode — %{count} approbation(s) en attente",
+    "trayWaiting": "zycode — %{count} élément(s) en attente de votre réponse"
   },
   "tabs": {
     "chat": {
@@ -140,7 +142,9 @@
     "stopDaemonSafe": "Arrêter le démon (sûr)",
     "connectDaemon": "Connecter le démon",
     "keepInTray": "Garder dans la zone de notification",
-    "quit": "Quitter zycode"
+    "quit": "Quitter zycode",
+    "pendingApprovals": "Examiner les approbations en attente (%{count})",
+    "pendingQuestions": "Répondre aux questions de l'agent (%{count})"
   },
   "titlebar": {
     "migrateBtn": "Migrer ~/.pi-python",
@@ -528,7 +532,9 @@
       },
       "itemOne": "élément",
       "itemMany": "éléments"
-    }
+    },
+    "tooltipPartWithWindow": "%{heading} · %{tokens} · %{windowPct}% de la fenêtre (%{usedShare} utilisés)",
+    "tooltipWindowOnly": "%{heading} · %{tokens} · %{windowPct}% de la fenêtre"
   },
   "diff": {
     "refreshDiff": "Actualiser le diff",
@@ -677,6 +683,14 @@
       "fr": "Français",
       "es": "Español",
       "ariaLabel": "Langue : %{label}"
+    },
+    "windowClose": {
+      "title": "Fermeture de la fenêtre",
+      "description": "Choisissez l'action du bouton de fermeture. Par défaut, zycode se réduit dans la zone de notification et continue en arrière-plan.",
+      "tray": "Réduire dans la zone de notification",
+      "quit": "Quitter l'application",
+      "ariaLabel": "Fermeture de la fenêtre : %{label}",
+      "noTrayNote": "Aucun hôte de zone de notification détecté (ex. GNOME sans l'extension AppIndicator). La fermeture réduira la fenêtre au lieu de la masquer."
     },
     "summary": {
       "title": "Configuration des modèles et compétences",
@@ -1165,5 +1179,13 @@
     "copy": "Copier",
     "copyAll": "Tout copier",
     "copyMarkdown": "Copier le Markdown"
+  },
+  "notifications": {
+    "trayHiddenTitle": "zycode continue dans la zone de notification",
+    "trayHiddenBody": "Cliquez sur l'icône pour rouvrir la fenêtre, ou choisissez Quitter l'application dans les paramètres.",
+    "approvalTitle": "zycode attend votre approbation",
+    "approvalBody": "Action en attente d'approbation : %{tool}",
+    "questionTitle": "zycode a une question pour vous",
+    "questionBody": "L'agent attend votre réponse."
   }
 }

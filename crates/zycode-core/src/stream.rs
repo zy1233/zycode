@@ -10,7 +10,9 @@ use futures::Stream;
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
-use crate::messages::{AssistantMessage, ContentBlock, Message, StopReason, ToolCall, Usage};
+use crate::messages::{
+    AssistantMessage, ContentBlock, Message, ReasoningReplay, StopReason, ToolCall, Usage,
+};
 use crate::model::{Model, ThinkingLevel};
 
 /// What changed in the partial assistant message.
@@ -325,6 +327,11 @@ impl PartialBuilder {
 
     pub fn set_usage(&mut self, usage: &Usage) {
         self.message.usage.merge_max(usage);
+    }
+
+    /// The thinking of a complete answer, for the requests that send it back.
+    pub fn set_reasoning_replay(&mut self, replay: ReasoningReplay) {
+        self.message.reasoning_replay = Some(replay);
     }
 
     /// Close the message. A message with a tool call stops for tool use.

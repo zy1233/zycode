@@ -40,6 +40,22 @@ def estimate_tokens(text: str) -> int:
     return max(1, (len(text) + 3) // 4) if text else 0
 
 
+def hidden_thinking_tokens(message: AssistantMessage) -> int:
+    """The thinking that goes back to the model and that the text does not show.
+
+    The message shows a summary of it, or nothing. The provider counted it. 0 for a message with
+    no ``reasoningReplay``.
+    """
+    if not message.reasoningReplay:
+        return 0
+    shown = sum(
+        estimate_tokens(str(block.get("thinking", "")))
+        for block in message.content
+        if block.get("type") == "thinking"
+    )
+    return max(message.usage.reasoningTokens - shown, 0)
+
+
 def estimate_message_tokens(message: AgentMessage) -> int:
     role = getattr(message, "role", None)
     if isinstance(message, UserMessage):
@@ -55,7 +71,7 @@ def estimate_message_tokens(message: AgentMessage) -> int:
             elif kind == "toolCall":
                 tokens += estimate_tokens(block.get("name", ""))
                 tokens += estimate_tokens(json.dumps(block.get("arguments", {}), sort_keys=True))
-        return tokens
+        return tokens + hidden_thinking_tokens(message)
     if isinstance(message, ToolResultMessage):
         return _estimate_content_tokens(message.content)
     if isinstance(message, BashExecutionMessage):

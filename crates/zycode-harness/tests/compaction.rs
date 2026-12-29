@@ -156,3 +156,29 @@ fn the_texts_of_a_message_give_its_estimate() {
         vec!["5".to_string(), "None".to_string()]
     );
 }
+
+/// The thinking that goes back to the model counts, also when the message shows only a summary
+/// of it. The line is the one that `pi-python` reads and writes too.
+#[test]
+fn a_message_with_reasoning_details_keeps_them_and_counts_its_thinking() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/conformance/providers/reasoning_details.json");
+    let vectors: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let line = vectors["session"]["line"].as_str().unwrap();
+    let message: zycode_core::Message = serde_json::from_str(line).unwrap();
+    assert_eq!(serde_json::to_string(&message).unwrap(), line);
+    assert_eq!(
+        zycode_harness::compaction::estimate_core_message_tokens(&message),
+        vectors["session"]["estimate"].as_u64().unwrap()
+    );
+    let mut raw: serde_json::Value = serde_json::from_str(line).unwrap();
+    raw["reasoningReplay"] = json!("not an object");
+    let zycode_core::Message::Assistant(read) = serde_json::from_value(raw).unwrap() else {
+        panic!()
+    };
+    assert_eq!(
+        read.reasoning_replay, None,
+        "and the session stays readable"
+    );
+}

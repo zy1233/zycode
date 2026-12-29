@@ -634,6 +634,83 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
           </View>
         ) : null}
 
+        {/* Window Close Behavior (Hide to System Tray by default / Quit App) */}
+        {show("models") || show("daemon") ? (
+          <View
+            testID="settings-window-close-card"
+            class="rounded-xl border border-border bg-card p-4 gap-3"
+          >
+            <View class="gap-0.5">
+              <Text class="text-sm font-semibold text-foreground">
+                {t("settings.windowClose.title")}
+              </Text>
+              <Text class="text-xs text-muted-foreground">
+                {t("settings.windowClose.description")}
+              </Text>
+            </View>
+            <View
+              role="radiogroup"
+              class="self-start flex-row flex-wrap gap-1 rounded-lg border border-border bg-background p-1"
+            >
+              {(
+                [
+                  {
+                    id: "tray",
+                    value: true,
+                    label: t("settings.windowClose.tray"),
+                    icon: "panel-bottom" as IconName,
+                  },
+                  {
+                    id: "quit",
+                    value: false,
+                    label: t("settings.windowClose.quit"),
+                    icon: "power" as IconName,
+                  },
+                ] as const
+              ).map((opt) => {
+                const active = () => store.minimizeToTray() === opt.value;
+                return (
+                  <Button
+                    testID={`settings-close-${opt.id}`}
+                    role="radio"
+                    selected={active()}
+                    accessibilityLabel={t("settings.windowClose.ariaLabel", { label: opt.label })}
+                    onPress={() => store.setMinimizeToTray(opt.value)}
+                    class={
+                      active()
+                        ? "min-h-7 flex-row items-center justify-center gap-1.5 rounded-md bg-primary px-3 py-1 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                        : "min-h-7 flex-row items-center justify-center gap-1.5 rounded-md bg-transparent px-3 py-1 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                    }
+                  >
+                    <AppIcon
+                      name={opt.icon}
+                      size={12}
+                      class={active() ? "tint-primary-foreground" : "tint-foreground"}
+                    />
+                    <Text
+                      class={
+                        active()
+                          ? "text-xs font-medium text-primary-foreground"
+                          : "text-xs text-foreground"
+                      }
+                    >
+                      {opt.label}
+                    </Text>
+                  </Button>
+                );
+              })}
+            </View>
+            {!store.trayAvailable() ? (
+              <Text
+                testID="settings-window-close-no-tray-note"
+                class="text-xs text-muted-foreground"
+              >
+                {t("settings.windowClose.noTrayNote")}
+              </Text>
+            ) : null}
+          </View>
+        ) : null}
+
         {/* Agent Config Summary + Models & OS Keychain Secrets */}
         {show("models") ? (
           <>
@@ -1799,7 +1876,7 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                 <Button
                   testID="settings-tray-toggle-btn"
                   selected={store.minimizeToTray()}
-                  onPress={() => store.minimizeToTray.update((v) => !v)}
+                  onPress={() => store.setMinimizeToTray(!store.minimizeToTray())}
                   class={
                     store.minimizeToTray()
                       ? "min-h-8 flex-row items-center justify-center gap-1.5 rounded-lg border border-primary/50 bg-secondary px-3 py-1.5 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
