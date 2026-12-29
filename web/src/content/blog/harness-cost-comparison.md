@@ -2,6 +2,7 @@
 title: "我们想证明 zycode 更省，数据没有给出这个结论"
 description: "zycode、pi 和 MiniMax Code 用同一个模型做同样的 24 道题，每题 4 次。没有证明 zycode 更省，pi 通过得最多。这篇文章写我们怎样测、测到什么、接下来看什么。"
 date: 2026-12-28
+updated: 2026-12-29
 lang: zh
 tags:
   - benchmark
@@ -65,10 +66,10 @@ translation: harness-cost-comparison-en
 
 失败的运行比总数更有用。
 
-1. **给 shell 命令加时限。** 有一次，一条命令一直没有返回，题目结束时没有答案。`zycode` 没有默认时限，MiniMax Code 有。
+1. **给 shell 命令加时限。** 有一次，一条命令一直没有返回，题目结束时没有答案。测试的 `zycode` 没有默认时限，MiniMax Code 有。**更新（12 月 29 日）：** 默认时限已经加好，是 10 分钟，还没有发布。
 2. **早一点写出能用的结果。** `zycode` 超时 7 次，pi 3 次，MiniMax Code 2 次。有一次运行把 15 分钟都用来找更好的答案，最后一个也没有保存。
-3. **把之前的思考发回给模型。** 在这次测试里，pi 这样做了，`zycode` 和 MiniMax Code 没有。我们不知道 pi 通过得更多是不是因为这一点。它只是一个设置，所以测起来很便宜。
-4. **一次请求做更多的事。** MiniMax Code 让模型写一小段程序，一次调用多个工具：每个请求 2.3 次调用，`zycode` 是 1.1 次。`zycode` 的 Python 引擎已经有类似的 [Code Mode](/blog/code-mode-design-and-tradeoffs/)，这次测的 Rust 引擎没有。MiniMax Code 的总花费较低，但没有得到证明，所以我们先测，再决定要不要给 Rust 引擎做。
+3. **把之前的思考发回给模型。** 在这次测试里，pi 这样做了，`zycode` 和 MiniMax Code 没有。我们不知道 pi 通过得更多是不是因为这一点。**更正（12 月 29 日）：** 我们原来写“它只是一个设置，所以测起来很便宜”，这不对。这个模型只公开思考的摘要，完整的思考是加密的，而 `zycode` 当时不保存它，所以要先改代码。改好以后，我们用 10 道题测了一次，其中 7 题是 `zycode` 失败过的，每边每题 2 次。发回思考通过 19 / 20，不发回通过 15 / 20，但每次通过的花费高 5%。结果没有达到我们开跑前定的标准，所以这是迹象，不是证明。我们仍然决定对 OpenRouter 默认打开它，这个改动还没有发布。细节在[完整报告](https://github.com/zy1233/zycode/blob/main/docs/benchmarks/HARNESS-COMPARE-2026-12-28.md)第 7 节。
+4. **一次请求做更多的事。** MiniMax Code 让模型写一小段程序，一次调用多个工具：每个请求 2.3 次调用，`zycode` 是 1.1 次。`zycode` 的 Python 引擎已经有类似的 [Code Mode](/blog/code-mode-design-and-tradeoffs/)，这次测的 Rust 引擎没有。MiniMax Code 的总花费较低，但没有得到证明，所以我们先测，再决定要不要给 Rust 引擎做。**更新（12 月 29 日）：** 我们先试了只改提示词，让模型一次多调用几个工具。请求没有变少，通过数一样，所以没有采用。给 Rust 引擎加 Code Mode 还没有测。
 
 有一个问题已经解决：1.10.0 在没有配置搜索服务时，也把搜索工具交给模型。1.11.0 不再这样做。
 

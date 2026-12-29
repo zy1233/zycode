@@ -2,6 +2,7 @@
 title: "We wanted to show that zycode is cheaper. The data did not show it."
 description: "zycode, pi and MiniMax Code on the same 24 tasks with the same model, four times each. No proof that zycode costs less, and pi passed most often. What we measured, how, and what we will look at next."
 date: 2026-12-28
+updated: 2026-12-29
 lang: en
 tags:
   - benchmark
@@ -65,10 +66,10 @@ Three rules came after we had seen results. We dropped one task, because the pro
 
 The failures showed us more than the totals did.
 
-1. **A time limit for shell commands.** In one run a command never came back, and the task ended with no answer. `zycode` has no default limit. MiniMax Code has one.
+1. **A time limit for shell commands.** In one run a command never came back, and the task ended with no answer. The `zycode` that we tested has no default limit. MiniMax Code has one. **Update (December 29):** we added a default limit of 10 minutes. It is not released yet.
 2. **Write a usable result early.** `zycode` ran out of time 7 times, pi 3 times, MiniMax Code 2 times. One run spent its 15 minutes on a search for a better answer and saved none.
-3. **Send the earlier thinking back to the model.** In this test pi did it, and `zycode` and MiniMax Code did not. We do not know if that is why pi passed more. It is a setting, so it is cheap to test.
-4. **Do more in one request.** MiniMax Code lets the model write a short program that calls many tools: 2.3 calls for each request, against 1.1 in `zycode`. The Python engine of `zycode` already has a similar [Code Mode](/blog/code-mode-design-and-tradeoffs-en/). The Rust engine, which we tested, does not. The lower total of MiniMax Code is not proven, so we will measure before we add it to the Rust engine.
+3. **Send the earlier thinking back to the model.** In this test pi did it, and `zycode` and MiniMax Code did not. We do not know if that is why pi passed more. **Correction (December 29):** we wrote here that it is a setting, so it is cheap to test. That was wrong. This model shows only a summary of its thinking. The whole thinking is encrypted, and `zycode` did not keep it, so we had to change the code first. Then we tested it on 10 tasks, two times for each side. `zycode` had failed 7 of these tasks before. With the thinking sent back it passed 19 of 20 runs, and without it 15 of 20, but each pass cost 5% more. The result did not meet the rules that we had set before the test, so it is a sign, not a proof. We still decided to turn it on by default for OpenRouter. That change is not released yet. Section 7 of the [report](https://github.com/zy1233/zycode/blob/main/docs/benchmarks/HARNESS-COMPARE-2026-12-28.md) (in Chinese) has the details.
+4. **Do more in one request.** MiniMax Code lets the model write a short program that calls many tools: 2.3 calls for each request, against 1.1 in `zycode`. The Python engine of `zycode` already has a similar [Code Mode](/blog/code-mode-design-and-tradeoffs-en/). The Rust engine, which we tested, does not. The lower total of MiniMax Code is not proven, so we will measure before we add it to the Rust engine. **Update (December 29):** we first tried a change of the prompt only, to get more tool calls in one request. The number of requests did not go down and the passes were the same, so we did not keep it. Code Mode in the Rust engine is still not tested.
 
 One problem is already gone: 1.10.0 offered a web search tool also when no search service was set up. 1.11.0 does not.
 
