@@ -108,6 +108,11 @@ class AssistantMessage(BaseModel):
     # Parsed JSON when StreamOptions.response_schema was set (None when absent
     # or parsing failed); kept as plain JSON values so messages stay serializable.
     structured_output: Any = None
+    # The ``reasoning_details`` of the answer (``{"endpoint": ..., "details": [...]}``), for a
+    # request that sends them back (``Model.replay_reasoning``, ``adapters/reasoning_details``).
+    # Not the ``signature`` of a thinking block: Anthropic's API reads that one as its own.
+    # ``Any``: a value of another shape must not make a session file unreadable.
+    reasoningReplay: Any = None
 
 
 class ToolResultMessage(BaseModel):

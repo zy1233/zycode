@@ -115,21 +115,42 @@ pub fn estimate_core_message_tokens(message: &Message) -> u64 {
             UserContent::Text(text) => estimate_tokens(text),
             UserContent::Blocks(blocks) => estimate_blocks(blocks),
         },
-        Message::Assistant(assistant) => assistant
-            .content
-            .iter()
-            .map(|block| match block {
-                ContentBlock::Text { text } => estimate_tokens(text),
-                ContentBlock::Thinking { thinking, .. } => estimate_tokens(thinking),
-                ContentBlock::ToolCall(call) => {
-                    estimate_tokens(&call.name)
-                        + estimate_tokens(&python_dumps_sorted(&call.arguments))
-                }
-                ContentBlock::Image { .. } => 0,
-            })
-            .sum(),
+        Message::Assistant(assistant) => {
+            assistant
+                .content
+                .iter()
+                .map(|block| match block {
+                    ContentBlock::Text { text } => estimate_tokens(text),
+                    ContentBlock::Thinking { thinking, .. } => estimate_tokens(thinking),
+                    ContentBlock::ToolCall(call) => {
+                        estimate_tokens(&call.name)
+                            + estimate_tokens(&python_dumps_sorted(&call.arguments))
+                    }
+                    ContentBlock::Image { .. } => 0,
+                })
+                .sum::<u64>()
+                + hidden_thinking_tokens(assistant)
+        }
         Message::ToolResult(result) => estimate_blocks(&result.content),
     }
+}
+
+/// `hidden_thinking_tokens`: the thinking that goes back to the model and that the text does not
+/// show (a summary, or nothing). The provider counted it. 0 for a message with no
+/// `reasoning_replay`.
+pub fn hidden_thinking_tokens(assistant: &AssistantMessage) -> u64 {
+    if assistant.reasoning_replay.is_none() {
+        return 0;
+    }
+    let shown: u64 = assistant
+        .content
+        .iter()
+        .map(|block| match block {
+            ContentBlock::Thinking { thinking, .. } => estimate_tokens(thinking),
+            _ => 0,
+        })
+        .sum();
+    assistant.usage.reasoning_tokens.saturating_sub(shown)
 }
 
 /// `estimate_message_tokens`.
@@ -153,7 +174,8 @@ pub fn estimate_message_tokens(message: &ContextMessage) -> u64 {
 }
 
 /// The texts and the images of a message, as [`estimate_message_tokens`] reads it: the sum of
-/// the estimates of the texts, plus [`IMAGE_TOKEN_ESTIMATE`] for each image, is that estimate.
+/// the estimates of the texts, plus [`IMAGE_TOKEN_ESTIMATE`] for each image, is that estimate
+/// (without [`hidden_thinking_tokens`], which have no text).
 /// The context breakdown of `pi-rust` counts the same texts with a tokenizer. Empty texts are
 /// left out.
 pub fn message_texts(message: &ContextMessage) -> (Vec<String>, u64) {

@@ -71,7 +71,9 @@ class Model:
     # gateways that serve it) loses its own line of thought when it gets none of it back. It is
     # sent only while thinking is asked for. An endpoint that refuses the field is noticed: the
     # request is made again without it (`langchain_stream`). DeepSeek's own API needs no flag: it
-    # always gets the thinking back.
+    # always gets the thinking back. Thinking that came as `reasoning_details` (OpenRouter; some
+    # models give it only encrypted) goes back as such, to the same model at the same address
+    # (`adapters/reasoning_details`).
     replay_reasoning: bool = False
     # How long to wait for the next chunk of a streamed answer, in seconds. When the time is up,
     # the stream ends with an error. The adapter gives the value to LangChain's

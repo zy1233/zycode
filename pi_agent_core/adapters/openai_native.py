@@ -42,9 +42,14 @@ from collections.abc import AsyncIterator, Callable
 from types import SimpleNamespace
 from typing import Any
 
-from pi_agent_core.adapters.deepseek_replay import REASONING_CONTENT, reasoning_text
+from pi_agent_core.adapters.deepseek_replay import (
+    REASONING_CONTENT,
+    details_gate,
+    replayed_thinking,
+)
 from pi_agent_core.adapters.langchain_convert import _image_block_to_lc, _user_content_to_lc
 from pi_agent_core.adapters.openai_reasoning import GOOGLE_THOUGHT_FLAG, delta_reasoning
+from pi_agent_core.adapters.reasoning_details import REASONING_DETAILS
 from pi_agent_core.adapters.sdk_passthrough import PassthroughCompletions
 from pi_agent_core.messages import (
     AssistantMessage,
@@ -119,22 +124,28 @@ def _tracing_is_on() -> bool:
     return any(os.environ.get(name, "").strip().lower() == "true" for name in _TRACING_ENV)
 
 
+# The thinking of each assistant entry, by ``id``: its text, or its ``reasoning_details``.
+ThinkingOf = dict[int, "str | list[dict[str, Any]]"]
+
+
 def openai_messages(
     messages: list[Message], system_prompt: str | None, model: Model
-) -> tuple[list[dict[str, Any]], dict[int, str]]:
+) -> tuple[list[dict[str, Any]], ThinkingOf]:
     """The messages of a request in the OpenAI format, as LangChain makes them.
 
     The list is the one that ``convert_to_langchain`` and then ``_convert_message_to_dict`` of
     ``langchain_openai`` make, before the steps of the chat class (``finish_messages``). The dict
     gives the thinking of each assistant entry (by ``id``), for a request that sends the thinking
-    back. It is filled only for a model that can get the thinking back, as in
-    ``convert_to_langchain``.
+    back: its text, or the list of its ``reasoning_details``. It is filled only for a model that
+    can get the thinking back, as in ``convert_to_langchain``.
     """
     provider = model.provider.lower()
     replays = provider == "deepseek" or (provider == "openai" and model.replay_reasoning)
 
+    gate = details_gate(model) if replays else None
+
     out: list[dict[str, Any]] = []
-    thinking_of: dict[int, str] = {}
+    thinking_of: ThinkingOf = {}
     if system_prompt:
         out.append({"content": system_prompt, "role": "system"})
 
@@ -185,7 +196,7 @@ def openai_messages(
                 # The content of a message with tool calls and no text is null.
                 entry["content"] = content or None
             if replays:
-                thinking_of[id(entry)] = reasoning_text(msg.content)
+                thinking_of[id(entry)] = replayed_thinking(msg, model, gate)
             out.append(entry)
         elif isinstance(msg, ToolResultMessage):
             text = " ".join(b["text"] for b in msg.content if is_text_content(b))
@@ -220,10 +231,11 @@ def _text_of(content: list[Any]) -> str:
 
 def finish_messages(
     messages: list[dict[str, Any]],
-    thinking_of: dict[int, str],
+    thinking_of: ThinkingOf,
     model: Model,
     *,
     replay: bool,
+    details: bool = True,
 ) -> list[dict[str, Any]]:
     """Take the steps that the chat class takes after ``_convert_message_to_dict``.
 
@@ -231,7 +243,8 @@ def finish_messages(
     role "developer". ``ChatDeepSeek`` sends the content of an assistant message as text, and a
     list content of a tool message as JSON. With *replay*, each assistant message carries its
     thinking as ``reasoning_content`` (``apply_reasoning_replay``), and the ``openai`` class then
-    sends its content as text (``flatten_assistant_content``).
+    sends its content as text (``flatten_assistant_content``). A message whose thinking is a list
+    carries it as ``reasoning_details``, or nothing with *details* off.
 
     A changed entry is a copy. So the list that the ``on_payload`` hook saw does not change, and a
     request that is made again without the thinking starts from it. An entry that the thinking
@@ -266,10 +279,15 @@ def finish_messages(
                 changed["content"] = "".join(text_parts) if text_parts else ""
             if replay:
                 kept = thinking_of.get(id(entry))
-                if kept is None:
-                    own = entry.get(REASONING_CONTENT)
-                    kept = own if isinstance(own, str) else ""
-                changed[REASONING_CONTENT] = kept
+                if isinstance(kept, list) and details:
+                    changed[REASONING_DETAILS] = kept
+                elif isinstance(kept, list):
+                    changed[REASONING_CONTENT] = ""
+                else:
+                    if kept is None:
+                        own = entry.get(REASONING_CONTENT)
+                        kept = own if isinstance(own, str) else ""
+                    changed[REASONING_CONTENT] = kept
                 if changed.get("tool_calls") and changed.get("content") is None:
                     changed["content"] = ""
                 if not deepseek and isinstance(changed.get("content"), list):
@@ -316,13 +334,15 @@ def stream_delta(
     chunk: dict[str, Any],
     *,
     deepseek: bool,
+    details: bool = False,
     create_usage: Callable[[dict[str, Any], str | None], dict[str, Any]],
 ) -> StreamDelta | None:
     """What LangChain makes of one streamed chunk of the API, or None when it makes nothing.
 
     That is ``_convert_chunk_to_generation_chunk`` and ``_convert_delta_to_message_chunk`` of
     ``BaseChatOpenAI``, and then the change of the chat class: ``keep_streamed_reasoning`` for
-    ``openai``, the thinking and the cache hits of ``ChatDeepSeek`` for ``deepseek``. The role of
+    ``openai``, the thinking and the cache hits of ``ChatDeepSeek`` for ``deepseek``. With
+    *details*, the ``reasoning_details`` come along (``keep_streamed_details``). The role of
     a delta is not read: the deltas of a chat completion are the assistant's.
 
     LangChain reads the chunk after the SDK made a pydantic object of it and LangChain dumped
@@ -374,6 +394,8 @@ def stream_delta(
             extra[GOOGLE_THOUGHT_FLAG] = True
         if text:
             extra[REASONING_CONTENT] = text
+    if details and delta.get(REASONING_DETAILS):
+        extra[REASONING_DETAILS] = delta[REASONING_DETAILS]
     return StreamDelta(delta.get("content") or "", usage, extra, tool_call_chunks)
 
 
@@ -390,9 +412,14 @@ class NativeRequest:
         self._deepseek = model.provider.lower() == "deepseek"
 
     def finish(
-        self, messages: list[dict[str, Any]], thinking_of: dict[int, str], *, replay: bool
+        self,
+        messages: list[dict[str, Any]],
+        thinking_of: ThinkingOf,
+        *,
+        replay: bool,
+        details: bool = True,
     ) -> list[dict[str, Any]]:
-        return finish_messages(messages, thinking_of, self._model, replay=replay)
+        return finish_messages(messages, thinking_of, self._model, replay=replay, details=details)
 
     async def stream(self, messages: list[dict[str, Any]]) -> AsyncIterator[StreamDelta]:
         """Send the request with *messages* and give what LangChain would make of each chunk.
@@ -404,6 +431,7 @@ class NativeRequest:
         timeout = getattr(chat, "stream_chunk_timeout", None)
         name = chat.model_name
         deepseek = self._deepseek
+        details = getattr(chat, "replay_reasoning", False) is True
         create_usage = parts.create_usage_metadata
         try:
             raw = await parts.await_stream_open(
@@ -418,7 +446,9 @@ class NativeRequest:
                 async for chunk in parts.astream_with_chunk_timeout(
                     response, timeout, model_name=name
                 ):
-                    delta = stream_delta(chunk, deepseek=deepseek, create_usage=create_usage)
+                    delta = stream_delta(
+                        chunk, deepseek=deepseek, details=details, create_usage=create_usage
+                    )
                     if delta is not None:
                         yield delta
         except parts.BadRequestError as e:
