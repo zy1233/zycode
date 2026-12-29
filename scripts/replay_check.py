@@ -9,9 +9,9 @@ sending it, with only a line in its own log, when the provider refuses the field
 tests nothing. For ``--off`` no request may carry any.
 
 "Tokens for each thinking token" says what the model got: by how many tokens the next input grows
-for one token of a long thought. About 1: the thinking arrives. About 0: it does not, or the
-provider drops it. In the comparison of 2026-12-28 it was 1.1 to 1.2 for pi, which sends the
-thinking back, and 0.1 for zycode, which did not.
+for one token of a long thought. About 1: the thinking arrives. About 0: it does not, the provider
+drops it, or only a summary of the thinking went back. In the comparison of 2026-12-28 it was 1.1
+to 1.2 for pi, which sends the thinking back, and 0.1 for zycode, which did not.
 
 Exit status: 0 when both sides are as they should be, else 1.
 """

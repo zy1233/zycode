@@ -101,13 +101,25 @@ def prepared(body: dict[str, Any], settings: Settings) -> dict[str, Any]:
 
 
 def replayed(body: dict[str, Any]) -> dict[str, int]:
-    """How much earlier thinking a request carries: the messages that hold some, and its length."""
-    held = [
-        str(m.get("reasoning_content") or m.get("reasoning") or "")
+    """How much earlier thinking a request carries: the messages that hold some, and its length.
+
+    ``details`` and ``encrypted`` are for ``reasoning_details``: the messages with entries, and the
+    length of the encrypted ones. A model that shows only a summary has its thinking there.
+    """
+    said = [
+        m
         for m in body.get("messages") or []
         if isinstance(m, dict) and m.get("role") == "assistant"
     ]
-    return {"replayed_messages": sum(map(bool, held)), "replayed_characters": sum(map(len, held))}
+    texts = [str(m.get("reasoning_content") or m.get("reasoning") or "") for m in said]
+    details = [m.get("reasoning_details") or [] for m in said]
+    entries = [e for one in details for e in one if isinstance(e, dict)]
+    return {
+        "replayed_messages": sum(bool(t or d) for t, d in zip(texts, details, strict=True)),
+        "replayed_characters": sum(map(len, texts)),
+        "replayed_details": sum(map(bool, details)),
+        "replayed_encrypted": sum(len(str(e.get("data") or "")) for e in entries),
+    }
 
 
 def account_refused(status: Any, text: str) -> bool:

@@ -335,18 +335,47 @@ def test_one_build_can_get_another_setting(mod, tmp_path):
             mod.local_builds(both, [wrong])
 
 
-@pytest.mark.parametrize("arrives", [True, False])
-def test_the_checks_see_whether_earlier_thinking_reaches_the_model(mod, monkeypatch, arrives):
-    lengths = []
+def _thinks(*entries: dict) -> bytes:
+    """A streamed answer with a tool call, and its thinking in ``entries``."""
+    call = {"index": 0, "id": "c", "function": {"name": "shell", "arguments": "{}"}}
+    deltas = [{"reasoning_details": [e]} for e in entries] + [{"tool_calls": [call]}]
+    return b"".join(f"data: {json.dumps({'choices': [{'delta': d}]})}\n\n".encode() for d in deltas)
+
+
+@pytest.mark.parametrize(
+    ("thoughts", "encrypted", "arrives"),
+    [
+        ([2000], True, True),
+        ([300, 2000], True, True),
+        ([2000], False, False),
+        ([300] * 3, True, None),
+    ],
+    ids=["arrives", "the second question", "only a summary", "no long thought"],
+)
+def test_the_checks_see_whether_a_thought_of_the_model_comes_back(
+    mod, monkeypatch, thoughts, encrypted, arrives
+):
+    pieces = [{"type": "reasoning.summary", "summary": s, "index": 0} for s in ("a ", "b")]
+    whole = {"type": "reasoning.summary", "summary": "a b", "index": 0}
+    blob = [{"type": "reasoning.encrypted", "data": "x" * 50, "index": 0}] if encrypted else []
+    left, sent = list(thoughts), []
 
     def send(proxy, body):
-        lengths.append(len(body["messages"][1]["reasoning_content"]))
-        return b""
+        sent.append(body["messages"])
+        return _thinks(*pieces, *blob)
 
     def settle(run, limit):
-        return [{"input": 100 + (lengths[-1] // 4 if arrives else 0)}]
+        if len(sent[-1]) == 1:
+            return [{"input": 50, "reasoning": left.pop(0)}]
+        back = sent[-1][1].get("reasoning_details")
+        assert back in (None, [whole, *blob])
+        return [{"input": 100 + (thoughts[-1] if back and blob else 5 if back else 0)}]
 
     monkeypatch.setattr(mod, "send", send)
     found = mod.try_the_thinking(SimpleNamespace(settle=settle))
-    grown = found["input_with"] - found["input_without"]
-    assert (grown >= mod.THINKING_ARRIVED) is arrives
+    if arrives is None:
+        assert "arrived" not in found
+    else:
+        assert (found["arrived"] >= mod.THINKING_ARRIVED) is arrives
+        assert sent[-1][2] == {"role": "tool", "tool_call_id": "c", "content": "ok"}
+        assert found["encrypted"] == (50 if encrypted else 0)

@@ -412,6 +412,17 @@ def test_the_log_says_how_much_earlier_thinking_a_request_carries(mod):
         {"role": "assistant", "reasoning": "de"},
         {"role": "assistant", "reasoning_content": ""},
     ]
-    assert mod.replayed({"messages": past}) == {"replayed_messages": 0, "replayed_characters": 0}
+    assert set(mod.replayed({"messages": past}).values()) == {0}
     found = mod.replayed({"messages": past + with_text})
-    assert found == {"replayed_messages": 2, "replayed_characters": 5}
+    assert (found["replayed_messages"], found["replayed_characters"]) == (2, 5)
+    entries = [
+        {"type": "reasoning.summary", "summary": "s"},
+        {"type": "reasoning.encrypted", "data": "1234"},
+    ]
+    found = mod.replayed({"messages": [{"role": "assistant", "reasoning_details": entries}]})
+    assert found == {
+        "replayed_messages": 1,
+        "replayed_characters": 0,
+        "replayed_details": 1,
+        "replayed_encrypted": 4,
+    }

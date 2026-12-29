@@ -344,31 +344,87 @@ def send(proxy: CountProxy, body: dict[str, Any]) -> bytes:
         raise Problem(f"the model answered {error.code}: {text}") from error
 
 
-def try_the_thinking(proxy: CountProxy) -> dict[str, Any]:
-    """Does the model get earlier thinking? The same history without it and with it.
+# Questions that take a long thought. The next one is for a model that thought too little.
+QUESTIONS = (
+    "In how many ways can a 4 by 9 board be tiled with 1 by 2 dominoes?",
+    "How many permutations of 1 to 8 have exactly 3 descents and no fixed point?",
+    "How many integers from 1 to 5000 are the sum of two squares and have an odd digit sum?",
+)
+# So many tokens of thinking stand out from everything else in the request.
+LONG_THOUGHT = 1000
+# The part of that thinking that has to be in the next input.
+THINKING_ARRIVED = 0.5
 
-    A provider can take the field and drop it without a word. Then both requests count alike.
+
+def answer_of(raw: bytes) -> dict[str, Any]:
+    """The assistant message of a streamed answer, as a program sends it back."""
+    text, calls, entries = "", {}, []
+    for line in raw.decode("utf-8", "replace").splitlines():
+        if not line.startswith("data: {"):
+            continue
+        for choice in json.loads(line[6:]).get("choices") or []:
+            delta = choice.get("delta") or {}
+            text += delta.get("content") or ""
+            for piece in delta.get("tool_calls") or []:
+                call = calls.setdefault(piece.get("index", 0), {"id": "", "name": "", "args": ""})
+                function = piece.get("function") or {}
+                call["id"] = piece.get("id") or call["id"]
+                call["name"] = function.get("name") or call["name"]
+                call["args"] += function.get("arguments") or ""
+            for entry in delta.get("reasoning_details") or []:
+                joined = {"reasoning.summary": "summary", "reasoning.text": "text"}
+                field = joined.get(entry.get("type"))
+                last = entries[-1] if entries else {}
+                if field and all(last.get(k) == entry.get(k) for k in ("type", "index")):
+                    last[field] += entry.get(field) or ""
+                else:
+                    entries.append(dict(entry))
+    message: dict[str, Any] = {"role": "assistant", "content": text}
+    if calls:
+        message["tool_calls"] = [
+            {
+                "id": call["id"],
+                "type": "function",
+                "function": {"name": call["name"], "arguments": call["args"]},
+            }
+            for _, call in sorted(calls.items())
+        ]
+    if entries:
+        message["reasoning_details"] = entries
+    return message
+
+
+def try_the_thinking(proxy: CountProxy) -> dict[str, Any]:
+    """Does the model get its earlier thinking? A thought of its own, sent back and left out.
+
+    A text of ours would show only that the provider takes the field: some models show a summary
+    of their thinking, and the thinking itself comes encrypted in ``reasoning_details``.
     """
-    calls = [
-        {"id": "c1", "type": "function", "function": {"name": "shell", "arguments": "{}"}},
-    ]
     parameters = {"type": "object", "properties": {"command": {"type": "string"}}}
     tool = {"type": "function", "function": {"name": "shell", "parameters": parameters}}
-    counts = []
-    for thinking in ("", " ".join(f"Step {n}: the number {n} is noted." for n in range(200))):
-        past = {"role": "assistant", "content": "", "tool_calls": calls}
-        messages = [
-            {"role": "user", "content": "Run the tool once, then answer with the word done."},
-            {**past, "reasoning_content": thinking},
-            {"role": "tool", "tool_call_id": "c1", "content": "ok"},
-        ]
-        send(proxy, {"messages": messages, "tools": [tool]})
-        counts.append(proxy.settle("check", 60)[-1].get("input") or 0)
-    return {"input_without": counts[0], "input_with": counts[1]}
-
-
-# The text of ``try_the_thinking`` has 200 sentences of 7 words, so far more tokens than this.
-THINKING_ARRIVED = 1000
+    found: dict[str, Any] = {"thinking": 0}
+    for question in QUESTIONS:
+        ask = f"{question} Work it out in your head, with no program. Then call `shell` once with "
+        messages = [{"role": "user", "content": ask + "`echo` and the number."}]
+        message = answer_of(send(proxy, {"messages": messages, "tools": [tool]}))
+        found = {"thinking": proxy.settle("check", 60)[-1].get("reasoning") or 0}
+        entries = message.pop("reasoning_details", [])
+        found["entries"] = [e.get("type") for e in entries]
+        found["encrypted"] = sum(len(str(e.get("data") or "")) for e in entries)
+        if found["thinking"] >= LONG_THOUGHT and message.get("tool_calls"):
+            break
+    else:
+        return found
+    results = [
+        {"role": "tool", "tool_call_id": call["id"], "content": "ok"}
+        for call in message["tool_calls"]
+    ]
+    for name, back in (("input_without", {}), ("input_with", {"reasoning_details": entries})):
+        history = [*messages, {**message, **back}, *results]
+        send(proxy, {"messages": history, "tools": [tool]})
+        found[name] = proxy.settle("check", 60)[-1].get("input") or 0
+    found["arrived"] = (found["input_with"] - found["input_without"]) / found["thinking"]
+    return found
 
 
 def try_the_model(proxy: CountProxy) -> dict[str, Any]:
@@ -690,7 +746,9 @@ def prepare(args: argparse.Namespace) -> tuple[Path, CountProxy, str, dict[str, 
     if any(p.get("replay_reasoning") == "true" for p in PROGRAMS.values()):
         facts["thinking_check"] = found = try_the_thinking(proxy)
         say(f"earlier thinking: {json.dumps(found)}")
-        if found["input_with"] - found["input_without"] < THINKING_ARRIVED:
+        if "arrived" not in found:
+            raise Problem("the model gave no long thought with a tool call, so nothing is known")
+        if found["arrived"] < THINKING_ARRIVED:
             raise Problem("the model does not get the earlier thinking, so there is no difference")
     facts |= {"model": args.model, "effort": settings.effort, "output_limit": settings.max_output}
     facts |= {"one_provider": bool(args.provider), "max_cost": args.max_cost}
