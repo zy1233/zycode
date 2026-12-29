@@ -403,3 +403,15 @@ def test_the_sum_says_what_it_does_not_know(mod):
     result = mod.total(rows)
     assert (result["cached"], result["not_counted"], result["failed"]) == (None, 2, 1)
     assert (result["input"], result["requests"], result["tries"]) == (10, 4, 6)
+
+
+def test_the_log_says_how_much_earlier_thinking_a_request_carries(mod):
+    past = [{"role": "assistant", "content": "x"}, {"role": "user", "content": "y"}]
+    with_text = [
+        {"role": "assistant", "reasoning_content": "abc"},
+        {"role": "assistant", "reasoning": "de"},
+        {"role": "assistant", "reasoning_content": ""},
+    ]
+    assert mod.replayed({"messages": past}) == {"replayed_messages": 0, "replayed_characters": 0}
+    found = mod.replayed({"messages": past + with_text})
+    assert found == {"replayed_messages": 2, "replayed_characters": 5}

@@ -100,6 +100,16 @@ def prepared(body: dict[str, Any], settings: Settings) -> dict[str, Any]:
     }
 
 
+def replayed(body: dict[str, Any]) -> dict[str, int]:
+    """How much earlier thinking a request carries: the messages that hold some, and its length."""
+    held = [
+        str(m.get("reasoning_content") or m.get("reasoning") or "")
+        for m in body.get("messages") or []
+        if isinstance(m, dict) and m.get("role") == "assistant"
+    ]
+    return {"replayed_messages": sum(map(bool, held)), "replayed_characters": sum(map(len, held))}
+
+
 def account_refused(status: Any, text: str) -> bool:
     """The key or the account cannot pay: no request will get an answer until a person acts.
 
@@ -222,6 +232,7 @@ class CountProxy:
             "messages": len(body.get("messages") or []),
             "tools": len(body.get("tools") or []),
             "characters": len(raw),
+            **replayed(body),
             "tries": 0,
         }
         with self._lock:

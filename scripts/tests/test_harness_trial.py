@@ -5,6 +5,7 @@ Docker, Harbor and the provider are not used here.
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import json
 import sys
@@ -295,3 +296,57 @@ def test_the_summary_leaves_out_what_does_not_count(mod, tmp_path):
     text = mod.summary({"facts": {}, "runs": [good, bad]})
     assert "| pi | 1 | 1 | 1 | 100 | 50% | 5 | 0 | 90 | 0.0000 |" in text
     assert text.count("| a | pi |") == 2
+
+
+def test_local_builds_take_the_place_of_the_programs(mod, tmp_path, capsys):
+    files = [tmp_path / name for name in ("a", "b")]
+    for file in files:
+        file.write_text(file.name, encoding="utf-8")
+    chosen = mod.local_builds([f"old={files[0]}", f"new={files[1]}"])
+    assert list(chosen) == ["old", "new"]
+    for wrong in (["old=/no/file"], [f"old={files[0]}"], [f"old={files[0]}", f"old={files[1]}"]):
+        with pytest.raises(mod.Problem):
+            mod.local_builds(wrong)
+    mod.PROGRAMS.clear()
+    mod.PROGRAMS.update(chosen)
+    argv = _command(mod, "new", tmp_path)
+    assert f"program={files[1]}" in argv
+    assert f"sha256={hashlib.sha256(b'b').hexdigest()}" in argv
+    assert argv[argv.index("--agent") + 1] == "arena_zycode_agent:CustomAgent"
+    assert mod.missing({"runs": []}, ["t"]) == [("t", ["old", "new"])]
+    assert mod.main(["check", "--model", "m", "--build", "old=/no/file"]) == 1
+    assert "PROBLEM: --build needs" in capsys.readouterr().out
+
+
+def test_one_build_can_get_another_setting(mod, tmp_path):
+    file = tmp_path / "a"
+    file.write_text("a", encoding="utf-8")
+    both = [f"off={file}", f"on={file}"]
+    chosen = mod.local_builds(both, ["on:replay_reasoning=true"])
+    mod.PROGRAMS.clear()
+    mod.PROGRAMS.update(chosen)
+    assert "replay_reasoning=true" in _command(mod, "on", tmp_path)
+    assert not [a for a in _command(mod, "off", tmp_path) if "replay" in a]
+    said = mod.described_builds()
+    assert said["on"] == said["off"] + " replay_reasoning=true"
+    mod.PROGRAMS["zycode"] = {}
+    for wrong in ("x:replay_reasoning=true", "on:other=true", "on:replay_reasoning=1", "on"):
+        with pytest.raises(mod.Problem):
+            mod.local_builds(both, [wrong])
+
+
+@pytest.mark.parametrize("arrives", [True, False])
+def test_the_checks_see_whether_earlier_thinking_reaches_the_model(mod, monkeypatch, arrives):
+    lengths = []
+
+    def send(proxy, body):
+        lengths.append(len(body["messages"][1]["reasoning_content"]))
+        return b""
+
+    def settle(run, limit):
+        return [{"input": 100 + (lengths[-1] // 4 if arrives else 0)}]
+
+    monkeypatch.setattr(mod, "send", send)
+    found = mod.try_the_thinking(SimpleNamespace(settle=settle))
+    grown = found["input_with"] - found["input_without"]
+    assert (grown >= mod.THINKING_ARRIVED) is arrives
