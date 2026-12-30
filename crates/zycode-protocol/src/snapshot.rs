@@ -188,6 +188,32 @@ pub struct InFlightAssistant {
     pub partial_tool_calls: Vec<String>,
 }
 
+impl InFlightAssistant {
+    /// The model starts a new part of the turn (a tool call, a steered message). What it writes
+    /// next is a new paragraph: without the blank line, the last word of one part and the first
+    /// word of the next are one text. The daemon and each client do this at the same event, so
+    /// their states stay equal.
+    pub fn end_part(&mut self) {
+        for part in [&mut self.text, &mut self.thinking] {
+            if !part.is_empty() {
+                while !part.ends_with("\n\n") {
+                    part.push('\n');
+                }
+            }
+        }
+    }
+
+    /// The text and the thinking of the finished turn. The line breaks at the end go: no part
+    /// came after them.
+    pub fn finish(mut self) -> (String, Option<String>) {
+        for part in [&mut self.text, &mut self.thinking] {
+            part.truncate(part.trim_end_matches('\n').len());
+        }
+        let thinking = (!self.thinking.is_empty()).then_some(self.thinking);
+        (self.text, thinking)
+    }
+}
+
 /// Live metadata and bounded output tail of an executing tool call.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct RunningTool {
@@ -580,6 +606,30 @@ pub fn attach_needs_snapshot(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn each_part_of_a_turn_is_its_own_paragraph() {
+        let mut turn = InFlightAssistant::default();
+        turn.end_part();
+        assert_eq!(turn, InFlightAssistant::default(), "nothing to end yet");
+        turn.text.push_str("I read the file.");
+        turn.thinking.push_str("Which file?\n");
+        // Two tool calls of one step: one blank line.
+        turn.end_part();
+        turn.end_part();
+        turn.text.push_str("It is fine.");
+        assert_eq!(turn.text, "I read the file.\n\nIt is fine.");
+        assert_eq!(turn.thinking, "Which file?\n\n");
+        turn.end_part();
+        assert_eq!(
+            turn.finish(),
+            (
+                "I read the file.\n\nIt is fine.".to_owned(),
+                Some("Which file?".to_owned())
+            )
+        );
+        assert_eq!(InFlightAssistant::default().finish(), (String::new(), None));
+    }
 
     #[test]
     fn token_usage_reads_the_acp_usage() {
