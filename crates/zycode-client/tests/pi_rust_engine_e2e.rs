@@ -574,3 +574,165 @@ async fn a_local_client_opens_the_page_of_an_mcp_tool() {
     drop(client);
     server.shutdown().await;
 }
+
+/// A model server that calls `ls` in the first answer, with a text before the call, and then
+/// answers with a text only.
+async fn model_with_two_steps() -> std::net::SocketAddr {
+    use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        while let Ok((stream, _)) = listener.accept().await {
+            let mut stream = tokio::io::BufReader::new(stream);
+            let (mut line, mut length) = (String::new(), 0);
+            while stream.read_line(&mut line).await.is_ok_and(|n| n > 2) {
+                if let Some(n) = line.to_lowercase().strip_prefix("content-length:") {
+                    length = n.trim().parse().unwrap();
+                }
+                line.clear();
+            }
+            let mut body = vec![0; length];
+            stream.read_exact(&mut body).await.unwrap();
+            let request: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            let messages = request["messages"].as_array().unwrap();
+            let (delta, reason) = if messages.iter().any(|m| m["role"] == "tool") {
+                let text = "The folder is empty.";
+                (serde_json::json!({"content": text}), "stop")
+            } else {
+                let call = serde_json::json!({"index": 0, "id": "call_1", "type": "function",
+                    "function": {"name": "ls", "arguments": "{}"}});
+                let text = "First I look at the folder.";
+                (
+                    serde_json::json!({"content": text, "tool_calls": [call]}),
+                    "tool_calls",
+                )
+            };
+            let chunk = serde_json::json!({
+                "id": "1", "object": "chat.completion.chunk", "created": 0, "model": "m",
+                "choices": [{"index": 0, "delta": delta, "finish_reason": reason}],
+            });
+            let answer = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n\
+                 data: {chunk}\n\ndata: [DONE]\n\n"
+            );
+            stream.write_all(answer.as_bytes()).await.unwrap();
+            stream.shutdown().await.unwrap();
+        }
+    });
+    address
+}
+
+/// The text before a tool call and the text after it are two paragraphs of the answer, not one
+/// text with no space: during the turn, after it, and when the chat is opened again.
+#[tokio::test]
+async fn the_text_after_a_tool_call_is_a_new_paragraph() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let work = tmp.path().join("work");
+    std::fs::create_dir_all(&work).unwrap();
+    std::fs::create_dir_all(&home).unwrap();
+    let address = model_with_two_steps().await;
+    let config = format!(
+        "[model]\nprovider = \"openai\"\nid = \"m\"\nbase_url = \"http://{address}/v1\"\n\
+         api_key_env = \"TEST_KEY\"\n"
+    );
+    std::fs::write(home.join("agent.toml"), config).unwrap();
+    let start = || {
+        let env = [
+            ("TEST_KEY", "k"),
+            ("NO_PROXY", "127.0.0.1"),
+            ("no_proxy", "127.0.0.1"),
+        ];
+        DaemonServer::start(DaemonConfig {
+            home: Some(home.clone()),
+            ws_port: 0,
+            idle_timeout: None,
+            use_mock_engine: false,
+            default_engine: Engine::Rust,
+            rust_worker: PythonWorkerConfig {
+                program: pi_rust().to_string_lossy().into_owned(),
+                args: Vec::new(),
+                extra_env: env.map(|(k, v)| (k.to_owned(), v.to_owned())).to_vec(),
+            },
+            ..DaemonConfig::default()
+        })
+    };
+    let attach = |id: &str| AttachRequest {
+        session_id: id.to_owned(),
+        last_epoch: None,
+        after_seq: None,
+    };
+
+    let server = start().await.expect("start daemon");
+    let client = ZycodeClient::connect_home(&home, "e2e-parts")
+        .await
+        .expect("connect");
+    let id = client
+        .create_session(CreateSessionRequest {
+            cwd: work.to_string_lossy().into_owned(),
+            permission_mode: Some("ask".to_owned()),
+            ..Default::default()
+        })
+        .await
+        .expect("create a session")
+        .session_id;
+    let (attached, mut rx) = client.attach(attach(&id)).await.expect("attach");
+    let mut state = zycode_client::ClientSessionProjection::empty();
+    state.apply_attach(&attached).expect("a state");
+    let stop = client.prompt(&id, "what is here?").await.expect("a turn");
+    assert_eq!(stop, "end_turn");
+
+    let whole = "First I look at the folder.\n\nThe folder is empty.";
+    let mut live = String::new();
+    while state
+        .committed_messages
+        .back()
+        .is_none_or(|m| m.role != "assistant")
+    {
+        let env = tokio::time::timeout(Duration::from_secs(20), rx.recv());
+        let env = env.await.expect("the turn ends").expect("the events go on");
+        state.apply_event(&env).expect("no event is lost");
+        if let Some(turn) = &state.in_flight_assistant {
+            live.clone_from(&turn.text);
+        }
+    }
+    assert_eq!(live, whole);
+    let message = state.committed_messages.back().unwrap();
+    assert_eq!(
+        (message.text.as_str(), message.tool_calls.len()),
+        (whole, 1)
+    );
+    let (attached, _) = client.attach(attach(&id)).await.expect("attach again");
+    let last = attached.snapshot.unwrap().committed_messages.pop().unwrap();
+    assert_eq!(last.text, whole, "the daemon has the same text");
+    drop(client);
+    server.shutdown().await;
+
+    // Opened again from the file: a message for each step.
+    let server = start().await.expect("start daemon");
+    let client = ZycodeClient::connect_home(&home, "e2e-parts-2")
+        .await
+        .expect("connect");
+    client
+        .load_session(LoadSessionRequest {
+            session_id: id.clone(),
+            cwd: Some(work.to_string_lossy().into_owned()),
+            permission_mode: None,
+            engine: None,
+        })
+        .await
+        .expect("load");
+    let (attached, _) = client.attach(attach(&id)).await.expect("attach");
+    let messages = attached.snapshot.unwrap().committed_messages;
+    let texts: Vec<_> = messages.iter().map(|m| m.text.as_str()).collect();
+    assert_eq!(
+        texts,
+        [
+            "what is here?",
+            "First I look at the folder.",
+            "The folder is empty."
+        ]
+    );
+    drop(client);
+    server.shutdown().await;
+}

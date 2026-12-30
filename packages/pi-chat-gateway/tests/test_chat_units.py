@@ -1059,6 +1059,48 @@ def test_a_chat_shows_one_line_in_place_of_an_iui_block(markdown, shown):
     assert without_iui(markdown) == shown
 
 
+def test_the_text_after_a_tool_call_is_a_new_paragraph():
+    """The answer of a card is one text; its parts were one with no space between them."""
+
+    def chunk(kind: str, text: str) -> SimpleNamespace:
+        return SimpleNamespace(session_update=kind, content=SimpleNamespace(type="text", text=text))
+
+    def call(call_id: str) -> SimpleNamespace:
+        return SimpleNamespace(
+            session_update="tool_call",
+            tool_call_id=call_id,
+            title="ls",
+            kind="read",
+            status="pending",
+            raw_input={},
+        )
+
+    view = TurnView()
+    say, think = "agent_message_chunk", "agent_thought_chunk"
+    for update in (
+        call("t0"),
+        chunk(think, "Which file?\n"),
+        chunk(say, "I read"),
+        chunk(say, " it."),
+    ):
+        view.apply(update)
+    assert view.text == "I read it.", "no blank line before the first part"
+    # Two calls of one step, and the first one again.
+    for update in (
+        call("t1"),
+        call("t2"),
+        chunk(think, "And now?"),
+        chunk(say, "It is"),
+        call("t1"),
+    ):
+        view.apply(update)
+    view.apply(chunk(say, " fine."))
+    view.end_part()  # a steered message
+    view.apply(chunk(say, "Done."))
+    assert view.text == "I read it.\n\nIt is fine.\n\nDone."
+    assert view.thought == "Which file?\n\nAnd now?"
+
+
 def test_the_answer_of_a_turn_never_holds_the_source_of_a_view():
     """A chat of the desktop app can go on here, and its agent can write views."""
     view = TurnView()

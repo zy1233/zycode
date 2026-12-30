@@ -147,6 +147,9 @@ impl SessionState {
                     }
                     rec.status = "running".to_owned();
                 } else {
+                    if let Some(inflight) = &mut self.in_flight_assistant {
+                        inflight.end_part();
+                    }
                     self.active_tool_calls.push(ToolCallRecord {
                         tool_call_id: tool_call_id.clone(),
                         title: name.clone(),
@@ -274,6 +277,11 @@ impl SessionState {
                     if msg.tool_calls.is_empty() {
                         msg.tool_calls = self.drain_finished_tool_calls();
                     }
+                } else if msg.role == "user"
+                    && let Some(inflight) = &mut self.in_flight_assistant
+                {
+                    // A steered message.
+                    inflight.end_part();
                 }
                 self.push_committed_message(msg);
             }
@@ -318,10 +326,7 @@ impl SessionState {
                         }
                         drained.push(tc);
                     }
-                    let (text, thinking) = match leftover_inflight {
-                        Some(inf) => (inf.text, (!inf.thinking.is_empty()).then_some(inf.thinking)),
-                        None => (String::new(), None),
-                    };
+                    let (text, thinking) = leftover_inflight.unwrap_or_default().finish();
                     self.push_committed_message(CommittedMessage {
                         id: format!("assistant-tools-{seq}"),
                         role: "assistant".to_owned(),
@@ -1032,6 +1037,46 @@ mod tests {
         assert_eq!(first_page.messages.len(), 20);
         assert_eq!(first_page.start_index, 0);
         assert!(!first_page.has_more);
+    }
+
+    /// The text before a tool call or a steered message, and the text after it, are paragraphs of
+    /// one answer. An update of the same call starts no new one.
+    #[tokio::test]
+    async fn what_the_model_writes_after_a_tool_call_is_a_new_paragraph() {
+        let bus = SessionBus::new("ep-1".into(), dummy_meta("s4"), RingConfig::default());
+        let text = |delta: &str| SessionEventKind::TextDelta {
+            delta: delta.into(),
+        };
+        let start = || SessionEventKind::ToolStart {
+            tool_call_id: "tc-1".into(),
+            name: "ls".into(),
+            tool_name: None,
+            raw_input: None,
+        };
+        let steer = SessionEventKind::MessageCommitted {
+            message: CommittedMessage {
+                role: "user".into(),
+                steered: true,
+                ..Default::default()
+            },
+        };
+        for event in [text("One"), text("."), start(), text("Two"), start()] {
+            bus.emit(event).await;
+        }
+        for event in [text("."), steer, text("Three.")] {
+            bus.emit(event).await;
+        }
+        let snap = bus.snapshot().await;
+        assert_eq!(
+            snap.in_flight_assistant.expect("a turn").text,
+            "One.\n\nTwo.\n\nThree."
+        );
+        bus.emit(SessionEventKind::TurnFinished {
+            stop_reason: "end_turn".into(),
+        })
+        .await;
+        let last = bus.snapshot().await.committed_messages.pop();
+        assert_eq!(last.expect("a message").text, "One.\n\nTwo.\n\nThree.");
     }
 
     /// X14: the last progress card of a call is on its record, and a new card replaces it.

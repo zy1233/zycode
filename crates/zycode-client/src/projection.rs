@@ -223,6 +223,9 @@ impl ClientSessionProjection {
                     }
                     rec.status = "running".to_owned();
                 } else {
+                    if let Some(inflight) = &mut self.in_flight_assistant {
+                        inflight.end_part();
+                    }
                     self.active_tool_calls.push(ToolCallRecord {
                         tool_call_id: tool_call_id.clone(),
                         title: name.clone(),
@@ -347,6 +350,11 @@ impl ClientSessionProjection {
                     if msg.tool_calls.is_empty() {
                         msg.tool_calls = self.drain_finished_tool_calls();
                     }
+                } else if msg.role == "user"
+                    && let Some(inflight) = &mut self.in_flight_assistant
+                {
+                    // A steered message.
+                    inflight.end_part();
                 }
                 self.push_committed(msg);
             }
@@ -393,10 +401,7 @@ impl ClientSessionProjection {
                         }
                         drained.push(tc);
                     }
-                    let (text, thinking) = match leftover_inflight {
-                        Some(inf) => (inf.text, (!inf.thinking.is_empty()).then_some(inf.thinking)),
-                        None => (String::new(), None),
-                    };
+                    let (text, thinking) = leftover_inflight.unwrap_or_default().finish();
                     self.push_committed(CommittedMessage {
                         id: format!("assistant-tools-{}", env.seq),
                         role: "assistant".to_owned(),

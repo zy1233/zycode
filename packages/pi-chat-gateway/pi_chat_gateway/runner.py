@@ -697,6 +697,8 @@ class SessionRunner:
             if isinstance(steer_id, str) and steer_id in self.steers:
                 message_id, _ = self.steers.pop(steer_id)
                 await self._react(message_id, "done")
+            if self.view is not None:
+                self.view.end_part()
             return
         if kind == "current_mode_update":
             self.mode = getattr(update, "current_mode_id", None)

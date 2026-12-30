@@ -1216,29 +1216,29 @@ impl PythonAcpWorker {
                 }
                 let snap = self.bus.snapshot().await;
                 if let Some(inflight) = snap.in_flight_assistant {
+                    let (text, thinking) = inflight.finish();
                     let clean_text = if stop_reason == "cancelled" {
-                        let trimmed = inflight.text.trim();
+                        let trimmed = text.trim();
                         if trimmed == "Error: Operation aborted" {
                             String::new()
                         } else {
                             trimmed
                                 .strip_suffix("Error: Operation aborted")
                                 .map(str::trim_end)
-                                .unwrap_or(&inflight.text)
+                                .unwrap_or(&text)
                                 .to_owned()
                         }
                     } else {
-                        inflight.text
+                        text
                     };
-                    if !clean_text.is_empty() || !inflight.thinking.is_empty() {
+                    if !clean_text.is_empty() || thinking.is_some() {
                         self.bus
                             .emit(SessionEventKind::MessageCommitted {
                                 message: CommittedMessage {
                                     id: format!("a-{}", uuid::Uuid::now_v7()),
                                     role: "assistant".to_owned(),
                                     text: clean_text,
-                                    thinking: (!inflight.thinking.is_empty())
-                                        .then_some(inflight.thinking),
+                                    thinking,
                                     timestamp_ms: now_unix_ms(),
                                     ..Default::default()
                                 },
