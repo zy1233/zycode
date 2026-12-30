@@ -35,6 +35,8 @@ struct Net {
     address: String,
     hung: watch::Sender<usize>,
     opened: Arc<AtomicUsize>,
+    /// What went through, both ways.
+    carried: Arc<AtomicUsize>,
 }
 
 impl Net {
@@ -42,8 +44,9 @@ impl Net {
         let port = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = port.local_addr().unwrap().to_string();
         let hung = watch::Sender::new(0);
-        let opened = Arc::new(AtomicUsize::new(0));
+        let (opened, carried) = (Arc::<AtomicUsize>::default(), Arc::default());
         let (hangs, count) = (hung.clone(), Arc::clone(&opened));
+        let bytes = Arc::clone(&carried);
         tokio::spawn(async move {
             while let Ok((near, _)) = port.accept().await {
                 count.fetch_add(1, Ordering::SeqCst);
@@ -52,19 +55,25 @@ impl Net {
                 };
                 let (near_in, near_out) = near.into_split();
                 let (far_in, far_out) = far.into_split();
-                tokio::spawn(carry(near_in, far_out, hangs.subscribe()));
-                tokio::spawn(carry(far_in, near_out, hangs.subscribe()));
+                let bytes = || Arc::clone(&bytes);
+                tokio::spawn(carry(near_in, far_out, hangs.subscribe(), bytes()));
+                tokio::spawn(carry(far_in, near_out, hangs.subscribe(), bytes()));
             }
         });
         Self {
             address,
             hung,
             opened,
+            carried,
         }
     }
 
     fn hang(&self) {
         self.hung.send_modify(|times| *times += 1);
+    }
+
+    fn bytes(&self) -> usize {
+        self.carried.load(Ordering::SeqCst)
     }
 
     fn connections(&self) -> usize {
@@ -76,13 +85,16 @@ async fn carry(
     mut from: impl AsyncRead + Unpin,
     mut to: impl AsyncWrite + Unpin,
     mut hung: watch::Receiver<usize>,
+    carried: Arc<AtomicUsize>,
 ) {
     let mut bytes = [0; 4096];
     loop {
         tokio::select! {
             _ = hung.changed() => std::future::pending::<()>().await,
             read = from.read(&mut bytes) => match read {
-                Ok(count) if count > 0 && to.write_all(&bytes[..count]).await.is_ok() => {}
+                Ok(count) if count > 0 && to.write_all(&bytes[..count]).await.is_ok() => {
+                    carried.fetch_add(count, Ordering::SeqCst);
+                }
                 _ => return,
             },
         }
@@ -202,6 +214,7 @@ impl Screen {
             tokio::select! {
                 () = &mut watch => panic!("no {what}: {:?} {:?}", self.status, self.rows),
                 change = self.watch.next() => {
+                    let change = change.expect("the screen is open");
                     let end = self.rows.len() - change.tail;
                     self.rows.splice(change.head..end, change.rows);
                     if let Some(status) = change.status {
@@ -230,9 +243,12 @@ async fn a_conversation_from_the_phone() {
     let hold = Hold::paired(&desk).await;
     let known = hold.phone.computers().unwrap();
     assert_eq!(known.len(), 1, "{known:?}");
-    let session = desk.session().await;
-    let listed = in_time(hold.phone.computer("desk").sessions()).await;
-    assert_eq!(listed.expect("sessions")[0].session_id, session);
+    let cwd = desk.tmp.path().display().to_string();
+    let computer = hold.phone.computer("desk");
+    let session = in_time(computer.start(&cwd)).await.expect("a session");
+    let listed = in_time(computer.sessions()).await.expect("sessions");
+    let listed: Vec<_> = listed.iter().map(|s| (&*s.id, &*s.cwd, s.busy)).collect();
+    assert_eq!(listed, [(&*session, &*cwd, false)]);
 
     let mut screen = hold.open(&session);
     screen.online().await;
@@ -247,6 +263,34 @@ async fn a_conversation_from_the_phone() {
                 && !screen.status.busy
         })
         .await;
+    desk.server.shutdown().await;
+}
+
+/// The user goes back to the list: nothing of the session comes any more, and the next session
+/// takes the same connection.
+#[tokio::test]
+async fn a_closed_screen_costs_nothing() {
+    let desk = Desk::with_port().await;
+    let hold = Hold::paired(&desk).await;
+    let (first, second) = (desk.session().await, desk.session().await);
+    let mut screen = hold.open(&first);
+    screen.online().await;
+    let connections = hold.net.connections();
+    screen.watch.close();
+    assert_eq!(in_time(screen.watch.next()).await, None);
+
+    let mut other = hold.open(&second);
+    other.online().await;
+    assert_eq!(hold.net.connections(), connections);
+    let bytes = hold.net.bytes();
+    let long = "word ".repeat(20_000);
+    desk.local.prompt(&first, &long).await.unwrap();
+    in_time(other.watch.send("Hi")).await.unwrap();
+    other
+        .until("answer", |s| s.shows(RowKind::Assistant, "Hi"))
+        .await;
+    let came = hold.net.bytes() - bytes;
+    assert!(came < 50_000, "{came} bytes");
     desk.server.shutdown().await;
 }
 
@@ -470,8 +514,11 @@ async fn a_saved_session_opens() {
     ];
     let lines = lines.map(|line| line.to_string()).join("\n");
     std::fs::write(sessions.join("20261211T000000000Z-old.jsonl"), lines).unwrap();
-    let saved = in_time(hold.phone.computer("desk").saved(5)).await.unwrap();
-    assert_eq!(saved[0].session_id, "old", "{saved:?}");
+    let saved = in_time(hold.phone.computer("desk").sessions())
+        .await
+        .unwrap();
+    assert_eq!(saved[0].id, "old", "{saved:?}");
+    assert_eq!(saved[0].title, "Saved words", "{saved:?}");
     let mut screen = hold.open("old");
     screen
         .until("message", |s| s.shows(RowKind::User, "Saved words"))

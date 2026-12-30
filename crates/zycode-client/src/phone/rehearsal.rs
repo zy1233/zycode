@@ -104,7 +104,7 @@ mod tests {
         let (mut rows, mut changes, mut largest) = (Vec::new(), 0, 0);
         let began = Instant::now();
         loop {
-            let change = watch.next().await;
+            let change = watch.next().await.expect("a change");
             changes += 1;
             largest = largest.max(change.rows.len());
             let done = change.status.as_ref().is_some_and(|status| !status.busy);
@@ -143,7 +143,7 @@ mod tests {
         let phone = Phone::new(RemoteStore::new(home.path()), Arc::new(Nobody), "phone");
         let watch = phone.rehearse();
         tokio::time::sleep(Duration::from_secs(200)).await;
-        let change = watch.next().await;
+        let change = watch.next().await.expect("a change");
         assert!(!change.status.expect("the state").busy);
         assert!(change.rows.len() > 500, "{} rows", change.rows.len());
         let more = tokio::time::timeout(Duration::from_secs(5), watch.next()).await;

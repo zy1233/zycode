@@ -6,19 +6,20 @@ mod parts;
 mod rehearsal;
 mod timeline;
 
+use std::collections::HashMap;
 use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use serde::Serialize;
 use thiserror::Error;
 use tokio::sync::{Mutex as AsyncMutex, Notify, mpsc, watch};
-use tokio::task::AbortHandle;
 use tokio::time::{Instant, sleep, sleep_until, timeout};
 use zycode_protocol::{
-    ApprovalRespondRequest, AttachRequest, EventEnvelope, LoadSessionRequest,
-    PersistedSessionSummary, SessionMeta, SteerRequest, error_codes,
+    ApprovalRespondRequest, AttachRequest, CreateSessionRequest, EventEnvelope, LoadSessionRequest,
+    PersistedSessionSummary, SessionMeta, SessionStatus, SteerRequest, error_codes,
 };
 use zycode_remote::PairingLink;
 
@@ -72,11 +73,13 @@ pub enum AnswerError {
 /// The computers of this phone.
 #[derive(Debug, Clone)]
 pub struct Phone {
-    parts: Arc<Parts>,
+    keys: Arc<Keys>,
+    /// The ones that were used, with their connections: a list and a session share one.
+    used: Arc<Mutex<HashMap<String, Arc<RemoteComputer>>>>,
 }
 
 #[derive(Debug)]
-struct Parts {
+struct Keys {
     store: RemoteStore,
     owner: Arc<dyn Owner>,
     /// What the computers show.
@@ -87,22 +90,26 @@ impl Phone {
     pub fn new(store: RemoteStore, owner: Arc<dyn Owner>, name: &str) -> Self {
         let name = name.to_owned();
         Self {
-            parts: Arc::new(Parts { store, owner, name }),
+            keys: Arc::new(Keys { store, owner, name }),
+            used: Arc::default(),
         }
     }
 
     pub fn computers(&self) -> Result<Vec<Computer>, RemoteError> {
-        self.parts.store.computers()
+        self.keys.store.computers()
     }
 
     pub fn forget(&self, computer: &str) -> Result<bool, RemoteError> {
-        self.parts.store.forget(computer)
+        self.used().remove(computer);
+        self.keys.store.forget(computer)
     }
 
     /// The link must be checked by the user before: any page can open one. See [`PairingLink`] for
     /// the name of the computer in it.
     pub async fn pair(&self, link: &str) -> Result<Computer, RemoteError> {
-        self.parts.store.pair(link, &self.parts.name).await
+        let paired = self.keys.store.pair(link, &self.keys.name).await?;
+        self.used().remove(&paired.name);
+        Ok(paired)
     }
 
     /// The test of a long answer on this phone (S2 of the plan): a model writes 60 times a second,
@@ -112,12 +119,20 @@ impl Phone {
     }
 
     pub fn computer(&self, name: &str) -> Arc<RemoteComputer> {
-        Arc::new(RemoteComputer {
-            parts: Arc::clone(&self.parts),
-            name: name.to_owned(),
-            line: AsyncMutex::default(),
-            dead: watch::Sender::new(0),
-        })
+        let mut used = self.used();
+        let computer = used.entry(name.to_owned()).or_insert_with(|| {
+            Arc::new(RemoteComputer {
+                keys: Arc::clone(&self.keys),
+                name: name.to_owned(),
+                line: AsyncMutex::default(),
+                dead: watch::Sender::new(0),
+            })
+        });
+        Arc::clone(computer)
+    }
+
+    fn used(&self) -> MutexGuard<'_, HashMap<String, Arc<RemoteComputer>>> {
+        self.used.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -126,10 +141,47 @@ pub fn computer_of(link: &str) -> Result<String, RemoteError> {
     Ok(PairingLink::parse(link)?.computer)
 }
 
+/// A session in the list of a computer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Listed {
+    pub id: String,
+    /// What the user wrote first. Empty for a new session.
+    pub title: String,
+    pub cwd: String,
+    /// The agent works, or waits for an answer.
+    pub busy: bool,
+}
+
+fn listed(open: &[SessionMeta], saved: Vec<PersistedSessionSummary>) -> Vec<Listed> {
+    let new = |meta: &&SessionMeta| !saved.iter().any(|s| s.session_id == meta.session_id);
+    let mut all: Vec<Listed> = open
+        .iter()
+        .filter(new)
+        .map(|meta| Listed {
+            id: meta.session_id.clone(),
+            title: String::new(),
+            cwd: meta.cwd.clone(),
+            busy: false,
+        })
+        .collect();
+    all.extend(saved.into_iter().map(|saved| Listed {
+        id: saved.session_id,
+        title: saved.title,
+        cwd: saved.cwd,
+        busy: false,
+    }));
+    for session in &mut all {
+        let mut open = open.iter().filter(|meta| meta.session_id == session.id);
+        session.busy = open.any(|meta| meta.status != SessionStatus::Idle);
+    }
+    all.sort_by_key(|session| !session.busy);
+    all
+}
+
 /// The connection to one paired computer. It is made when something needs it.
 #[derive(Debug)]
 pub struct RemoteComputer {
-    parts: Arc<Parts>,
+    keys: Arc<Keys>,
     name: String,
     line: AsyncMutex<Option<Line>>,
     /// It counts the connections that stopped to bring answers.
@@ -153,11 +205,7 @@ impl RemoteComputer {
             return Ok(Arc::clone(client));
         }
         *line = None;
-        let made = self
-            .parts
-            .store
-            .connect(&self.name, &self.parts.name)
-            .await?;
+        let made = self.keys.store.connect(&self.name, &self.keys.name).await?;
         let client = Arc::new(made);
         *line = Some(Line(Arc::clone(&client)));
         Ok(client)
@@ -193,15 +241,25 @@ impl RemoteComputer {
         call(client).await
     }
 
-    /// The sessions that are open on the computer.
-    pub async fn sessions(&self) -> Result<Vec<SessionMeta>, ClientError> {
-        self.call(async |client| client.list_sessions().await).await
+    /// The sessions of the computer: the ones where the agent works, then the others, the last used
+    /// first.
+    pub async fn sessions(&self) -> Result<Vec<Listed>, ClientError> {
+        self.call(async |client| {
+            let open = client.list_sessions().await?;
+            let saved = client.list_session_history(None, Some(50)).await?;
+            Ok(listed(&open, saved))
+        })
+        .await
     }
 
-    /// The sessions of the computer that have a file, the last ones first.
-    pub async fn saved(&self, limit: usize) -> Result<Vec<PersistedSessionSummary>, ClientError> {
-        self.call(async |client| client.list_session_history(None, Some(limit)).await)
-            .await
+    /// Open a new session in a folder of the computer.
+    pub async fn start(&self, cwd: &str) -> Result<String, ClientError> {
+        let request = CreateSessionRequest {
+            cwd: cwd.to_owned(),
+            ..CreateSessionRequest::default()
+        };
+        let made = self.call(async |client| client.create_session(request).await);
+        Ok(made.await?.session_id)
     }
 
     /// Show a session. Drop the [`Watch`] to end it.
@@ -218,8 +276,16 @@ impl RemoteComputer {
             state: Mutex::new((ClientSessionProjection::empty(), Link::default())),
             version: watch::Sender::new(0),
             wake: Notify::new(),
+            closed: watch::Sender::new(false),
         });
-        let work = work(Arc::clone(&shared));
+        let (work, screen) = (work(Arc::clone(&shared)), Arc::clone(&shared));
+        let (computer, id) = (Arc::clone(self), session_id.to_owned());
+        tokio::spawn(async move {
+            tokio::select! {
+                () = work => {}
+                () = screen.closed() => computer.leave(&id).await,
+            }
+        });
         let mut news = shared.version.subscribe();
         news.mark_changed();
         Watch {
@@ -231,7 +297,14 @@ impl RemoteComputer {
                 next: Instant::now(),
             }),
             shared,
-            task: tokio::spawn(work).abort_handle(),
+        }
+    }
+
+    /// The events of a session that nobody looks at would still come, and cost.
+    async fn leave(&self, session_id: &str) {
+        let line = self.line.lock().await;
+        if let Some(Line(client)) = &*line {
+            let _ = timeout(ANSWER, client.detach(session_id)).await;
         }
     }
 }
@@ -244,6 +317,8 @@ struct Shared {
     version: watch::Sender<u64>,
     /// The user looks at the app again.
     wake: Notify,
+    /// The screen of the session is gone.
+    closed: watch::Sender<bool>,
 }
 
 impl Shared {
@@ -258,6 +333,10 @@ impl Shared {
         };
         self.version.send_modify(|version| *version += 1);
         result
+    }
+
+    async fn closed(&self) {
+        let _ = self.closed.subscribe().wait_for(|closed| *closed).await;
     }
 
     fn set(&self, link: Link) {
@@ -385,7 +464,6 @@ pub struct Watch {
     session_id: String,
     shared: Arc<Shared>,
     screen: AsyncMutex<Shown>,
-    task: AbortHandle,
 }
 
 #[derive(Debug)]
@@ -398,14 +476,23 @@ struct Shown {
 
 impl Drop for Watch {
     fn drop(&mut self) {
-        self.task.abort();
+        self.close();
     }
 }
 
 impl Watch {
     /// Wait for the next change of the screen. The app asks again when it has drawn this one, so a
-    /// slow phone gets fewer and larger changes, and nothing waits in a queue.
-    pub async fn next(&self) -> Change {
+    /// slow phone gets fewer and larger changes, and nothing waits in a queue. None: the watch is
+    /// closed.
+    pub async fn next(&self) -> Option<Change> {
+        tokio::select! {
+            biased;
+            () = self.shared.closed() => None,
+            change = self.change() => Some(change),
+        }
+    }
+
+    async fn change(&self) -> Change {
         let mut shown = self.screen.lock().await;
         loop {
             // The sender is in `self.shared`, so it is there.
@@ -421,6 +508,11 @@ impl Watch {
                 return change;
             }
         }
+    }
+
+    /// Stop to follow the session, and end [`Watch::next`].
+    pub fn close(&self) {
+        self.shared.closed.send_replace(true);
     }
 
     /// The user looks at the app again: make sure that the connection works, now.
@@ -473,7 +565,7 @@ impl Watch {
     fn busy(&self) -> bool {
         let (session, _) = &*self.shared.state();
         let meta = session.session_meta.as_ref();
-        meta.is_some_and(|meta| meta.status != zycode_protocol::SessionStatus::Idle)
+        meta.is_some_and(|meta| meta.status != SessionStatus::Idle)
     }
 
     /// End the turn.
@@ -501,7 +593,7 @@ impl Watch {
             let chosen = chosen.ok_or(AnswerError::Gone)?;
             format!("{}\n{}: {}", chosen.name, asked.tool, asked.summary)
         };
-        self.computer.parts.owner.confirm(title, &text).await?;
+        self.computer.keys.owner.confirm(title, &text).await?;
         let request = ApprovalRespondRequest {
             session_id: self.session_id.clone(),
             request_id: request_id.to_owned(),
@@ -511,5 +603,42 @@ impl Watch {
             .computer
             .call(async |client| client.respond_approval(request).await);
         Ok(answer.await?.claimed)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_sessions_where_the_agent_works_come_first() {
+        let open = |id: &str, status| SessionMeta {
+            session_id: id.to_owned(),
+            status,
+            ..SessionMeta::default()
+        };
+        let open = [
+            open("new", SessionStatus::Idle),
+            open("old", SessionStatus::Busy),
+            open("last", SessionStatus::Idle),
+        ];
+        let saved = ["last", "middle", "old"].map(|id| PersistedSessionSummary {
+            session_id: id.to_owned(),
+            title: format!("The {id} one"),
+            cwd: "/home".to_owned(),
+            created_at: String::new(),
+            updated_at_ms: 0,
+        });
+        let listed = listed(&open, saved.to_vec());
+        let shown: Vec<_> = listed.iter().map(|s| (&*s.id, &*s.title, s.busy)).collect();
+        assert_eq!(
+            shown,
+            [
+                ("old", "The old one", true),
+                ("new", "", false),
+                ("last", "The last one", false),
+                ("middle", "The middle one", false),
+            ]
+        );
     }
 }
