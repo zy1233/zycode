@@ -2589,7 +2589,7 @@ checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
 
 [[package]]
 name = "zycode-client"
-version = "1.11.0"
+version = "1.12.0"
 dependencies = [
  "libc",
  "serde",
@@ -2604,7 +2604,7 @@ dependencies = [
 
 [[package]]
 name = "zycode-nshm"
-version = "1.11.0"
+version = "1.12.0"
 dependencies = [
  "nsh-core",
  "serde",
@@ -2616,7 +2616,7 @@ dependencies = [
 
 [[package]]
 name = "zycode-pi-protocol"
-version = "1.11.0"
+version = "1.12.0"
 dependencies = [
  "dirs",
  "dunce",
@@ -2633,7 +2633,7 @@ dependencies = [
 
 [[package]]
 name = "zycode-remote"
-version = "1.11.0"
+version = "1.12.0"
 dependencies = [
  "base64 0.22.1",
  "futures-util",

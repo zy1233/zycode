@@ -26,7 +26,7 @@ The design is in
 You need a [Cloudflare account](https://dash.cloudflare.com/sign-up), Node.js 22.23.4 or later, this
 folder, and a computer with remote access
 ([`docs/REMOTE-ACCESS.md`](../docs/REMOTE-ACCESS.md)). That page has the commands to start the
-daemon again. The computer and the devices need a zycode that is newer than 1.11.0: an older daemon
+daemon again. The computer and the devices need a zycode that is newer than 1.12.0: an older daemon
 does not know `relay`, and turns remote access off.
 
 **Use the Free plan of Workers.** Then too many requests stop the relay until 00:00 UTC. With a paid

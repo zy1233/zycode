@@ -1,10 +1,14 @@
 # Changelog
 
-## Unreleased
+## 1.36.0 (unreleased)
+
+Stable release. It follows 1.34.0 and bundles agent 1.12.0, `zycode-daemon` 1.12.0 and `pi-rust` 1.12.0 (1.34.0 had 1.11.0 of all three). The workflow pins the agent of the release `v1.12.0` when it packages (`docs/RELEASING.md`, step 4). A user of 1.34.0 gets it as an update.
 
 ### Changed
 
-- **On OpenRouter, a model that thinks gets its earlier thinking back** (after the next agent release, both engines): on by default for OpenRouter only, and only with a thinking level other than `off`. A request has more input, so it can cost more. `replay_reasoning = false` on the model in `agent.toml` turns it off. The full text is in the [CHANGELOG of the repository](https://github.com/zy1233/zycode/blob/main/CHANGELOG.md).
+- **Bundles `zycode-agent` 1.12.0, `zycode-daemon` 1.12.0 and `pi-rust` 1.12.0** for `linux-x64`, `linux-arm64`, `darwin-arm64`, `darwin-x64`, and `win32-x64` (was 1.11.0). A shell command with no time limit now stops after 10 minutes, and an empty answer of a provider is asked again and then shown as an error, with both engines. The full list of agent and daemon changes is in the [CHANGELOG of the repository](https://github.com/zy1233/zycode/blob/main/CHANGELOG.md).
+- **The Context card has a wide grid with a tooltip on each cell**: the 100 cells fill the width of the card in 4 rows of 25, or 5 rows of 20 in a view of 300px or less. The tooltip names the part, its tokens, its share of the window and its share of what is used, and it does not cover the grid. The arrow keys move between the cells, and Escape closes the tooltip. **Tests:** `test/context-breakdown.test.ts`, `test/webview.test.ts` (headless Chrome). **Not verified:** VS Code itself.
+- **On OpenRouter, a model that thinks gets its earlier thinking back** (both engines): on by default for OpenRouter only, and only with a thinking level other than `off`. A request has more input, so it can cost more. `replay_reasoning = false` on the model in `agent.toml` turns it off. The full text is in the [CHANGELOG of the repository](https://github.com/zy1233/zycode/blob/main/CHANGELOG.md).
 
 ## 1.34.0 (2026-12-28)
 

@@ -32,6 +32,14 @@ def _text_of(content: Any) -> str:
     return ""
 
 
+def _add_part(parts: list[str], text: str) -> None:
+    """Add *text* as a new paragraph: the model wrote it after a tool call or a steered message."""
+    end = "".join(parts[-2:])[-2:]
+    if end:
+        parts.append("\n" * (2 - (len(end) - len(end.rstrip("\n")))))
+    parts.append(text)
+
+
 def _tool_name(update: Any) -> str:
     meta = getattr(update, "field_meta", None) or {}
     name = meta.get("pi/toolName") if isinstance(meta, dict) else None
@@ -44,6 +52,9 @@ class TurnView:
         self.status = "thinking"
         self.text_parts: list[str] = []
         self.thought_parts: list[str] = []
+        # The next text (thought) starts a new paragraph.
+        self._new_text = False
+        self._new_thought = False
         self.tools: dict[str, ToolLine] = {}
         self.used: int | None = None
         self.size: int | None = None
@@ -73,16 +84,26 @@ class TurnView:
         if kind == "agent_message_chunk":
             text = _text_of(update.content)
             if text:
-                self.text_parts.append(text)
+                if self._new_text:
+                    self._new_text = False
+                    _add_part(self.text_parts, text)
+                else:
+                    self.text_parts.append(text)
                 if self.status == "thinking":
                     self.status = "running"
                 return True
         elif kind == "agent_thought_chunk":
             text = _text_of(update.content)
             if text:
-                self.thought_parts.append(text)
+                if self._new_thought:
+                    self._new_thought = False
+                    _add_part(self.thought_parts, text)
+                else:
+                    self.thought_parts.append(text)
                 return True
         elif kind == "tool_call":
+            if update.tool_call_id not in self.tools:
+                self.end_part()
             self.tools[update.tool_call_id] = ToolLine(
                 tool_call_id=update.tool_call_id,
                 title=update.title or update.kind or "tool",
@@ -122,6 +143,10 @@ class TurnView:
             self.size = getattr(update, "size", None)
             return True
         return False
+
+    def end_part(self) -> None:
+        """A tool call or a steered message came: what the model writes next is a new paragraph."""
+        self._new_text = self._new_thought = True
 
     def replace_text(self, text: str) -> None:
         """The answer so far, whole (from a daemon snapshot, after deltas were missed)."""

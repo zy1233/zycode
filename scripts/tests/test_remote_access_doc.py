@@ -117,3 +117,18 @@ def test_the_programs_have_the_messages_of_the_relay() -> None:
     source = _source_text()
     for part in [part.strip() for message in messages for part in message.split("…")]:
         assert part in source, f"no program says {part!r}: is the page or the message old?"
+
+
+def test_the_relay_page_names_the_last_release_without_a_relay() -> None:
+    """A daemon that does not know ``relay`` turns remote access off, so the reader must know which
+    versions are too old. A release can go out before the relay does: then the page is wrong."""
+    history = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+    _, entry, older = history.partition("- **A relay for paired devices")
+    assert entry, "CHANGELOG.md has no entry for the relay"
+    last = re.search(r"^## \[(\d+\.\d+\.\d+)\]", older, re.M)
+    assert last, "CHANGELOG.md has no release before the relay"
+    named = re.search(r"newer than\s+(\d+\.\d+\.\d+)", RELAY_PAGE)
+    assert named, "relay/README.md does not say which version has the relay"
+    assert named[1] == last[1], (
+        f"relay/README.md says 'newer than {named[1]}', and {last[1]} has no relay too"
+    )
