@@ -14,6 +14,11 @@ export function SessionPage(props: { watch: Watch; title: string; back: () => vo
   const { rows, status, took } = follow(watch);
   const problem = signal<string | null>(null);
 
+  const why = () => {
+    const link = status().link;
+    return link.state === "offline" ? link.why : null;
+  };
+
   const stop = async () => {
     try {
       await watch.stop();
@@ -34,7 +39,7 @@ export function SessionPage(props: { watch: Watch; title: string; back: () => vo
         empty={status().link.state === "online" ? t("session.empty") : undefined}
       />
       <View class="min-h-0 shrink gap-2 px-3">
-        <Problem text={problem() ?? status().error} />
+        <Problem text={problem() ?? why() ?? status().error} />
         {status()
           .approvals.slice(0, 1)
           .map((approval) => (
@@ -65,7 +70,7 @@ export function stateOf(status: Status, took: number | null): string {
   const link = status.link;
   if (link.state === "connecting") return t("link.connecting");
   if (link.state === "offline") {
-    return t(link.retry ? "link.again" : "link.offline", { why: link.why });
+    return t(link.retry ? "link.again" : "link.offline");
   }
   const seconds = took === null ? "" : ` (${(took / 1000).toFixed(1)} s)`;
   const parts = [t(status.busy ? "link.busy" : "link.online") + seconds, status.model, status.cwd];

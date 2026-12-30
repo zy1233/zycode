@@ -1,5 +1,5 @@
 // A question of the agent. The owner of the phone confirms each answer on the screen lock.
-import { Scroll, signal, Text, View } from "nsh";
+import { Keyboard, Scroll, signal, Text, View } from "nsh";
 import { t } from "nsh/i18n";
 import { codeOf, reason } from "./backend";
 import { Action, Problem } from "./parts";
@@ -15,6 +15,8 @@ export function ApprovalCard(props: {
   const problem = signal<string | null>(null);
 
   const answer = async (option: string, name: string) => {
+    // What comes next needs the room: the screen lock, or the reason why there is no answer.
+    Keyboard.dismiss();
     problem.set(null);
     asked.set(option);
     try {
@@ -54,7 +56,7 @@ export function ApprovalCard(props: {
         <Text class="text-sm text-muted-foreground">{t("approval.onComputer")}</Text>
       ) : null}
       <Problem text={problem()} />
-      <View class="flex-row flex-wrap gap-2">
+      <View class="shrink-0 flex-row flex-wrap gap-2">
         {props.approval.options.map((option) => (
           <Action
             testID={`answer-${option.id}`}

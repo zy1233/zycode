@@ -8,7 +8,7 @@
   },
   "pair": {
     "title": "Pair a computer",
-    "how": "On the computer, open Settings > Remote Access and select “Pair a Device”. Then take a photo of the QR code, or paste the link.",
+    "how": "On the computer, open Settings > Daemon & Trust and select “Pair a Device”. Then take a photo of the QR code, or paste the link.",
     "scan": "Take a photo of the QR code",
     "paste": "Paste the link",
     "with": "Pair with %{computer}?",
@@ -28,15 +28,15 @@
   },
   "forget": {
     "title": "Remove this computer",
-    "what": "The phone deletes its key for this computer. Remove the phone on the computer too: Settings > Remote Access.",
+    "what": "The phone deletes its key for this computer. Remove the phone on the computer too: Settings > Daemon & Trust.",
     "yes": "Delete the key"
   },
   "link": {
     "connecting": "Connecting…",
     "online": "Connected",
     "busy": "The agent works",
-    "again": "No connection: %{why}. The app tries again.",
-    "offline": "No connection: %{why}"
+    "again": "No connection. The app tries again.",
+    "offline": "No connection"
   },
   "session": {
     "stop": "Stop",

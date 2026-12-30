@@ -271,7 +271,8 @@ describe("a session", () => {
       await screen.app.press("id:session-s1");
       return screen;
     });
-    await until("No connection: the computer is off. The app tries again.");
+    await until("No connection. The app tries again.");
+    await until("the computer is off");
   });
 });
 
