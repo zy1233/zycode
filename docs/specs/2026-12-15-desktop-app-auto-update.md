@@ -1,6 +1,6 @@
 # 桌面应用的自动升级（Windows、Linux 与 macOS）
 
-> **状态**（2026-12-27）：已在 1.7.0 发布（2026-12-18）。1.11.0 的 GitHub Release 有 `latest.json` 与 `latest.json.sig`；在真实电脑上从 1.10.0 升级到 1.11.0 还没有检查。用户已生成密钥，公钥已写进 `nsh.json` 的 `"updater"`，所以从 1.7.0 起，应用检查更新，CI 生成更新包。发布时还要有 GitHub secret `NSH_UPDATER_KEY`（§4.2）；没有它，那一版没有更新。  
+> **状态**（2026-12-30）：已在 1.7.0 发布（2026-12-18）。1.12.0 的 GitHub Release 有 `latest.json` 与 `latest.json.sig`。用户在自己的桌面上从 1.11.0 自动升级到 1.12.0，结果正常（2026-12-30；没有记录是哪个系统，另外两个系统没有检查）。用户已生成密钥，公钥已写进 `nsh.json` 的 `"updater"`，所以从 1.7.0 起，应用检查更新，CI 生成更新包。发布时还要有 GitHub secret `NSH_UPDATER_KEY`（§4.2）；没有它，那一版没有更新。  
 > **范围**：`apps/zycode-app`（桌面应用）和它带的 `zycode-daemon`、`zycode-agent`。不含 `zypi`、VS Code 插件和 `pi-rust`。  
 > **上级文档**：[路线图](2026-11-25-zycode-refactor-and-roadmap.md) Phase 1 正式交付第 4 项「分发与签名基建」，§7 D7。
 
@@ -146,7 +146,7 @@
 | U1 | 发布流水线（§4.3） | Claude | 代码已写；CI 上没有运行过 |
 | U2 | `zycode-client`：比较 `daemon_version`；停 daemon 并等它退出（§4.5） | Claude | 已写，有测试 |
 | U3 | 应用界面（§4.4） | Claude | 已写，有无头测试 |
-| U4 | 真机验证：三个平台从 N 升到 N+1（§6） | 用户或有真机的人 | 没有做 |
+| U4 | 真机验证：三个平台从 N 升到 N+1（§6） | 用户或有真机的人 | 做了一个平台（1.11.0 → 1.12.0，2026-12-30，没有记录是哪个系统）；另外两个没有做 |
 | U5 | 文档：README、`web/`（与 README 一致）、CHANGELOG | Claude | CHANGELOG 已写（Unreleased）；README 与 `web/` 在第一个带更新的版本发布后再改 |
 
 第一个带 `"updater"` 的版本只能做到「能被升级」：用户要先手动装上它，从它的下一版起才能自动升级。
