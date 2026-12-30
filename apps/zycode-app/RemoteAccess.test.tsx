@@ -44,6 +44,32 @@ describe("Remote access", () => {
     expect(shows("listen = ")).toBe(false);
   });
 
+  test("the relay alone is enough to make a link", async () => {
+    const relay = "wss://relay.example.com";
+    const { app, until, shows } = await card({ shown: { devices: [], relay } });
+    await until(`Devices connect to ${relay}.`);
+    expect(shows("listen = ")).toBe(false);
+    await app.press("id:settings-remote-pair-btn");
+    await until(LINK);
+  });
+
+  test("each way that does not work shows its reason", async () => {
+    const relay_problem = "the owner of the relay did not allow the room R1";
+    const { app, until, shows } = await card({ shown: { ...ON, relay_problem } });
+    await until("Devices connect to 100.64.0.10:47800.");
+    expect(shows(`No way through the relay: ${relay_problem}`)).toBe(true);
+    await app.press("id:settings-remote-pair-btn");
+    await until(LINK);
+  });
+
+  test("no way works: no link, and no example", async () => {
+    const { app, until, shows } = await card({ shown: { devices: [], relay_problem: "gone" } });
+    await until("No way through the relay: gone");
+    expect(shows("listen = ")).toBe(false);
+    await app.press("id:settings-remote-pair-btn").catch(() => {});
+    expect(shows("calls: pair")).toBe(false);
+  });
+
   test("pair: the link shows until a new device is there", async () => {
     const { app, until, shows } = await card({ shown: ON });
     await until("Devices connect to 100.64.0.10:47800.");

@@ -2,6 +2,10 @@
 //! with a real daemon on a real port of this computer. A phone loses its network. More happens in
 //! the session than the daemon keeps for a client that comes back: the phone then gets the state,
 //! and it must be the state of a client that was there all the time.
+//!
+//! The same runs through a relay (step M4.3), and with a phone that changes from one way to the
+//! other. The relay of these tests keeps all that it could read: that must not be anything of the
+//! session.
 
 use std::cell::Cell;
 use std::sync::Arc;
@@ -11,7 +15,7 @@ use serde_json::{Value, json};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{mpsc, watch};
 use zycode_client::{ClientSessionProjection, RemoteStore, ZycodeClient};
-use zycode_daemon::remote::RemoteConfig;
+use zycode_daemon::remote::{RelayLimits, RemoteConfig, RemoteLimits};
 use zycode_daemon::session_bus::SessionBus;
 use zycode_daemon::{DaemonConfig, DaemonServer};
 use zycode_protocol::{
@@ -19,6 +23,7 @@ use zycode_protocol::{
     DEFAULT_RING_MAX_EVENTS, EventEnvelope, SessionStateSnapshot, SteerRequest,
 };
 use zycode_remote::PairingLink;
+use zycode_remote::relay::test_relay::TestRelay;
 
 const SESSION: &str = "overflow";
 /// Long enough for a busy computer. A test that passes does not wait for it.
@@ -33,9 +38,14 @@ async fn in_time<T>(what: &str, work: impl Future<Output = T>) -> T {
 }
 
 /// The network between the phone and the desk.
-struct Road {
-    address: String,
-    open: watch::Sender<bool>,
+enum Road {
+    /// The phone reaches the port of the desk.
+    Direct {
+        address: String,
+        open: watch::Sender<bool>,
+    },
+    /// The phone and the desk reach a relay.
+    Relay(TestRelay),
 }
 
 impl Road {
@@ -58,7 +68,30 @@ impl Road {
                 });
             }
         });
-        Self { address, open }
+        Self::Direct { address, open }
+    }
+
+    fn set_open(&self, now: bool) {
+        match self {
+            Self::Direct { open, .. } => {
+                open.send_replace(now);
+            }
+            Self::Relay(relay) => relay.set_down(!now),
+        }
+    }
+
+    /// Leave only this road in the link.
+    fn only(&self, link: &mut PairingLink) {
+        match self {
+            Self::Direct { address, .. } => {
+                link.addresses = vec![address.clone()];
+                link.relay = None;
+            }
+            Self::Relay(_) => {
+                link.addresses.clear();
+                assert!(link.relay.is_some(), "the desk has a relay");
+            }
+        }
     }
 }
 
@@ -72,7 +105,7 @@ struct Desk {
 }
 
 impl Desk {
-    async fn start() -> Self {
+    async fn start(relay: Option<&TestRelay>) -> Self {
         let tmp = tempfile::tempdir().expect("tempdir");
         let home = tmp.path().join("home");
         let server = DaemonServer::start(DaemonConfig {
@@ -81,6 +114,15 @@ impl Desk {
             use_mock_engine: true,
             remote: Some(RemoteConfig {
                 computer: "desk".to_owned(),
+                relay: relay.map(TestRelay::url),
+                limits: RemoteLimits {
+                    // Come back fast.
+                    relay: RelayLimits {
+                        first: Duration::from_millis(5),
+                        longest: Duration::from_millis(40),
+                    },
+                    ..RemoteLimits::default()
+                },
                 ..RemoteConfig::new("127.0.0.1:0".parse().expect("an address"))
             }),
             ..DaemonConfig::default()
@@ -101,13 +143,27 @@ impl Desk {
             .expect("create a session");
         let bus = server.state().get_session_bus(SESSION).await;
         let devices = local.remote_devices().await.expect("the devices");
-        Self {
+        let desk = Self {
             server,
             local: Arc::new(local),
             bus: bus.expect("the session"),
             address: devices.listen.expect("the daemon takes devices"),
             _tmp: tmp,
+        };
+        if relay.is_some() {
+            desk.is_at_the_relay().await;
         }
+        desk
+    }
+
+    /// Wait until the daemon is connected to the relay.
+    async fn is_at_the_relay(&self) {
+        in_time("the desk at the relay", async {
+            while self.local.remote_devices().await.unwrap().relay.is_none() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await;
     }
 
     async fn latest(&self) -> u64 {
@@ -195,12 +251,12 @@ struct Device {
 }
 
 impl Device {
-    async fn pair(desk: &Desk, name: &str, address: &str) -> Self {
+    async fn pair(desk: &Desk, name: &str, change: impl FnOnce(&mut PairingLink)) -> Self {
         let tmp = tempfile::tempdir().expect("tempdir");
         let store = RemoteStore::new(tmp.path());
         let link = desk.local.remote_pair_start().await.expect("a link").link;
         let mut link = PairingLink::parse(&link).expect("the link");
-        link.addresses = vec![address.to_owned()];
+        change(&mut link);
         let link = link.to_text();
         let paired = in_time("the pairing", store.pair(&link, name)).await;
         paired.expect("pair");
@@ -293,35 +349,129 @@ impl Device {
 
 #[tokio::test]
 async fn a_device_that_missed_too_much_sees_the_same_as_one_that_was_there() {
-    let desk = Desk::start().await;
+    let desk = Desk::start(None).await;
     let road = Road::to(desk.address.clone()).await;
-    let mut tablet = Device::pair(&desk, "tablet", &desk.address).await;
-    let mut phone = Device::pair(&desk, "phone", &road.address).await;
+    miss_too_much(&desk, &road).await;
+    desk.server.shutdown().await;
+}
+
+/// The same through a relay, and T10 of the design: what the relay could read has nothing of the
+/// session in it.
+#[tokio::test]
+async fn a_device_behind_a_relay_that_missed_too_much_sees_the_same_too() {
+    let relay = TestRelay::start().await;
+    let desk = Desk::start(Some(&relay)).await;
+    let road = Road::Relay(relay);
+    miss_too_much(&desk, &road).await;
+    desk.server.shutdown().await;
+
+    let Road::Relay(relay) = road else {
+        unreachable!()
+    };
+    let seen = relay.seen();
+    let has = |text: &str| {
+        let text = text.as_bytes();
+        seen.windows(text.len()).any(|part| part == text)
+    };
+    // The relay did carry the session, and this test can see what it carried.
+    assert!(seen.len() > 100_000, "only {} bytes", seen.len());
+    assert!(has("/v1/device") && has("Bearer "), "the requests");
+    // Each one has 5 bytes or more: the random bytes of the channel have a shorter one by chance.
+    for secret in [
+        SESSION,
+        "phone",
+        "desk\"",
+        "make clean",
+        "use the other folder",
+        "answer 1",
+        "字 end",
+        "jsonrpc",
+        "zycode/",
+        "allow_once",
+    ] {
+        assert!(secret.len() >= 5 && !has(secret), "readable: {secret:?}");
+    }
+}
+
+/// Step D3: the phone leaves the network of the desk and comes back. It changes to the relay and
+/// to the address again, and it misses nothing and sees nothing twice.
+#[tokio::test]
+async fn a_device_that_changes_its_way_sees_the_same() {
+    let relay = TestRelay::start().await;
+    let desk = Desk::start(Some(&relay)).await;
+    let home = Road::to(desk.address.clone()).await;
+    let Road::Direct { address, .. } = &home else {
+        unreachable!()
+    };
+    let mut tablet = Device::pair(&desk, "tablet", |link| link.relay = None).await;
+    let mut phone = Device::pair(&desk, "phone", |link| {
+        link.addresses = vec![address.clone()];
+    })
+    .await;
+    assert_eq!(relay.devices(), 0, "the address works");
+    for round in 0..3 {
+        desk.work(2 * round).await;
+        desk.ask(&format!("at home {round}")).await;
+        // It leaves while a part of this is still on its way.
+        home.set_open(false);
+        phone.loses_its_network().await;
+        assert!(!phone.connect_again().await, "round {round}: the state");
+        assert_eq!(relay.devices(), 1, "round {round}: the relay is the way");
+        desk.work(2 * round + 1).await;
+        phone.catch_up(&desk).await;
+        assert!(
+            phone
+                .answer(&format!("at home {round}"), "allow_once")
+                .await
+        );
+        phone.catch_up(&desk).await;
+        tablet.catch_up(&desk).await;
+        same(&phone.sees(), &tablet.sees(), "through the relay");
+
+        // It is at home again, and the connection to the relay breaks.
+        home.set_open(true);
+        relay.restart();
+        phone.loses_its_network().await;
+        assert!(!phone.connect_again().await, "round {round}: the state");
+        assert_eq!(relay.devices(), 0, "round {round}: the address is back");
+        desk.is_at_the_relay().await;
+        phone.catch_up(&desk).await;
+        tablet.catch_up(&desk).await;
+        same(&phone.sees(), &tablet.sees(), "at home again");
+        desk.shows_the_same([&phone, &tablet]).await;
+    }
+    assert_eq!(phone.asked, ["at home 0", "at home 1", "at home 2"]);
+    desk.server.shutdown().await;
+}
+
+async fn miss_too_much(desk: &Desk, road: &Road) {
+    let mut tablet = Device::pair(desk, "tablet", |link| link.relay = None).await;
+    let mut phone = Device::pair(desk, "phone", |link| road.only(link)).await;
     desk.work(0).await;
     desk.ask("before").await;
     desk.emit(json!({"type": "steer_queued", "steer_id": "old", "preview": "old"}))
         .await;
-    phone.catch_up(&desk).await;
-    tablet.catch_up(&desk).await;
+    phone.catch_up(desk).await;
+    tablet.catch_up(desk).await;
     desk.shows_the_same([&phone, &tablet]).await;
 
-    road.open.send_replace(false);
+    road.set_open(false);
     phone.loses_its_network().await;
     let cursor = phone.state.last_seq;
     assert!(phone.store.connect("desk", "phone").await.is_err());
 
     // The question that the phone shows gets its answer from the tablet. Another one comes and
     // goes. The steer that the phone shows is used.
-    tablet.catch_up(&desk).await;
+    tablet.catch_up(desk).await;
     assert!(tablet.answer("before", "allow_once").await);
     desk.ask("between").await;
-    tablet.catch_up(&desk).await;
+    tablet.catch_up(desk).await;
     assert!(tablet.answer("between", "reject").await);
     desk.emit(json!({"type": "steer_announced", "steer_id": "old"}))
         .await;
     desk.emit(json!({"type": "turn_finished", "stop_reason": "end_turn"}))
         .await;
-    tablet.catch_up(&desk).await;
+    tablet.catch_up(desk).await;
     // Then a turn that asks, and a steer from the tablet. Both wait until the phone answers.
     let turn = tokio::spawn({
         let local = desk.local.clone();
@@ -344,7 +494,7 @@ async fn a_device_that_missed_too_much_sees_the_same_as_one_that_was_there() {
     let mut n = 1;
     while desk.latest().await <= asked_at + MISSED {
         desk.work(n).await;
-        tablet.catch_up(&desk).await;
+        tablet.catch_up(desk).await;
         n += 1;
     }
     let (oldest, latest, kept) = desk.bus.ring_bounds().await;
@@ -352,7 +502,10 @@ async fn a_device_that_missed_too_much_sees_the_same_as_one_that_was_there() {
     assert!(oldest > asked_at && latest > cursor + MISSED);
 
     // The phone comes back while the work goes on.
-    road.open.send_replace(true);
+    road.set_open(true);
+    if matches!(road, Road::Relay(_)) {
+        desk.is_at_the_relay().await;
+    }
     let is_back = Cell::new(false);
     let (gap, ()) = tokio::join!(
         async {
@@ -363,7 +516,7 @@ async fn a_device_that_missed_too_much_sees_the_same_as_one_that_was_there() {
         async {
             while !is_back.get() {
                 desk.work(n).await;
-                tablet.catch_up(&desk).await;
+                tablet.catch_up(desk).await;
                 n += 1;
             }
         }
@@ -371,8 +524,8 @@ async fn a_device_that_missed_too_much_sees_the_same_as_one_that_was_there() {
     assert!(gap, "the daemon does not have all that the phone missed");
     desk.work(n).await;
 
-    phone.catch_up(&desk).await;
-    tablet.catch_up(&desk).await;
+    phone.catch_up(desk).await;
+    tablet.catch_up(desk).await;
     same(&phone.sees(), &tablet.sees(), "the phone and the tablet");
     desk.shows_the_same([&phone, &tablet]).await;
     let state = phone.sees();
@@ -401,8 +554,8 @@ async fn a_device_that_missed_too_much_sees_the_same_as_one_that_was_there() {
         .await
         .expect("the task");
     assert_eq!(turn.expect("the turn"), "end_turn");
-    phone.catch_up(&desk).await;
-    tablet.catch_up(&desk).await;
+    phone.catch_up(desk).await;
+    tablet.catch_up(desk).await;
     same(&phone.sees(), &tablet.sees(), "after the turn");
     let state = phone.sees();
     assert!(state.pending_approvals.is_empty() && state.pending_steers.is_empty());
@@ -414,13 +567,16 @@ async fn a_device_that_missed_too_much_sees_the_same_as_one_that_was_there() {
     assert_eq!(runs.count(), 1);
 
     // A short time away: the phone gets the events that it missed, and no state.
-    road.open.send_replace(false);
+    road.set_open(false);
     phone.loses_its_network().await;
     desk.work(n + 1).await;
-    road.open.send_replace(true);
+    road.set_open(true);
+    if matches!(road, Road::Relay(_)) {
+        desk.is_at_the_relay().await;
+    }
     assert!(!phone.connect_again().await, "the daemon has these events");
-    phone.catch_up(&desk).await;
-    tablet.catch_up(&desk).await;
+    phone.catch_up(desk).await;
+    tablet.catch_up(desk).await;
     same(&phone.sees(), &tablet.sees(), "after a short time away");
     assert_eq!(
         phone.asked.len(),
@@ -428,6 +584,4 @@ async fn a_device_that_missed_too_much_sees_the_same_as_one_that_was_there() {
         "a question came again: {:?}",
         phone.asked
     );
-
-    desk.server.shutdown().await;
 }

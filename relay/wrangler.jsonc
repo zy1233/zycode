@@ -1,0 +1,28 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "zycode-relay",
+  "main": "src/index.ts",
+  // Set this to today's date for a new Worker. Review the changes before you move it forward.
+  "compatibility_date": "2026-12-17",
+  // A preview address would be a second relay with its own rooms.
+  "workers_dev": true,
+  "preview_urls": false,
+  "vars": {
+    // The rooms that this relay serves, with a comma or a space between them. A computer that is
+    // not in the list shows the name of its room, so that you can add it. "*" serves everyone who
+    // knows the address, at the cost of your account.
+    "ROOMS": ""
+  },
+  "durable_objects": {
+    "bindings": [{ "name": "ROOM", "class_name": "Room" }]
+  },
+  "exports": {
+    // A room writes nothing to its storage. The free plan has only this kind.
+    "Room": { "type": "durable-object", "storage": "sqlite" }
+  },
+  // Errors only. A log of each request would be a record of who used the relay, and when.
+  "observability": {
+    "enabled": true,
+    "logs": { "invocation_logs": false }
+  }
+}

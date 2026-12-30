@@ -4,10 +4,10 @@ name: CI
 # the extension has its own workflow (vscode-extension.yml), `docs/` is outside Ruff (`extend-exclude`)
 # and outside `testpaths`, and no Python test reads either folder, except the parser of Intelligent UI
 # (`scripts/tests/test_iui_real_eval.py`), which is put back. The same holds for the web site
-# (`web/`) and the Markdown files at the top of the repository (README, CHANGELOG), but not for the
-# instruction files (AGENTS.md and the like): tests in scripts/tests/test_repo_policy.py read them,
-# so they are put back. GitHub runs this workflow when ANY
-# changed file is left in the list, so a change that also touches another file still runs it.
+# (`web/`), the relay (`relay/`, relay-ci.yml) and the Markdown files at the top of the repository
+# (README, CHANGELOG), but not for the instruction files (AGENTS.md and the like): tests in
+# scripts/tests/test_repo_policy.py read them, so they are put back. GitHub runs this workflow when
+# ANY changed file is left in the list, so a change that also touches another file still runs it.
 # The order matters: a `!` pattern takes a file out, and the last pattern puts every Python file back
 # (Ruff reads the three Python helpers inside `vscode/`). No check is required on `main`, so a run that
 # is skipped blocks no merge.
@@ -22,9 +22,11 @@ on:
       - "!docs/**"
       - "!.github/workflows/crates-ci.yml"
       - "!.github/workflows/desktop-app.yml"
+      - "!.github/workflows/relay-ci.yml"
       - "!.github/workflows/vscode-extension.yml"
       - "!.github/workflows/tui-release-cache.yml"
       - "!web/**"
+      - "!relay/**"
       - "!*.md"
       - "vscode/src/core/intelligent-ui.ts"
       - "AGENTS.md"
@@ -40,9 +42,11 @@ on:
       - "!docs/**"
       - "!.github/workflows/crates-ci.yml"
       - "!.github/workflows/desktop-app.yml"
+      - "!.github/workflows/relay-ci.yml"
       - "!.github/workflows/vscode-extension.yml"
       - "!.github/workflows/tui-release-cache.yml"
       - "!web/**"
+      - "!relay/**"
       - "!*.md"
       - "vscode/src/core/intelligent-ui.ts"
       - "AGENTS.md"

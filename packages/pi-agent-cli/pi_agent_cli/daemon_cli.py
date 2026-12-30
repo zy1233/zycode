@@ -578,11 +578,16 @@ def _cmd_devices(args: argparse.Namespace) -> int:
     if args.json:
         print(json.dumps(shown, indent=2, ensure_ascii=False))
         return 0
+    # A line for each way that the configuration has: the port, the relay, or both.
     if shown.get("listen"):
         print(f"Remote access: on, {shown['listen']}")
     elif shown.get("problem"):
         print(f"Remote access: not available: {shown['problem']}")
-    else:
+    if shown.get("relay"):
+        print(f"Remote access: on, through the relay {shown['relay']}")
+    elif shown.get("relay_problem"):
+        print(f"Remote access: not available through the relay: {shown['relay_problem']}")
+    if not any(shown.get(key) for key in ("listen", "problem", "relay", "relay_problem")):
         print("Remote access: off")
     for device in shown["devices"]:
         seen = device.get("last_seen_at_ms")

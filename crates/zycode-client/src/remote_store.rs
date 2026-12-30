@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use zycode_protocol::{device_key_path, paired_computers_path, remote_dir, write_private_file};
+use zycode_remote::relay::{DeviceToken, RelayRoute, RelayUrl};
 use zycode_remote::{Keypair, PairingLink, PublicKey};
 
 use crate::ZycodeClient;
@@ -25,6 +26,32 @@ struct ComputerRecord {
     name: String,
     public_key: String,
     addresses: Vec<String>,
+    /// A version before this field reads the file, and drops the relay when it writes it again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    relay: Option<RelayRecord>,
+}
+
+/// How to reach the computer through a relay. The token is a secret, as the key of this device is.
+#[derive(Serialize, Deserialize)]
+struct RelayRecord {
+    url: String,
+    token: String,
+}
+
+impl RelayRecord {
+    fn of(route: &RelayRoute) -> Self {
+        Self {
+            url: route.relay.to_string(),
+            token: route.token.text(),
+        }
+    }
+
+    fn route(&self) -> Result<RelayRoute, String> {
+        Ok(RelayRoute {
+            relay: RelayUrl::parse(&self.url).map_err(|e| e.to_string())?,
+            token: DeviceToken::parse(&self.token).map_err(|e| format!("the relay token: {e}"))?,
+        })
+    }
 }
 
 /// The files of a device that keeps its key in the home folder, as `zypi` does.
@@ -85,12 +112,15 @@ impl RemoteStore {
             return Err(file_error(&path, why));
         }
         let read = |record: ComputerRecord| {
-            let key = PublicKey::parse(&record.public_key)
-                .map_err(|e| file_error(&path, format!("{:?}: {e}", record.name)))?;
+            let wrong = |why: String| file_error(&path, format!("{:?}: {why}", record.name));
+            let key = PublicKey::parse(&record.public_key).map_err(|e| wrong(e.to_string()))?;
+            let relay = record.relay.as_ref().map(RelayRecord::route);
+            let relay = relay.transpose().map_err(wrong)?;
             Ok(Computer {
                 name: record.name,
                 key,
                 addresses: record.addresses,
+                relay,
             })
         };
         file.computers.into_iter().map(read).collect()
@@ -131,9 +161,9 @@ impl RemoteStore {
         }
     }
 
-    /// Keep the computer of `link`. A computer is its key: the same one gets its new address and
-    /// keeps the name that it has here. Another one with the same name gets a name of its own, so
-    /// that a name never leads to another computer than before.
+    /// Keep the computer of `link`. A computer is its key: the same one gets its new addresses and
+    /// relay, and keeps the name that it has here. Another one with the same name gets a name of
+    /// its own, so that a name never leads to another computer than before.
     fn remember(&self, link: &PairingLink) -> Result<Computer, RemoteError> {
         let _lock = self.lock()?;
         let mut computers = self.computers()?;
@@ -154,6 +184,7 @@ impl RemoteStore {
             name,
             key: link.daemon,
             addresses: link.addresses.clone(),
+            relay: link.relay.clone(),
         };
         computers.push(computer.clone());
         self.write_computers(&computers)?;
@@ -166,6 +197,7 @@ impl RemoteStore {
             name: computer.name.clone(),
             public_key: computer.key.to_string(),
             addresses: computer.addresses.clone(),
+            relay: computer.relay.as_ref().map(RelayRecord::of),
         };
         let file = ComputersFile {
             version: FILE_VERSION,

@@ -37,7 +37,7 @@ pub struct RemoteDevice {
     pub connected: bool,
 }
 
-/// `zycode/remote/devices` response. Without `listen` and without `problem`, remote access is off.
+/// `zycode/remote/devices` response. With the devices alone, remote access is off.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct RemoteDevicesResponse {
     pub devices: Vec<RemoteDevice>,
@@ -47,6 +47,12 @@ pub struct RemoteDevicesResponse {
     /// Why it takes none, although the configuration asks for it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub problem: Option<String>,
+    /// The relay to which the daemon is connected now (0.2.5): `wss://<host>`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relay: Option<String>,
+    /// Why it is not, although the configuration asks for it (0.2.5).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relay_problem: Option<String>,
 }
 
 /// `zycode/remote/revoke` request.
@@ -93,5 +99,5 @@ pub const REMOTE_OFF_REASON: &str = "remote_off";
 /// access, and the daemon cannot listen: the message says why.
 pub const REMOTE_NOT_LISTENING_REASON: &str = "remote_not_listening";
 /// `data.reason` of an error of `zycode/remote/*` when the daemon cannot use one of its files
-/// (`remote.key`, `devices.json`).
+/// (`remote.key`, `relay.token`, `devices.json`).
 pub const REMOTE_FILE_REASON: &str = "remote_file";

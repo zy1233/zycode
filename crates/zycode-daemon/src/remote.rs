@@ -7,7 +7,8 @@
 //! `zycode/*` lines with the rights of a remote client.
 //!
 //! The daemon listens for devices only when `[daemon.remote]` of `<home>/agent.toml` tells it on
-//! which address (or [`DaemonConfig::remote`](crate::DaemonConfig::remote) does, for tests).
+//! which address (or [`DaemonConfig::remote`](crate::DaemonConfig::remote) does, for tests). The
+//! same section can name a relay: then devices also come through it ([`crate::relay`]).
 
 use std::collections::HashMap;
 use std::io;
@@ -20,13 +21,15 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{Semaphore, watch};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
 use zycode_protocol::{
-    PairStartResponse, PairedNotification, REFUSED_DEVICE_UNKNOWN, REFUSED_DEVICES_UNREADABLE,
-    REFUSED_LINK_NOT_VALID, REFUSED_NOT_SAVED, REMOTE_FILE_REASON, REMOTE_NOT_LISTENING_REASON,
-    REMOTE_OFF_REASON, RefusedNotification, RemoteDevice, RemoteDevicesResponse, RpcError,
-    RpcNotification, error_codes, methods, remote_devices_path, remote_key_path,
+    DaemonRemote, PairStartResponse, PairedNotification, REFUSED_DEVICE_UNKNOWN,
+    REFUSED_DEVICES_UNREADABLE, REFUSED_LINK_NOT_VALID, REFUSED_NOT_SAVED, REMOTE_FILE_REASON,
+    REMOTE_NOT_LISTENING_REASON, REMOTE_OFF_REASON, RefusedNotification, RemoteDevice,
+    RemoteDevicesResponse, RpcError, RpcNotification, error_codes, methods, relay_token_path,
+    remote_devices_path, remote_key_path,
 };
+use zycode_remote::relay::{DeskToken, RelayRoute, RelayUrl};
 use zycode_remote::{Accepted, Keypair, PairingLink, PairingSecret, PublicKey, SecureStream};
 
 use crate::DaemonState;
@@ -53,8 +56,11 @@ const ACCEPT_PAUSE: Duration = Duration::from_secs(1);
 /// How a device reaches this daemon.
 #[derive(Debug, Clone)]
 pub struct RemoteConfig {
-    /// The address of this computer on which the daemon listens. Port 0 (tests): any free one.
-    pub listen: SocketAddr,
+    /// The address of this computer on which the daemon listens, if it does. Port 0 (tests): any
+    /// free one.
+    pub listen: Option<SocketAddr>,
+    /// The relay that carries devices which cannot reach `listen`.
+    pub relay: Option<RelayUrl>,
     /// The name of this computer, which the device shows.
     pub computer: String,
     pub limits: RemoteLimits,
@@ -62,11 +68,39 @@ pub struct RemoteConfig {
 
 impl RemoteConfig {
     pub fn new(listen: SocketAddr) -> Self {
+        Self::with(Some(listen), None)
+    }
+
+    /// The daemon opens no port, and devices come through the relay only.
+    pub fn through(relay: RelayUrl) -> Self {
+        Self::with(None, Some(relay))
+    }
+
+    fn with(listen: Option<SocketAddr>, relay: Option<RelayUrl>) -> Self {
         Self {
             listen,
+            relay,
             computer: gethostname::gethostname().to_string_lossy().into_owned(),
             limits: RemoteLimits::default(),
         }
+    }
+
+    /// What `[daemon.remote]` of the home says.
+    pub(crate) fn of_home(home: &Path) -> Result<Option<Self>, String> {
+        let Some(DaemonRemote { listen, relay }) = zycode_protocol::read_daemon_remote(home)?
+        else {
+            return Ok(None);
+        };
+        let relay = relay.map(|text| {
+            RelayUrl::parse(&text).map_err(|why| {
+                let file = home.join("agent.toml");
+                format!(
+                    "{}: [daemon.remote] relay = {text:?}: {why}",
+                    file.display()
+                )
+            })
+        });
+        Ok(Some(Self::with(listen, relay.transpose()?)))
     }
 }
 
@@ -80,6 +114,23 @@ pub struct RemoteLimits {
     /// The time between two tries to listen, when the address is not there (yet): a VPN can start
     /// after the daemon.
     pub retry: Duration,
+    pub relay: RelayLimits,
+}
+
+/// The time between two tries to connect to the relay: the first one, and the longest one.
+#[derive(Debug, Clone, Copy)]
+pub struct RelayLimits {
+    pub first: Duration,
+    pub longest: Duration,
+}
+
+impl Default for RelayLimits {
+    fn default() -> Self {
+        Self {
+            first: Duration::from_secs(1),
+            longest: Duration::from_secs(60),
+        }
+    }
 }
 
 impl Default for RemoteLimits {
@@ -88,6 +139,7 @@ impl Default for RemoteLimits {
             handshakes: 16,
             write: Duration::from_secs(30),
             retry: Duration::from_secs(10),
+            relay: RelayLimits::default(),
         }
     }
 }
@@ -165,11 +217,26 @@ struct Pairing {
 struct Inner {
     /// Where the daemon listens for devices, or why it does not. `None`: remote access is off.
     listening: Option<Result<SocketAddr, String>>,
+    /// The connection to the relay works, or why it does not. `None`: there is no relay.
+    relay: Option<Result<(), String>>,
     keys: Option<Keypair>,
+    relay_token: Option<DeskToken>,
     pairing: Option<Pairing>,
     /// The connections of each device, by id. Each connection holds a receiver, and it ends when
     /// the sender is dropped.
     connections: HashMap<String, watch::Sender<()>>,
+}
+
+impl Inner {
+    /// Why no device can come in now: a reason for each way that the configuration has. `None`: a
+    /// device can.
+    fn no_way(&self) -> Option<Vec<&str>> {
+        let port = self.listening.as_ref().map(|way| way.as_ref().err());
+        let relay = self.relay.as_ref().map(|way| way.as_ref().err());
+        // One way without a reason makes the whole answer `None`.
+        let ways = port.into_iter().chain(relay);
+        ways.map(|why| why.map(String::as_str)).collect()
+    }
 }
 
 /// A device that may work now.
@@ -199,12 +266,15 @@ impl RemoteAccess {
             Err(why) => (None, Some(Err(why))),
         };
         let limits = config.as_ref().map_or_else(Default::default, |c| c.limits);
+        let relay = config.as_ref().and_then(|c| c.relay.as_ref());
+        let relay = relay.map(|_| Err("the daemon is connecting to it".to_owned()));
         Self {
             home,
             config,
             handshakes: Arc::new(Semaphore::new(limits.handshakes)),
             inner: Mutex::new(Inner {
                 listening: problem,
+                relay,
                 ..Inner::default()
             }),
         }
@@ -220,6 +290,15 @@ impl RemoteAccess {
         let mut inner = self.lock();
         let changed = inner.listening != now;
         inner.listening = now;
+        changed
+    }
+
+    /// `true`: it was different before.
+    pub(crate) fn set_relay(&self, now: Result<(), String>) -> bool {
+        let now = Some(now);
+        let mut inner = self.lock();
+        let changed = inner.relay != now;
+        inner.relay = now;
         changed
     }
 
@@ -252,6 +331,34 @@ impl RemoteAccess {
         };
         inner.keys = Some(keys.clone());
         Ok(keys)
+    }
+
+    /// The secret with which this daemon owns its room at a relay, made on the first call.
+    pub(crate) fn relay_token(&self) -> Result<DeskToken, RemoteError> {
+        self.relay_token_in(&mut self.lock())
+    }
+
+    fn relay_token_in(&self, inner: &mut Inner) -> Result<DeskToken, RemoteError> {
+        if let Some(token) = &inner.relay_token {
+            return Ok(token.clone());
+        }
+        let path = relay_token_path(&self.home);
+        let token = match std::fs::read_to_string(&path) {
+            Ok(text) => DeskToken::parse(text.trim()).map_err(|e| {
+                RemoteError::file(
+                    &path,
+                    format!("{e}. To start again with a new one, delete the file; then every device must pair again to come through the relay"),
+                )
+            })?,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                let token = DeskToken::generate()?;
+                self.write(&path, format!("{}\n", token.text()).as_bytes())?;
+                token
+            }
+            Err(e) => return Err(RemoteError::file(&path, e)),
+        };
+        inner.relay_token = Some(token.clone());
+        Ok(token)
     }
 
     fn write(&self, path: &Path, bytes: &[u8]) -> Result<(), RemoteError> {
@@ -301,23 +408,33 @@ impl RemoteAccess {
 
     fn start_pairing_at(&self, now: Instant) -> Result<PairStartResponse, RemoteError> {
         let mut inner = self.lock();
-        let address = match &inner.listening {
-            Some(Ok(address)) => address.to_string(),
-            Some(Err(why)) => return Err(RemoteError::NotListening(why.clone())),
-            None => return Err(self.off()),
-        };
+        // One way that works now is enough: the link names both, and the other one can come back.
+        if let Some(why) = inner.no_way() {
+            return Err(match why.as_slice() {
+                [] => self.off(),
+                why => RemoteError::NotListening(why.join("; ")),
+            });
+        }
+        let config = self.config.as_ref().ok_or_else(|| self.off())?;
         // With a list that nobody can read, the pairing could not end well.
         self.read_devices()?;
+        let address = match &inner.listening {
+            Some(Ok(address)) => Some(*address),
+            _ => config.listen,
+        };
+        let relay = match &config.relay {
+            Some(relay) => Some(RelayRoute {
+                relay: relay.clone(),
+                token: self.relay_token_in(&mut inner)?.device(),
+            }),
+            None => None,
+        };
         let link = PairingLink {
             daemon: *self.keys(&mut inner)?.public(),
             secret: PairingSecret::generate()?,
-            addresses: vec![address],
-            computer: self
-                .config
-                .as_ref()
-                .ok_or_else(|| self.off())?
-                .computer
-                .clone(),
+            addresses: address.iter().map(ToString::to_string).collect(),
+            relay,
+            computer: config.computer.clone(),
         };
         let made = PairStartResponse {
             link: link.to_text(),
@@ -435,10 +552,20 @@ impl RemoteAccess {
             Some(Err(why)) => (None, Some(why.clone())),
             None => (None, None),
         };
+        let (relay, relay_problem) = match &inner.relay {
+            Some(Ok(())) => {
+                let relay = self.config.as_ref().and_then(|c| c.relay.as_ref());
+                (relay.map(ToString::to_string), None)
+            }
+            Some(Err(why)) => (None, Some(why.clone())),
+            None => (None, None),
+        };
         Ok(RemoteDevicesResponse {
             devices: devices.collect(),
             listen,
             problem,
+            relay,
+            relay_problem,
         })
     }
 
@@ -478,17 +605,20 @@ fn unreadable(error: RemoteError) -> Refusal {
 /// there; [`RemoteListener::run`] then tries again until it is.
 pub(crate) struct RemoteListener {
     state: Arc<DaemonState>,
-    config: RemoteConfig,
+    wanted: SocketAddr,
+    /// The time between two tries.
+    retry: Duration,
     port: Option<TcpListener>,
 }
 
 impl RemoteListener {
-    /// `None`: remote access is off.
+    /// `None`: the daemon must not listen.
     pub(crate) async fn open(state: Arc<DaemonState>) -> Option<Self> {
-        let config = state.remote.config()?.clone();
+        let config = state.remote.config()?;
         let mut listener = Self {
+            wanted: config.listen?,
+            retry: config.limits.retry,
             state,
-            config,
             port: None,
         };
         listener.bind().await;
@@ -496,7 +626,7 @@ impl RemoteListener {
     }
 
     async fn bind(&mut self) {
-        let wanted = self.config.listen;
+        let wanted = self.wanted;
         let bound = match TcpListener::bind(wanted).await {
             Ok(port) => port.local_addr().map(|address| (port, address)),
             Err(error) => Err(error),
@@ -529,7 +659,7 @@ impl RemoteListener {
     async fn accept(&mut self) {
         loop {
             let Some(port) = &self.port else {
-                tokio::time::sleep(self.config.limits.retry).await;
+                tokio::time::sleep(self.retry).await;
                 self.bind().await;
                 continue;
             };
@@ -561,6 +691,24 @@ fn prepare(stream: &TcpStream) {
     }
 }
 
+/// The right to make one handshake. It is free again when the daemon knows the device, or when the
+/// connection ends.
+pub(crate) struct HandshakePlace(
+    #[expect(dead_code, reason = "to drop it is its use")] OwnedSemaphorePermit,
+);
+
+impl HandshakePlace {
+    /// `None`: too many handshakes run. A connection without a place must cost the daemon nothing
+    /// more.
+    pub(crate) fn take(state: &DaemonState) -> Option<Self> {
+        let place = Arc::clone(&state.remote.handshakes).try_acquire_owned();
+        if place.is_err() {
+            tracing::debug!("too many handshakes at the same time; a connection was closed");
+        }
+        place.ok().map(Self)
+    }
+}
+
 /// Handle one connection from the network, from its first byte to its end.
 ///
 /// What a stranger can reach is the handshake only: no JSON is read before the device proved a
@@ -569,12 +717,16 @@ pub async fn serve_remote_stream<S>(stream: S, state: Arc<DaemonState>)
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
-    // First of all: a connection without a place costs the daemon nothing more. The place is free
-    // again when the daemon knows the device, or when the connection ends.
-    let Ok(place) = Arc::clone(&state.remote.handshakes).try_acquire_owned() else {
-        tracing::debug!("too many handshakes at the same time; a connection was closed");
-        return;
-    };
+    if let Some(place) = HandshakePlace::take(&state) {
+        serve_in_place(stream, state, place).await;
+    }
+}
+
+/// [`serve_remote_stream`] for a connection that has its place already.
+pub(crate) async fn serve_in_place<S>(stream: S, state: Arc<DaemonState>, place: HandshakePlace)
+where
+    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
     let (keys, secret) = match state.with_remote(RemoteAccess::for_handshake).await {
         Ok(found) => found,
         Err(error) => {

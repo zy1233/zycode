@@ -1,0 +1,104 @@
+name: Relay CI
+
+# The relay for paired devices (relay/, a Cloudflare Worker; Phase 4, step M4.3). It runs in the
+# Workers runtime on the runner. No Cloudflare account, no secret, and nothing is deployed.
+#
+# The second half is the contract of the relay with both of its sides: crates/zycode-daemon/tests/
+# relay.rs, the code of the daemon and of a device, against this Worker. crates-ci.yml runs the
+# same tests with the relay in the memory of a test, which all the other Rust tests use. So that
+# relay cannot have other rules than the real one.
+#
+# Node.js is the version in relay/.node-version, and npm is the one in relay/package.json.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "relay/**"
+      - "crates/zycode-remote/**"
+      - "crates/zycode-daemon/tests/relay.rs"
+      - ".github/workflows/relay-ci.yml"
+  pull_request:
+    paths:
+      - "relay/**"
+      - "crates/zycode-remote/**"
+      - "crates/zycode-daemon/tests/relay.rs"
+      - ".github/workflows/relay-ci.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  CARGO_NET_RETRY: "10"
+  WRANGLER_SEND_METRICS: "false"
+
+jobs:
+  relay:
+    name: Relay (check + test + contract)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: relay
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: relay/.node-version
+          cache: npm
+          cache-dependency-path: relay/package-lock.json
+
+      - name: Install the npm version of package.json
+        run: |
+          npm_version=$(node -p "(require('./package.json').packageManager || '').replace(/^npm@/, '')")
+          test -n "$npm_version" || { echo "relay/package.json has no packageManager field."; exit 1; }
+          npm install --global "npm@${npm_version}"
+
+      - name: Install (npm ci)
+        run: npm ci
+
+      - name: Check (types)
+        run: npm run check
+
+      - name: Test (in the Workers runtime)
+        run: npm test
+
+      - name: Build (what a deployment would send)
+        run: npm run deploy:dry
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo registry and target
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: crates
+          shared-key: crates-ubuntu-24.04
+          # crates-ci.yml saves it.
+          save-if: false
+
+      - name: Build the contract tests
+        working-directory: crates
+        run: cargo test --locked -p zycode-daemon --test relay --no-run
+
+      - name: The daemon and a device against this relay
+        shell: bash
+        run: |
+          log="$RUNNER_TEMP/relay.log"
+          npm run dev -- --port 8787 > "$log" 2>&1 &
+          for _ in $(seq 60); do
+            curl -fsS http://127.0.0.1:8787/ && break
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:8787/ || { cat "$log"; exit 1; }
+          cd ../crates
+          ZYCODE_TEST_RELAY=ws://127.0.0.1:8787 \
+            cargo test --locked -p zycode-daemon --test relay --no-fail-fast || { cat "$log"; exit 1; }

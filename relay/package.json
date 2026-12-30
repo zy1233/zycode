@@ -1,0 +1,24 @@
+{
+  "name": "zycode-relay",
+  "version": "0.1.0",
+  "private": true,
+  "description": "The relay for paired devices of zycode: a Cloudflare Worker that passes encrypted bytes on.",
+  "type": "module",
+  "engines": {
+    "node": ">=22.23.4"
+  },
+  "packageManager": "npm@11.19.1",
+  "scripts": {
+    "dev": "wrangler dev --var ROOMS:*",
+    "types": "wrangler types",
+    "check": "wrangler types && tsc --noEmit",
+    "test": "vitest run",
+    "deploy:dry": "wrangler deploy --dry-run"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-plugin": "^1.13.2",
+    "typescript": "~6.0.3",
+    "vitest": "^5.1.2",
+    "wrangler": "^4.177.0"
+  }
+}
