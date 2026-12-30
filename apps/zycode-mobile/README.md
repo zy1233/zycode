@@ -41,7 +41,7 @@ To run the pages with the real native module on a desktop, set `ZYCODE_MOBILE_HO
 
 ## Try it on a phone
 
-You need Android 9 or later, a screen lock, and a computer with remote access turned on ([steps 1 to 3](../../docs/REMOTE-ACCESS.md)).
+You need Android 8 or later (only Android 11 was tried, in an emulator), a screen lock, and a computer with remote access turned on ([steps 1 to 3](../../docs/REMOTE-ACCESS.md)).
 
 1. Install the APK.
 2. On the computer, select **Settings**, **Daemon & Trust**, **Pair a Device** in the desktop app, or run `zycode daemon pair`.
