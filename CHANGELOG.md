@@ -7,9 +7,47 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.12.0] - 2026-12-30
+
+This is a minor release. The close button of the desktop app now hides the window to the system tray. The reply of the agent stays at the end of the chat there. A shell command that hangs no longer takes the rest of a session, and an empty answer of a provider is no longer shown as a finished turn. On OpenRouter, a model that thinks gets its earlier thinking back; this makes requests larger.
+
+### Highlights
+
+- **The desktop app stays in the system tray when you close the window.** In 1.11.0 the close button ended the app. Now the window hides, and the sessions go on. When the agent needs an approval or an answer, a notification tells you. A card in Settings changes the button back to quit.
+- **The reply is at the end of the chat in the desktop app.** The tool calls are now between your message and the reply. Before, each tool call pushed the reply up, and you had to scroll to read it. The text after a tool call is a new paragraph, also in the card of the chat gateway.
+- **A shell command with no time limit stops after 10 minutes.** Before, a command that hung took the rest of the session. The model reads what it can do: a larger limit, or the background.
+- **An empty answer is asked again.** A provider can answer with no text and no error. Now the agent asks one more time, and then shows an error.
+- **OpenRouter: a model that thinks gets its earlier thinking back, on by default.** It works only with a thinking level other than `off`. See "Before you update" for the cost.
+- **An easier Context card** in the desktop app and the VS Code chat: a wide grid, and a tooltip on each cell.
+- **Clearer texts for the model** about interactive views and about notes for later sessions.
+
+### Before you update
+
+- **OpenRouter with a thinking level other than `off` can cost more.** In a test with one model (10 tasks, 2 times each), the total cost was 33% higher, and the cost of each task that passed was 5% higher. 19 of 20 runs passed, and 15 of 20 without it. The test is small and proves no gain. To turn it off, set `replay_reasoning = false` on the model in `agent.toml`.
+- **A build or a test that takes more than 10 minutes** needs a `timeout` from the model, or a larger `timeout_seconds` in `[bash]` of `agent.toml` (`0`: no limit).
+- **To end the desktop app**, use **Quit** in the tray menu, or change **Window Close Behavior** in Settings. On a Linux desktop with no tray (GNOME without the AppIndicator extension), the close button minimizes the window.
+- **Update `zypi`, the desktop app and the VS Code extension together.** They can share one `zycode-daemon`. `zypi attach` does not replace a daemon that runs: stop the old one first with `zycode-agent daemon stop`.
+- **For the Python library:** `Model.replay_reasoning` is now `bool | None`. `None` is the default, and only OpenRouter gets the thinking back then.
+
+### Not verified
+
+- **The tray, the notifications, the minimized window and the new order of the chat** on a real desktop (Windows, macOS, Linux).
+- **The time limit of shell commands** with a real model, and on macOS and Windows.
+- **The second try after an empty answer** with a real provider.
+- **The thinking on OpenRouter** with another model, and in `pi-python` with a real model.
+- **Still open from 1.11.0:** remote access between two real computers, and the update of the desktop app from one release to the next.
+
+The VS Code extension 1.34.0 bundles agent 1.11.0. The extension 1.36.0 bundles agent 1.12.0; it is published after this release, when the agent archives exist (`docs/RELEASING.md`, step 4).
+
+The sections below have the technical details of each change.
+
 ### Changed
 
 - **Desktop app: the reply of the agent is at the end of the chat, and the tool calls are above it (`apps/zycode-app`)**: during a turn, the card with the thinking and the reply came first, and each tool call made a new card below it. After some calls you had to scroll up to read the reply. Now the order is your message, the tool calls, then the thinking and the reply, during the turn and after it. The chat follows the reply while you are at the end. The reply card is there from the first tool call. A turn that ends with tool calls and no words has no empty reply card. The page of an MCP tool is also above the reply. `zypi`, the VS Code chat and the chat gateway did not have this problem: `zypi` and VS Code show each new part of an answer at the end, and the gateway shows the calls first. **Test:** `apps/zycode-app/ChatNavigation.test.tsx`. **Not verified:** a real desktop.
+
+- **The desktop app hides to the system tray when you close its window (`apps/zycode-app`)**: the setting existed, but it was off, and the app forgot it at each start. Now it is on by default, and the app keeps your choice. The new card **Window Close Behavior** in Settings changes it to quit; the tray menu and the app menu have the same switch. The first time, a notification says that the app still runs. On Linux the app asks the session bus for a tray (`org.kde.StatusNotifierWatcher`). When there is none, for example GNOME without the AppIndicator extension, the window minimizes, so that you can still reach it. A shutdown or a logout of the system always ends the app. **What waits for you:** while the window is hidden or not in front, a tool approval and a question of the agent each show a notification, and a click on it opens the right place. The number of them is on the badge of the app and in the tray menu. The notification names the tool of an approval, but it does not show the text of a question, because it can show on a locked screen. **Tests:** `apps/zycode-app/Optimizations.test.tsx`, `App.test.tsx`, `client_bridge.rs` (the answer of the session bus). **Not verified:** the tray, the notifications and the minimized window on a real desktop.
+
+- **The Context card has a wide grid with a tooltip on each cell (the desktop app and VS Code)**: the 100 cells fill the width of the card in 4 rows of 25, in place of a small grid. A VS Code view of 300px or less has 5 rows of 20. The tooltip names the part, its tokens, its share of the window and its share of what is used. In VS Code the arrow keys move between the cells too. **Tests:** `Optimizations.test.tsx`, `vscode/test/context-breakdown.test.ts`, `vscode/test/webview.test.ts` (headless Chrome). **Not verified:** a real desktop.
 
 - **A shell command with no time limit stops after 10 minutes (both engines)**: the `bash` tool had no default limit, so a command that hung took the rest of the session. In the comparison of 2026-12-28, one task was lost that way ([report](docs/benchmarks/HARNESS-COMPARE-2026-12-28.md), section 7, point 1). Now the command is stopped after 600 seconds, and the model reads what it can do: a larger `timeout`, or the background with the output in a file. A `timeout` of the model wins, also a longer one, and the model reads the default in the tool. A command that Auto let through keeps its own limit (`[auto] bash_timeout_seconds`, 300 seconds), and its text now says that a larger `timeout` does not help. `[bash] timeout_seconds` in `agent.toml` changes the default; `0` gives the behaviour of before. **Why 600:** the longest command that zycode ran to its end in the 96 runs of that comparison took 467 seconds, and 4 of about 2,000 took more than 300. **Tests:** `tests/conformance/coding_tools/vectors.json` (`bash_time_limit`, one list of cases and texts for both engines), `test_headless.py`, `test_subagent_session_env.py`, `stdio_tools.rs`. **Not verified:** a real model, macOS and Windows.
 
