@@ -7,7 +7,6 @@ with a real daemon and a real device.
 from __future__ import annotations
 
 import json
-import os
 import re
 import sys
 import time
@@ -122,8 +121,9 @@ def _terminal(monkeypatch: pytest.MonkeyPatch, columns: int, encoding: str = "ut
     monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
     monkeypatch.setattr(type(sys.stdout), "encoding", encoding)
     monkeypatch.setattr(daemon_cli, "_console_reads_colors", lambda: True)
-    size = os.terminal_size((columns, 24))
-    monkeypatch.setattr(daemon_cli.shutil, "get_terminal_size", lambda *_: size)
+    # Not a patch of `shutil`: pytest itself asks it for the width before the patch goes away.
+    monkeypatch.setenv("COLUMNS", str(columns))
+    monkeypatch.setenv("LINES", "24")
 
 
 def _squares(out: str) -> list[str]:
