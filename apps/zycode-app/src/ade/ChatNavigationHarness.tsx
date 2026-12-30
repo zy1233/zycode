@@ -151,6 +151,39 @@ function Harness() {
     });
   };
 
+  // One turn with tool calls, step by step: a tool call before any text, then more calls than the
+  // window can show and the reply, then the end of the turn.
+  let turnStep = 0;
+  const nextTurnStep = () => {
+    turnStep += 1;
+    const prev = store.snapshots()["sess-nav-test"] ?? snap;
+    const calls = Array.from({ length: turnStep === 1 ? 1 : 14 }, (_, i) => ({
+      tool_call_id: `tc-live-${i + 1}`,
+      tool_name: "bash",
+      title: `Live step ${i + 1}`,
+      status: turnStep === 1 ? "running" : "completed",
+      started_at_ms: 9100 + i,
+    }));
+    const reply = { text: "The live reply.", thinking: "The live thought." };
+    const done = turnStep === 3;
+    store.snapshots.set({
+      "sess-nav-test": {
+        ...prev,
+        snapshot_seq: prev.snapshot_seq + 1,
+        session_meta: { ...prev.session_meta, status: done ? "idle" : "busy" },
+        committed_messages: done
+          ? [
+              ...prev.committed_messages,
+              { id: "m10", role: "assistant", ...reply, tool_calls: calls, timestamp_ms: 9900 },
+              { id: "m11", role: "assistant", text: "", tool_calls: [calls[0]], timestamp_ms: 9950 },
+            ]
+          : prev.committed_messages,
+        in_flight_assistant: turnStep === 2 ? { ...reply, partial_tool_calls: [] } : null,
+        active_tool_calls: done ? [] : calls,
+      },
+    });
+  };
+
   return (
     <View class="flex-1 bg-background">
       <View class="flex-row items-center gap-2 border-b border-border bg-card px-3 py-2">
@@ -167,6 +200,13 @@ function Harness() {
           class="rounded border border-border bg-background px-2 py-1"
         >
           <Text class="text-xs text-foreground">Stream Thinking</Text>
+        </Button>
+        <Button
+          testID="harness-turn-step-btn"
+          onPress={nextTurnStep}
+          class="rounded border border-border bg-background px-2 py-1"
+        >
+          <Text class="text-xs text-foreground">Next Turn Step</Text>
         </Button>
       </View>
       <View class="flex-1 min-h-0">

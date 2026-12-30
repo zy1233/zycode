@@ -618,6 +618,17 @@ export function ToolCallCard(props: {
   );
 }
 
+/** A turn that ended with tool calls and no words: it has no reply card. */
+function isToolsOnly(m: CommittedMessage): boolean {
+  return (
+    m.role === "assistant" &&
+    (m.tool_calls ?? []).length > 0 &&
+    !m.text.trim() &&
+    !m.thinking &&
+    (m.attachments ?? []).length === 0
+  );
+}
+
 export function ChatWorkspace(props: { store: AdeStore }) {
   const { store } = props;
   const draft = signal("");
@@ -661,6 +672,11 @@ export function ChatWorkspace(props: { store: AdeStore }) {
   const committed = (): CommittedMessage[] => store.activeCommittedMessages();
   const inFlight = () => snap()?.in_flight_assistant ?? null;
   const hasInFlight = computed(() => inFlight() !== null);
+  // A turn that starts with a tool call has no text yet: the card is there from the start, so the
+  // reply does not appear at a new place later.
+  const showLiveReply = computed(
+    () => hasInFlight() || (isBusy() && (snap()?.active_tool_calls ?? []).length > 0),
+  );
   const hasInFlightThinking = computed(() => Boolean(inFlight()?.thinking));
   const activeToolCalls = (): ToolCallRecord[] => snap()?.active_tool_calls ?? [];
   const runningTools = () => snap()?.running_tools ?? [];
@@ -1672,8 +1688,44 @@ export function ChatWorkspace(props: { store: AdeStore }) {
           }
           footer={
             <View class="w-full max-w-3xl self-center gap-3 pt-1 min-w-0">
-              {/* Live in-flight streaming assistant output */}
-              {hasInFlight() ? (
+              {/* Live tool executions (U2: immediate running -> completed transition mid-turn) */}
+              {activeToolCalls().length > 0
+                ? activeToolCalls().map((tc) => (
+                    <ToolCallCard
+                      tc={tc}
+                      onOpenSwarmBoard={(toolCallId) =>
+                        store.openSwarmBoard(store.activeSessionId(), toolCallId)
+                      }
+                      onOpenSwarmSidePanel={(toolCallId) =>
+                        store.openChatSwarmPanel(store.activeSessionId(), toolCallId)
+                      }
+                    />
+                  ))
+                : runningTools().map((tool) => (
+                    <View
+                      testID={`chat-tool-${tool.tool_call_id}`}
+                      class="w-full min-w-0 overflow-hidden rounded-lg border border-border bg-card px-3.5 py-2.5 gap-1.5"
+                    >
+                      <View class="w-full min-w-0 flex-row items-start gap-2">
+                        <Text class="shrink-0 text-xs font-semibold text-warn">◌</Text>
+                        <Text class="flex-1 min-w-0 line-clamp-2 text-xs font-semibold text-foreground">
+                          {t("chat.toolLabel", { label: tool.name.replace(/\s+/g, " ").trim() })}
+                        </Text>
+                        <Text class="shrink-0 text-xs text-muted-foreground">
+                          {`(${stateLabel("tool", tool.status)})`}
+                        </Text>
+                      </View>
+                      {tool.output_tail ? (
+                        <Text class="w-full min-w-0 line-clamp-2 text-xs text-muted-foreground">
+                          {tool.output_tail}
+                        </Text>
+                      ) : null}
+                    </View>
+                  ))}
+
+              {/* The live reply (thinking and text) stays under the tool calls, so the end of the timeline
+                  always shows what the agent says now. */}
+              {showLiveReply() ? (
                 <View
                   testID="chat-inflight-card"
                   class="w-full min-w-0 overflow-hidden rounded-xl border border-primary/60 bg-card px-4 py-3.5 gap-2"
@@ -1717,41 +1769,6 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                 </View>
               ) : null}
 
-              {/* Live tool executions (U2: immediate running -> completed transition mid-turn) */}
-              {activeToolCalls().length > 0
-                ? activeToolCalls().map((tc) => (
-                    <ToolCallCard
-                      tc={tc}
-                      onOpenSwarmBoard={(toolCallId) =>
-                        store.openSwarmBoard(store.activeSessionId(), toolCallId)
-                      }
-                      onOpenSwarmSidePanel={(toolCallId) =>
-                        store.openChatSwarmPanel(store.activeSessionId(), toolCallId)
-                      }
-                    />
-                  ))
-                : runningTools().map((tool) => (
-                    <View
-                      testID={`chat-tool-${tool.tool_call_id}`}
-                      class="w-full min-w-0 overflow-hidden rounded-lg border border-border bg-card px-3.5 py-2.5 gap-1.5"
-                    >
-                      <View class="w-full min-w-0 flex-row items-start gap-2">
-                        <Text class="shrink-0 text-xs font-semibold text-warn">◌</Text>
-                        <Text class="flex-1 min-w-0 line-clamp-2 text-xs font-semibold text-foreground">
-                          {t("chat.toolLabel", { label: tool.name.replace(/\s+/g, " ").trim() })}
-                        </Text>
-                        <Text class="shrink-0 text-xs text-muted-foreground">
-                          {`(${stateLabel("tool", tool.status)})`}
-                        </Text>
-                      </View>
-                      {tool.output_tail ? (
-                        <Text class="w-full min-w-0 line-clamp-2 text-xs text-muted-foreground">
-                          {tool.output_tail}
-                        </Text>
-                      ) : null}
-                    </View>
-                  ))}
-
               {/* Active Mid-Turn Steer Queue */}
               {pendingSteers().length > 0 ? (
                 <View
@@ -1774,10 +1791,47 @@ export function ChatWorkspace(props: { store: AdeStore }) {
           {(item) => {
             const firstCode = () => extractFirstFencedCode(item().text);
             return (
-              <View class="w-full min-w-0">
+              <View class="w-full min-w-0 gap-3">
+                {/* The records of the tool calls come between the user's message and the reply,
+                    as in the live turn. */}
+                {(item().tool_calls ?? []).length > 0 ? (
+                  <View
+                    testID={`chat-msg-tools-${item().id}`}
+                    class="w-full max-w-3xl self-center gap-3 min-w-0"
+                  >
+                    {(item().tool_calls ?? []).map((tc) => (
+                      <ToolCallCard
+                        tc={tc}
+                        persisted
+                        onOpenSwarmBoard={(toolCallId) =>
+                          store.openSwarmBoard(store.activeSessionId(), toolCallId)
+                        }
+                        onOpenSwarmSidePanel={(toolCallId) =>
+                          store.openChatSwarmPanel(store.activeSessionId(), toolCallId)
+                        }
+                      />
+                    ))}
+                  </View>
+                ) : null}
+                {/* Not in the card below: each event of the session brings new message objects,
+                    and the card is built again. `Each` keeps a row by its key, so an open page
+                    does not load again. */}
+                <Each
+                  of={callsWithPage(item())}
+                  key={(tc) => `${store.activeSessionId()} ${tc.tool_call_id}`}
+                >
+                  {(tc) => (
+                    <McpAppView
+                      apps={store.mcpApps}
+                      sessionId={store.activeSessionId()}
+                      toolCallId={tc().tool_call_id}
+                      app={tc().mcp_app!}
+                    />
+                  )}
+                </Each>
                 {item().role === "system" ? (
                   <NoticeCard testID={`chat-msg-${item().id}`} text={() => item().text} />
-                ) : (
+                ) : isToolsOnly(item()) ? null : (
                   <View
                     testID={`chat-msg-${item().id}`}
                     class={
@@ -1887,18 +1941,6 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                         })}
                       </View>
                     ) : null}
-                    {(item().tool_calls ?? []).map((tc) => (
-                      <ToolCallCard
-                        tc={tc}
-                        persisted
-                        onOpenSwarmBoard={(toolCallId) =>
-                          store.openSwarmBoard(store.activeSessionId(), toolCallId)
-                        }
-                        onOpenSwarmSidePanel={(toolCallId) =>
-                          store.openChatSwarmPanel(store.activeSessionId(), toolCallId)
-                        }
-                      />
-                    ))}
                     <TextView
                       testID={`chat-msg-text-${item().id}`}
                       markdown={item().text}
@@ -1924,22 +1966,6 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                     />
                   </View>
                 )}
-                {/* Not in the card above: each event of the session brings new message objects,
-                    and the card is built again. `Each` keeps a row by its key, so an open page
-                    does not load again. */}
-                <Each
-                  of={callsWithPage(item())}
-                  key={(tc) => `${store.activeSessionId()} ${tc.tool_call_id}`}
-                >
-                  {(tc) => (
-                    <McpAppView
-                      apps={store.mcpApps}
-                      sessionId={store.activeSessionId()}
-                      toolCallId={tc().tool_call_id}
-                      app={tc().mcp_app!}
-                    />
-                  )}
-                </Each>
               </View>
             );
           }}

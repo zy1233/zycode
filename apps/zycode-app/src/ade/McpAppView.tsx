@@ -58,7 +58,7 @@ export function McpAppView(props: {
   return (
     <View
       testID={testID}
-      class="w-full max-w-3xl self-center min-w-0 mt-2 gap-1.5 rounded-xl border border-border bg-card px-4 py-3"
+      class="w-full max-w-3xl self-center min-w-0 gap-1.5 rounded-xl border border-border bg-card px-4 py-3"
     >
       <View class="w-full min-w-0 flex-row flex-wrap items-center gap-2">
         <Text class="flex-1 min-w-0 line-clamp-1 text-xs text-muted-foreground">
