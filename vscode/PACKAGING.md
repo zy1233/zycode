@@ -60,7 +60,7 @@ It installs the VSIX in new folders, starts VS Code, opens the chat, waits for "
 
 A release goes out from the workflow `.github/workflows/vscode-extension.yml` (Trusted Publishing, started by hand on `main`). The steps, and what to do if the OIDC publish fails, are in `RELEASING.md`.
 
-Check before you upload a file made on your machine: `sha256sum -c out/SHA256SUMS`. The sha256 of a VSIX is not the same from build to build, so compare only with the `SHA256SUMS` of the same build. Each VSIX is between 56 and 74 MiB with agent, daemon and `pi-rust` 1.11.0 (extension 1.32.0; `darwin-x64` is the largest at 73.3 MiB, `linux-x64` is 58.1 MiB).
+Check before you upload a file made on your machine: `sha256sum -c out/SHA256SUMS`. The sha256 of a VSIX is not the same from build to build, so compare only with the `SHA256SUMS` of the same build. Each VSIX is between 56 and 74 MiB with agent, daemon and `pi-rust` 1.12.0 (extension 1.36.0; `darwin-x64` is the largest at 73.4 MiB, `linux-x64` is 58.2 MiB).
 
 ## Change the agent version
 

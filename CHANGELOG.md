@@ -31,13 +31,13 @@ This is a minor release. The close button of the desktop app now hides the windo
 
 ### Not verified
 
-- **The tray, the notifications, the minimized window and the new order of the chat** on a real desktop (Windows, macOS, Linux).
+- **The notifications and the minimized window** on a real desktop. Closing to the tray, the new order of the chat and the update from 1.11.0 to 1.12.0 work on one desktop (checked after the release; the system was not recorded).
 - **The time limit of shell commands** with a real model, and on macOS and Windows.
 - **The second try after an empty answer** with a real provider.
 - **The thinking on OpenRouter** with another model, and in `pi-python` with a real model.
-- **Still open from 1.11.0:** remote access between two real computers, and the update of the desktop app from one release to the next.
+- **Still open from 1.11.0:** remote access between two real computers.
 
-The VS Code extension 1.34.0 bundles agent 1.11.0. The extension 1.36.0 bundles agent 1.12.0; it is published after this release, when the agent archives exist (`docs/RELEASING.md`, step 4).
+The VS Code extension 1.34.0 bundles agent 1.11.0. The extension 1.36.0 bundles agent 1.12.0; it was published after this release, on the same day.
 
 The sections below have the technical details of each change.
 
