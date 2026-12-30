@@ -428,6 +428,9 @@ async fn the_relay_closes_a_device_that_sends_too_many_messages() {
 
 /// Send the messages, and see with which code the relay closes the connection. It can do that
 /// before the last message, so read at the same time.
+///
+/// The relay must take the rest of the messages and end the connection in order. If it goes away
+/// with unread bytes, the system resets the connection, and Windows then drops the code too.
 async fn closed(raw: Raw, messages: Vec<Message>) -> u16 {
     let (mut write, mut read) = raw.split();
     let send = async {
@@ -439,13 +442,16 @@ async fn closed(raw: Raw, messages: Vec<Message>) -> u16 {
         std::future::pending::<()>().await;
     };
     let receive = async {
-        loop {
+        let code = loop {
             match read.next().await {
-                Some(Ok(Message::Close(Some(why)))) => return u16::from(why.code),
+                Some(Ok(Message::Close(Some(why)))) => break u16::from(why.code),
                 Some(Ok(_)) => {}
                 other => panic!("no reason for the end: {other:?}"),
             }
-        }
+        };
+        let end = read.next().await;
+        assert!(end.is_none(), "after the code {code}: {end:?}");
+        code
     };
     in_time(async {
         tokio::select! {

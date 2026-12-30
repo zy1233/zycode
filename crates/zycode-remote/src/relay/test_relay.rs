@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use futures_util::{SinkExt, StreamExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -30,6 +30,8 @@ pub const MAX_DEVICES: usize = 16;
 /// Messages that a connection may send at once, and then each second.
 pub const BURST: u32 = 4000;
 const PER_SECOND: u32 = 400;
+/// The time for the other side to answer a close.
+const CLOSE_TIME: Duration = Duration::from_secs(5);
 
 /// A relay on a port of this computer. It ends when it is dropped.
 pub struct TestRelay {
@@ -392,4 +394,8 @@ async fn serve(stream: TcpStream, state: Arc<Mutex<State>>) {
         () = read => {}
     }
     lock(&state).leave(&role, number);
+    // Take what the other side still sends, until it answers the close. To go away with unread
+    // bytes resets the connection, and Windows then drops the close that this side sent.
+    let rest = async { while let Some(Ok(_)) = messages.next().await {} };
+    let _ = tokio::time::timeout(CLOSE_TIME, rest).await;
 }
