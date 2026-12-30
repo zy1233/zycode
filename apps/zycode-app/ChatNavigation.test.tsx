@@ -297,6 +297,40 @@ describe("Chat anchor UI & narrow viewport", () => {
     });
     expect(app.shows("id:chat-inflight-thinking-scroll")).toBe(true);
   });
+
+  test("keeps the reply under the tool calls, at the end of the chat, during the turn and after it", async () => {
+    const app = await open(HARNESS, DESKTOP);
+    await app.waitFor("id:harness-turn-step-btn");
+    const top = (id: string) => app.layout(id)!.y;
+    const bottom = (id: string) => app.layout(id)!.y + app.layout(id)!.height;
+
+    // A tool call before any text: the reply card is there already, under the call.
+    await app.press("id:harness-turn-step-btn");
+    await app.waitFor("id:chat-tool-tc-live-1");
+    await app.waitFor("id:chat-inflight-card");
+    expect(top("id:chat-inflight-card")).toBeGreaterThanOrEqual(bottom("id:chat-tool-tc-live-1"));
+
+    // More calls than the window can show: the thinking and the reply stay in view.
+    await app.press("id:harness-turn-step-btn");
+    await app.waitFor("id:chat-tool-tc-live-14");
+    await app.waitUntil(
+      () => bottom("id:chat-inflight-card") <= bottom("id:chat-timeline") + 1,
+      { timeout: 5000 },
+    );
+    expect(top("id:chat-inflight-card")).toBeGreaterThanOrEqual(bottom("id:chat-tool-tc-live-14"));
+    expect(top("id:chat-inflight-thinking-toggle")).toBeGreaterThanOrEqual(top("id:chat-timeline"));
+    expect(top("id:chat-inflight-text")).toBeGreaterThanOrEqual(top("id:chat-timeline"));
+
+    // The end of the turn keeps the order: the user's message, the calls, the reply.
+    await app.press("id:harness-turn-step-btn");
+    await app.waitFor("id:chat-msg-text-m10");
+    expect(app.shows("id:chat-inflight-card")).toBe(false);
+    expect(top("id:chat-msg-m10")).toBeGreaterThanOrEqual(bottom("id:persisted-tool-tc-live-14"));
+
+    // A turn that ended with a tool call and no words has no empty reply card.
+    await app.waitFor("id:chat-msg-tools-m11");
+    expect(app.shows("id:chat-msg-m11")).toBe(false);
+  });
 });
 
 describe("Scrollbar visibility and themed input context menu in App.tsx", () => {
