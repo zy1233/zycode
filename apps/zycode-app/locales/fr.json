@@ -842,6 +842,7 @@
       "description": "Un appareil associé peut lire et piloter toutes les sessions de cet ordinateur. Aucun audit de sécurité indépendant n’a été réalisé.",
       "on": "Activé. Les appareils se connectent à %{address}. Le démon continue de fonctionner quand vous quittez l’application.",
       "problem": "Pas en écoute : %{reason}",
+      "relayProblem": "Pas de passage par le relais : %{reason}",
       "off": "Désactivé. Pour l’activer, ajoutez ces lignes à agent.toml, puis arrêtez le démon et reconnectez-vous. Utilisez une adresse de votre propre réseau, par exemple l’adresse Tailscale de cet ordinateur.",
       "pair": "Associer un appareil",
       "copy": "Copier le lien",

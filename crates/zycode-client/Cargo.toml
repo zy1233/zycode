@@ -25,6 +25,7 @@ windows-sys.workspace = true
 
 [dev-dependencies]
 zycode-daemon.workspace = true
+zycode-remote = { workspace = true, features = ["test-relay"] }
 futures-util.workspace = true
 proptest.workspace = true
 tempfile.workspace = true

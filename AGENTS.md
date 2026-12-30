@@ -39,6 +39,7 @@ AgentMessage[] → transform_context() → convert_to_llm() → LangChain BaseMe
 | `packages/pi-chat-gateway/` | Use the agent from Feishu, Slack or WeCom (alpha) | — |
 | `packaging/agent/` | One-folder agent programs and their smoke test | — |
 | `crates/zycode-{core,llm,tools,harness,acp,safety,mcp,web}` | `pi-rust`: the Rust port of the agent (plan `docs/specs/2026-12-03-pi-rust-v1-plan.md`) | `pi-python` |
+| `relay/` | Relay for paired devices: a Cloudflare Worker (TypeScript) that passes encrypted bytes on; its other side is `crates/zycode-remote/src/relay/` | — |
 | `tui/` | Rust TUI `zypi` | — |
 | `vscode/` | VS Code extension `zycode.zycode` (an ACP client) | — |
 | `web/` | Product site `zycode.dev` (Astro) | — |
@@ -66,7 +67,7 @@ ACP items beyond standard ACP: `docs/specs/2026-11-05-acp-extension-registry.md`
 - Claude Code hooks (`.claude/settings.json`, `scripts/claude_hooks.py`): an edit of a contract test asks the user first. Before the agent stops, Ruff runs on the changed Python files and pytest on the changed test files. The hooks do not see shell edits; CI still decides.
 - Lint: `ruff check .`, `ruff format --check .`, `mypy`. `git config core.hooksPath .githooks` runs Ruff before a push.
 - Rust TUI (`tui/`): `python scripts/tui_baseline.py test`. Do not run its test binaries or `zypi` by hand while `ZYCODE_HOME`/`PI_HOME` is set: they write to the real home.
-- `vscode/`, `web/`: `npm run check` in that folder.
+- `vscode/`, `web/`: `npm run check` in that folder. `relay/`: `npm run check` and `npm test`.
 
 ## Tests
 

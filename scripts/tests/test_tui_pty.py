@@ -134,8 +134,11 @@ def test_term_answers_cursor_position_queries(pt, tmp_path):
 
 def test_process_helpers_find_descendants_by_environment_and_kill_group_clears_them(pt, tmp_path):
     token = f"PI_TEST_MARK={tmp_path.name}"
+    # Without the trap, the hang-up of the terminal ends the child too, and a `kill_group` that
+    # kills the leader only would pass.
     term = pt.Term(
-        ["bash", "-c", "sleep 30 & wait"], zenv.base_env(tmp_path, PI_TEST_MARK=tmp_path.name)
+        ["bash", "-c", "trap '' HUP; sleep 30 & wait"],
+        zenv.base_env(tmp_path, PI_TEST_MARK=tmp_path.name),
     )
     try:
         deadline = time.monotonic() + 10
@@ -151,6 +154,10 @@ def test_process_helpers_find_descendants_by_environment_and_kill_group_clears_t
         assert session == pt.pgrp_sid(term.proc.pid)  # the terminal's leader and its child
     finally:
         term.kill_group()
+    # `kill_group` waits for the leader only: on a busy computer, the child can take longer to go.
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline and pt.processes_with_env(token):
+        time.sleep(0.05)
     assert pt.processes_with_env(token) == []
 
 

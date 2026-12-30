@@ -40,6 +40,7 @@ uuid.workspace = true
 windows-sys.workspace = true
 
 [dev-dependencies]
+zycode-remote = { workspace = true, features = ["test-relay"] }
 tempfile.workspace = true
 # A clock that the tests move: they wait for no real time limit.
 tokio = { workspace = true, features = ["test-util"] }

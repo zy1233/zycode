@@ -192,6 +192,12 @@ pub fn remote_key_path(home: &Path) -> PathBuf {
     daemon_dir(home).join("remote.key")
 }
 
+/// `<home>/daemon/relay.token`: the secret with which the daemon owns its room at a relay. Every
+/// device has a token that comes from it: with another one, all of them must pair again.
+pub fn relay_token_path(home: &Path) -> PathBuf {
+    daemon_dir(home).join("relay.token")
+}
+
 /// `<home>/daemon/devices.json`: the paired devices.
 pub fn remote_devices_path(home: &Path) -> PathBuf {
     daemon_dir(home).join("devices.json")
@@ -2226,24 +2232,33 @@ pub fn read_daemon_remote_always_approve(home_dir: &Path) -> bool {
         == Some(true)
 }
 
-/// Where `[daemon.remote]` of `<home>/agent.toml` tells the daemon to listen for paired devices
-/// (Phase 4 design §6). `None`: there is no such section, and remote access is off.
+/// How paired devices reach the daemon: `[daemon.remote]` of `<home>/agent.toml` (Phase 4 design
+/// §6 and §12). It has one of the two ways, or both.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DaemonRemote {
+    /// The address of this computer on which the daemon listens.
+    pub listen: Option<SocketAddr>,
+    /// The address of a relay, as the user wrote it. The daemon checks it.
+    pub relay: Option<String>,
+}
+
+/// Read `[daemon.remote]`. `None`: there is no such section, and remote access is off.
 ///
 /// Anything that is not exactly right is an error, and then the daemon opens no port: this
 /// section opens the computer to a network. So the address is one address of this computer, not
 /// "all of them", and a key that this version does not know is no key to pass over (a later
 /// version can add a limit).
-pub fn read_daemon_remote_listen(home_dir: &Path) -> Result<Option<SocketAddr>, String> {
+pub fn read_daemon_remote(home_dir: &Path) -> Result<Option<DaemonRemote>, String> {
     let path = home_dir.join("agent.toml");
     let raw = match std::fs::read_to_string(&path) {
         Ok(raw) => raw,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(format!("{}: {e}", path.display())),
     };
-    parse_daemon_remote_listen(&raw).map_err(|why| format!("{}: {why}", path.display()))
+    parse_daemon_remote(&raw).map_err(|why| format!("{}: {why}", path.display()))
 }
 
-fn parse_daemon_remote_listen(raw: &str) -> Result<Option<SocketAddr>, String> {
+fn parse_daemon_remote(raw: &str) -> Result<Option<DaemonRemote>, String> {
     let table = toml::from_str::<toml::Table>(raw).map_err(|e| e.message().to_owned())?;
     let Some(section) = table
         .get("daemon")
@@ -2252,16 +2267,33 @@ fn parse_daemon_remote_listen(raw: &str) -> Result<Option<SocketAddr>, String> {
     else {
         return Ok(None);
     };
-    let form = r#"write the section [daemon.remote] with one key, listen = "<address>:<port>""#;
+    let form = r#"write the section [daemon.remote] with listen = "<address>:<port>", or relay = "wss://<host>", or both"#;
     let section = section.as_table().ok_or(form)?;
-    if let Some(key) = section.keys().find(|key| *key != "listen") {
+    let known = ["listen", "relay"];
+    if let Some(key) = section.keys().find(|key| !known.contains(&key.as_str())) {
         return Err(format!(
             "[daemon.remote] has the unknown key {key:?}; {form}"
         ));
     }
-    let listen = section.get("listen").and_then(toml::Value::as_str);
-    let listen = listen.ok_or_else(|| format!("[daemon.remote] has no listen; {form}"))?;
-    let address = listen.trim().parse::<SocketAddr>().map_err(|_| {
+    let text = |key: &str| {
+        let value = section.get(key).map(|value| {
+            let text = value.as_str().map(|text| text.trim().to_owned());
+            text.ok_or_else(|| format!("[daemon.remote] {key} is no text; {form}"))
+        });
+        value.transpose()
+    };
+    let (listen, relay) = (text("listen")?, text("relay")?);
+    if listen.is_none() && relay.is_none() {
+        return Err(format!(
+            "[daemon.remote] has no listen and no relay; {form}"
+        ));
+    }
+    let listen = listen.map(|text| parse_listen(&text)).transpose()?;
+    Ok(Some(DaemonRemote { listen, relay }))
+}
+
+fn parse_listen(listen: &str) -> Result<SocketAddr, String> {
+    let address = listen.parse::<SocketAddr>().map_err(|_| {
         format!(
             r#"[daemon.remote] listen = {listen:?} is not an IP address and a port, for example "100.64.0.10:47800""#
         )
@@ -2273,7 +2305,7 @@ fn parse_daemon_remote_listen(raw: &str) -> Result<Option<SocketAddr>, String> {
             "[daemon.remote] listen = {listen:?} must be one address of this computer and a port that is not 0"
         ));
     }
-    Ok(Some(address))
+    Ok(address)
 }
 
 /// Read full non-secret `AgentConfigDocument` from `<home>/agent.toml`.
@@ -3520,7 +3552,7 @@ mod migration_and_setup_tests {
         assert_eq!(saved.models[0].id, "deepseek-chat");
         assert!(!saved.skills.include_builtin);
         assert_eq!(saved.skills.disabled, vec!["legacy-skill"]);
-        assert_eq!(crate::PROTOCOL_VERSION, "0.2.4");
+        assert_eq!(crate::PROTOCOL_VERSION, "0.2.5");
     }
 
     #[test]
@@ -3791,13 +3823,30 @@ custom_preserved_flag = true
                 Some("[fd7a::1]:47800"),
             ),
         ] {
-            let read = parse_daemon_remote_listen(raw).map(|a| a.map(|a| a.to_string()));
-            assert_eq!(read, Ok(address.map(str::to_owned)), "{raw}");
+            let read = parse_daemon_remote(raw).unwrap_or_else(|why| panic!("{raw}: {why}"));
+            let listen = read.map(|r| (r.listen.map(|a| a.to_string()), r.relay));
+            assert_eq!(listen, address.map(|a| (Some(a.to_owned()), None)), "{raw}");
         }
+        // The daemon needs no port for a relay.
+        let relay = "[daemon.remote]\nrelay = \" wss://relay.example.com \"\n";
+        let mut both = DaemonRemote {
+            listen: None,
+            relay: Some("wss://relay.example.com".to_owned()),
+        };
+        assert_eq!(parse_daemon_remote(relay), Ok(Some(both.clone())));
+        let text = format!("{relay}listen = \"127.0.0.1:47800\"\n");
+        both.listen = Some("127.0.0.1:47800".parse().unwrap());
+        assert_eq!(parse_daemon_remote(&text), Ok(Some(both)));
         for (raw, why) in [
             ("[daemon.remote]\n", "no listen"),
-            ("[daemon]\nremote = true\n", "with one key"),
-            ("[daemon.remote]\nlisten = 47800\n", "no listen"),
+            ("[daemon]\nremote = true\n", "with listen"),
+            ("[daemon.remote]\nlisten = 47800\n", "listen is no text"),
+            ("[daemon.remote]\nrelay = true\n", "relay is no text"),
+            // One of the two is wrong: then nothing opens.
+            (
+                "[daemon.remote]\nrelay = \"wss://r.example\"\nlisten = \"x\"\n",
+                "a port",
+            ),
             ("[daemon.remote]\nlisten = \"100.64.0.10\"\n", "a port"),
             (
                 "[daemon.remote]\nlisten = \"desk:47800\"\n",
@@ -3822,7 +3871,7 @@ custom_preserved_flag = true
             ),
             ("[daemon.remote\nlisten = \"100.64.0.10:47800\"\n", ""),
         ] {
-            let error = parse_daemon_remote_listen(raw).expect_err(raw);
+            let error = parse_daemon_remote(raw).expect_err(raw);
             assert!(error.contains(why), "{raw}: {error}");
         }
     }
@@ -3830,13 +3879,13 @@ custom_preserved_flag = true
     #[test]
     fn the_remote_address_comes_from_the_agent_toml_of_the_home() {
         let tmp = tempfile::tempdir().unwrap();
-        assert_eq!(read_daemon_remote_listen(tmp.path()), Ok(None));
+        assert_eq!(read_daemon_remote(tmp.path()), Ok(None));
         let file = tmp.path().join("agent.toml");
         std::fs::write(&file, "[daemon.remote]\nlisten = \"127.0.0.1:47800\"\n").unwrap();
-        let read = read_daemon_remote_listen(tmp.path());
-        assert_eq!(read, Ok(Some("127.0.0.1:47800".parse().unwrap())));
+        let read = read_daemon_remote(tmp.path()).unwrap().unwrap();
+        assert_eq!(read.listen, Some("127.0.0.1:47800".parse().unwrap()));
         std::fs::write(&file, "[daemon.remote]\n").unwrap();
-        let error = read_daemon_remote_listen(tmp.path()).unwrap_err();
+        let error = read_daemon_remote(tmp.path()).unwrap_err();
         assert!(error.starts_with(file.to_str().unwrap()), "{error}");
     }
 }

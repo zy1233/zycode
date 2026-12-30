@@ -232,7 +232,7 @@ export const zh: Messages = {
     mobile: {
       name: 'zycode 移动端',
       badge: '计划中',
-      body: '路线图 Phase 4 规划基于同一套 `longbridge/nsh` 工程构建移动端应用：先做 Android，再做 iOS。它在你自己的网络里直接连接守护进程；远程中继仍是提案。',
+      body: '路线图 Phase 4 规划基于同一套 `longbridge/nsh` 工程构建移动端应用：先做 Android，再做 iOS。它在你自己的网络里直接连接守护进程；远程中继还没有发布。',
       points: [
         '规划支持跨端审批：在手机上查看并批准或拒绝工具调用。',
         '规划支持通过守护进程远程跟进运行中的智能体会话。',

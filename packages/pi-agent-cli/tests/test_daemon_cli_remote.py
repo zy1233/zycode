@@ -142,18 +142,27 @@ def test_pair_no_wait_prints_the_link_only_once_and_ends(run, daemon: FakeDaemon
 
 
 @pytest.mark.parametrize(
-    ("shown", "line"),
+    ("shown", "states"),
     [
-        ({"listen": "100.64.0.10:47800"}, "Remote access: on, 100.64.0.10:47800"),
-        ({"problem": "cannot listen"}, "Remote access: not available: cannot listen"),
-        ({}, "Remote access: off"),
+        ({"listen": "100.64.0.10:47800"}, ["on, 100.64.0.10:47800"]),
+        ({"problem": "cannot listen"}, ["not available: cannot listen"]),
+        ({"relay": "wss://relay.example.com"}, ["on, through the relay wss://relay.example.com"]),
+        (
+            {"listen": "100.64.0.10:47800", "relay_problem": "the room R is not allowed"},
+            [
+                "on, 100.64.0.10:47800",
+                "not available through the relay: the room R is not allowed",
+            ],
+        ),
+        ({}, ["off"]),
     ],
 )
-def test_devices_shows_where_the_daemon_listens(run, daemon: FakeDaemon, shown, line):
+def test_devices_shows_each_way_to_the_daemon(run, daemon: FakeDaemon, shown, states):
     daemon.shown = shown
     code, out, _ = run("devices")
     assert code == 0
-    assert out.splitlines() == [line, "  no paired devices"]
+    lines = [f"Remote access: {state}" for state in states]
+    assert out.splitlines() == [*lines, "  no paired devices"]
 
 
 def test_devices_shows_each_device(run, daemon: FakeDaemon):

@@ -37,6 +37,8 @@ The two computers can have different systems. **On Windows**, open PowerShell in
 | **WireGuard** | You have a WireGuard network, or you want no account | The address that you give the desk in the tunnel, for example `10.8.0.1` |
 | **Local network** | Both computers are always in the same home network | For example `192.168.1.20`. Your router can change it |
 
+**Without such a network**, a relay in your own Cloudflare account can carry the connection. It is not in a release yet, and nobody has run it at Cloudflare: [`relay/README.md`](../relay/README.md).
+
 The daemon listens on one address. If you connect from home and from other places, use the Tailscale or WireGuard address in both cases.
 
 ### Tailscale

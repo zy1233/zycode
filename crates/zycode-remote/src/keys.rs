@@ -21,17 +21,17 @@ pub enum KeyError {
     Entropy(String),
 }
 
-fn random() -> Result<[u8; KEY_BYTES], KeyError> {
+pub(crate) fn random() -> Result<[u8; KEY_BYTES], KeyError> {
     let mut bytes = [0u8; KEY_BYTES];
     getrandom::fill(&mut bytes).map_err(|e| KeyError::Entropy(e.to_string()))?;
     Ok(bytes)
 }
 
-fn encode(bytes: &[u8; KEY_BYTES]) -> String {
+pub(crate) fn encode(bytes: &[u8; KEY_BYTES]) -> String {
     URL_SAFE_NO_PAD.encode(bytes)
 }
 
-fn decode(text: &str) -> Result<[u8; KEY_BYTES], KeyError> {
+pub(crate) fn decode(text: &str) -> Result<[u8; KEY_BYTES], KeyError> {
     URL_SAFE_NO_PAD
         .decode(text)
         .ok()
