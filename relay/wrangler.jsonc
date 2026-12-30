@@ -9,7 +9,7 @@
   "preview_urls": false,
   "vars": {
     // The rooms that this relay serves, with a comma or a space between them. A computer that is
-    // not in the list shows the name of its room, so that you can add it. "*" serves everyone who
+    // not in the list shows the name of its room, so that you can add it (README.md, step 5). "*" serves everyone who
     // knows the address, at the cost of your account.
     "ROOMS": ""
   },

@@ -146,8 +146,8 @@ paths = ["~/.zycode/skills", ".pi/skills"]
 # [daemon.remote]
 # listen = "100.64.0.10:47800"
 # A relay, for a device in another network, without an open port here. Not released yet, and nobody
-# has run it at Cloudflare. You need a relay of your own (the folder relay/ of the repository). It
-# cannot read the sessions, and it sees when and how much you use them:
+# has run it at Cloudflare. You put it into your own Cloudflare account (relay/README.md of the
+# repository). It cannot read the sessions, and it sees when and how much you use them:
 # relay = "wss://relay.example.com"
 
 [agent]
