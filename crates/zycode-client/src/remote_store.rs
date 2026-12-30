@@ -281,10 +281,31 @@ impl RemoteStore {
                 .truncate(false)
                 .write(true)
                 .open(&path)?;
-            file.lock()?;
+            lock_alone(&file)?;
             Ok(file)
         };
         open().map_err(|e: io::Error| file_error(&path, e))
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+fn lock_alone(file: &File) -> io::Result<()> {
+    file.lock()
+}
+
+/// The standard library has no locks for files on Android ("lock() not supported").
+#[cfg(target_os = "android")]
+fn lock_alone(file: &File) -> io::Result<()> {
+    use std::os::fd::AsRawFd;
+    loop {
+        // SAFETY: the file is open during the call.
+        if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) } == 0 {
+            return Ok(());
+        }
+        let error = io::Error::last_os_error();
+        if error.kind() != io::ErrorKind::Interrupted {
+            return Err(error);
+        }
     }
 }
 

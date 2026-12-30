@@ -262,11 +262,18 @@ fn status_of(session: &ClientSessionProjection, link: &Link) -> Status {
 }
 
 pub(super) fn approval(asked: &PendingApproval) -> Approval {
+    let detail = detail(&asked.payload);
+    // The engine can send the arguments as JSON here, on one line. Nobody can read that well.
+    let json = serde_json::from_str(&asked.summary);
+    let summary = match json {
+        Ok(Value::Object(_)) if !detail.is_empty() => detail.clone(),
+        _ => asked.summary.clone(),
+    };
     Approval {
         request_id: asked.request_id.clone(),
         tool: asked.tool_name.clone(),
-        summary: asked.summary.clone(),
-        detail: detail(&asked.payload),
+        summary,
+        detail,
         options: choices(asked),
     }
 }
@@ -302,13 +309,17 @@ fn choices(asked: &PendingApproval) -> Vec<Choice> {
     offered.into_iter().filter(once).collect()
 }
 
+/// One argument has a value: an argument that is null was not given.
+fn only_one(arguments: &Value) -> bool {
+    let all = arguments.as_object();
+    all.is_some_and(|all| all.values().filter(|value| !value.is_null()).count() == 1)
+}
+
 /// The command of a shell, or the arguments of another tool, or all that the agent sent.
 fn detail(payload: &Value) -> String {
     let arguments = payload.pointer("/toolCall/rawInput").unwrap_or(payload);
     match arguments.get("command").and_then(Value::as_str) {
-        Some(command) if arguments.as_object().is_some_and(|all| all.len() == 1) => {
-            command.to_owned()
-        }
+        Some(command) if only_one(arguments) => command.to_owned(),
         _ => serde_json::to_string_pretty(arguments).unwrap_or_default(),
     }
 }
@@ -472,6 +483,12 @@ mod tests {
         let ids: Vec<_> = shown.options.iter().map(|option| &*option.id).collect();
         assert_eq!(ids, ["yes", "no"]);
         assert_eq!(shown.detail, "rm x\nls");
+
+        // What the engine in Python sends.
+        asked.payload = json!({"toolCall": {"rawInput": {"command": "rm x", "timeout": null}}});
+        asked.summary = r#"{"command":"rm x","timeout":null}"#.to_owned();
+        let shown = approval(&asked);
+        assert_eq!((&*shown.summary, &*shown.detail), ("rm x", "rm x"));
 
         // More arguments than the command: the user sees all of them. The options can come in what
         // the agent sent.

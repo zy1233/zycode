@@ -1,0 +1,70 @@
+{
+  "back": "Back",
+  "cancel": "Cancel",
+  "again": "Try again",
+  "computers": {
+    "title": "Computers",
+    "none": "No computer is paired."
+  },
+  "pair": {
+    "title": "Pair a computer",
+    "how": "On the computer, open Settings > Remote Access and select “Pair a Device”. Then take a photo of the QR code, or paste the link.",
+    "scan": "Take a photo of the QR code",
+    "paste": "Paste the link",
+    "with": "Pair with %{computer}?",
+    "warning": "Continue only if you made this link now, on your own computer. This phone can then read and steer all sessions of that computer.",
+    "pair": "Pair",
+    "noCode": "The photo has no pairing code that the app can read. Go nearer, and hold the phone still.",
+    "noCamera": "The app cannot open a camera. Paste the link.",
+    "noPermission": "Android does not let the app use the camera. Paste the link, or change the permission in the settings of the phone.",
+    "emptyClipboard": "The clipboard has no text."
+  },
+  "sessions": {
+    "new": "New session",
+    "untitled": "No messages yet",
+    "where": "Select a folder. The app knows the folders of the sessions that the computer has.",
+    "busy": "The agent works",
+    "none": "The computer has no sessions. Open the first one on the computer."
+  },
+  "forget": {
+    "title": "Remove this computer",
+    "what": "The phone deletes its key for this computer. Remove the phone on the computer too: Settings > Remote Access.",
+    "yes": "Delete the key"
+  },
+  "link": {
+    "connecting": "Connecting…",
+    "online": "Connected",
+    "busy": "The agent works",
+    "again": "No connection: %{why}. The app tries again.",
+    "offline": "No connection: %{why}"
+  },
+  "session": {
+    "stop": "Stop",
+    "write": "Write to the agent",
+    "send": "Send",
+    "empty": "No messages.",
+    "waiting": "Waits for the agent"
+  },
+  "tool": {
+    "running": "Runs",
+    "completed": "Completed",
+    "failed": "Failed"
+  },
+  "approval": {
+    "title": "The agent asks: %{tool}",
+    "onComputer": "You can answer this question only on the computer.",
+    "cancelled": "You did not confirm, so the app sent no answer.",
+    "noScreenLock": "This phone has no screen lock, so you cannot answer here. Set a screen lock in the settings of the phone, or answer on the computer.",
+    "gone": "The question does not wait any more.",
+    "before": "Somebody answered before you.",
+    "more": "%{count} more questions wait."
+  },
+  "rehearsal": {
+    "title": "Test of a long answer",
+    "why": "This test shows if the screen of this phone is smooth. It needs no computer.",
+    "scroll": "Scroll while the text comes.",
+    "running": "The test runs…",
+    "again": "Run again",
+    "run": "%{run}: %{rate} frames/s, %{slow} % late, longest %{worst} ms, memory %{memory} MB"
+  }
+}
