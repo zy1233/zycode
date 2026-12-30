@@ -61,7 +61,7 @@ sequenceDiagram
    ```
 
    `k`、`s` 与 `t` 是 base64url，各 43 个字符。`d` 可以有多个，只用中继时没有。`r` 与 `t` 一起出现，或者都没有（§12）。
-2. 手机扫二维码，或粘贴这个链接。现在只显示链接；二维码随手机 App 加入（M4.4）。
+2. 手机扫二维码，或粘贴这个链接。`zycode daemon pair` 与桌面应用都显示二维码（M4.4）。二维码与链接一样是秘密，日志里没有它。
 3. 手机用 `Noise_XKpsk3_25519_ChaChaPoly_BLAKE2s` 连接。第 3 条消息带设备名。
 4. daemon 先让配对密钥失效，再写设备记录，然后发通知 `zycode/remote/paired { device_id }` 并关闭连接。
 5. 电脑上显示"已配对：<设备名>"。daemon 不向本机客户端发事件；命令行与桌面应用在等待时每隔一两秒问一次 `zycode/remote/devices`。
@@ -216,7 +216,7 @@ daemon 拒绝设备时，先发原因，然后读完设备正在发的内容，�
 
 | 方法 | 参数 | 结果 |
 |---|---|---|
-| `zycode/remote/pair_start` | — | `{ link, expires_at_ms }` |
+| `zycode/remote/pair_start` | — | `{ link, expires_at_ms, qr? }`。`qr` 是链接的二维码（0.2.6）：每行一段文字，`1` 是黑格，`0` 是白格，不含四周 4 格的空白。daemon 生成它，所以客户端不需要二维码库。没有 `qr`：旧的 daemon，或链接太长 |
 | `zycode/remote/devices` | — | `{ devices: [{ id, name, created_at_ms, last_seen_at_ms, connected }], listen?, problem?, relay?, relay_problem? }`。`listen` 是正在监听的地址；`problem` 是没有监听的原因；`relay` 与 `relay_problem` 对中继说明同样的事；四个都没有，就是远程功能关闭 |
 | `zycode/remote/revoke` | `{ id }` | `{ revoked }`。daemon 先立即断开这个设备的全部连接，再写文件 |
 

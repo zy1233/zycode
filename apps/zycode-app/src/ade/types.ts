@@ -408,6 +408,8 @@ export interface DaemonStatusResponse {
 export interface PairStartResponse {
   link: string;
   expires_at_ms: number;
+  /** The link as a QR code: a text for each row, `1` for a dark square. An older daemon has none. */
+  qr?: string[];
 }
 
 export interface RemoteDevice {

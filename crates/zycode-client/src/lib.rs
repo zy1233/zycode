@@ -4,6 +4,7 @@
 pub mod client;
 pub mod discovery;
 pub mod engine;
+pub mod phone;
 pub mod projection;
 pub mod remote;
 mod remote_store;
@@ -21,7 +22,7 @@ pub use discovery::{
 pub use engine::{ENGINE_ENV, SessionEngine, app_engine, session_engine};
 pub use projection::{ClientSessionProjection, ProjectionGap};
 pub use remote::{Computer, RemoteError};
-pub use remote_store::RemoteStore;
+pub use remote_store::{KeyVault, RemoteStore};
 
 #[derive(Debug, Error)]
 pub enum ClientError {

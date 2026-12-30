@@ -6,6 +6,7 @@ import { Button } from "nsh/base";
 import { ThemedTextView as TextView } from "./ThemedTextView";
 import { currentLocaleTag, t } from "./i18n";
 import { AppIcon } from "./icons";
+import { QrCode } from "./QrCode";
 import type { RemoteAccess, RemoteNotice } from "./remoteAccess";
 import type { RemoteDevice } from "./types";
 
@@ -103,7 +104,14 @@ export function RemoteAccessCard(props: {
         </Text>
       ) : null}
       {link() ? (
-        <View class="gap-1.5 rounded-lg border border-border bg-background p-3">
+        <View class="items-start gap-1.5 rounded-lg border border-border bg-background p-3">
+          {link()!.qr ? (
+            <QrCode
+              testID="settings-remote-qr"
+              rows={link()!.qr!}
+              label={t("settings.remote.qrLabel")}
+            />
+          ) : null}
           <Text testID="settings-remote-link" class="font-mono text-xs text-foreground">
             {link()!.link}
           </Text>

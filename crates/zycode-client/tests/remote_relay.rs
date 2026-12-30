@@ -1,16 +1,18 @@
 //! A device that reaches the desk directly or through a relay (Phase 4, step M4.3; design §12 of
 //! `docs/specs/2026-12-22-phase4-remote-protocol-design.md`), with a real daemon.
 
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use tokio::net::TcpListener;
-use zycode_client::{ClientError, Computer, RemoteError, RemoteStore, ZycodeClient};
+use zycode_client::{ClientError, Computer, KeyVault, RemoteError, RemoteStore, ZycodeClient};
 use zycode_daemon::remote::RemoteConfig;
 use zycode_daemon::{DaemonConfig, DaemonServer};
-use zycode_protocol::paired_computers_path;
-use zycode_remote::PairingLink;
+use zycode_protocol::{device_key_path, paired_computers_path};
 use zycode_remote::relay::RelayError;
 use zycode_remote::relay::test_relay::TestRelay;
+use zycode_remote::{Keypair, PairingLink};
 
 /// Long enough for a busy computer. A test that passes does not wait for it.
 const WAIT: Duration = Duration::from_secs(40);
@@ -277,5 +279,123 @@ async fn a_revoked_device_is_refused_through_the_relay() {
     }
     let error = failed(phone.connect().await);
     assert!(matches!(error, RemoteError::Refused { .. }), "{error:?}");
+    desk.server.shutdown().await;
+}
+
+/// The key store of a phone, as far as a test needs one: no other one opens what it sealed. It
+/// remembers the secrets, so that a test can look for them.
+#[derive(Debug)]
+struct FakeVault {
+    key: u8,
+    secrets: Mutex<Vec<String>>,
+}
+
+impl FakeVault {
+    fn new(key: u8) -> Arc<Self> {
+        let secrets = Mutex::default();
+        Arc::new(Self { key, secrets })
+    }
+}
+
+impl KeyVault for FakeVault {
+    fn seal(&self, secret: &[u8]) -> Result<Vec<u8>, String> {
+        let text = String::from_utf8(secret.to_vec()).unwrap();
+        self.secrets.lock().unwrap().push(text);
+        let hidden = secret.iter().map(|byte| byte ^ self.key);
+        Ok([self.key].into_iter().chain(hidden).collect())
+    }
+
+    fn open(&self, sealed: &[u8]) -> Result<Vec<u8>, String> {
+        match sealed.split_first() {
+            Some((owner, hidden)) if *owner == self.key => {
+                Ok(hidden.iter().map(|byte| byte ^ self.key).collect())
+            }
+            _ => Err("another key store sealed this".to_owned()),
+        }
+    }
+}
+
+fn files(dir: &Path) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            found.extend(files(&path));
+        } else {
+            found.push(path);
+        }
+    }
+    found
+}
+
+/// Threat T5: who copies the files of a phone has neither its key nor its way to the desk.
+#[tokio::test]
+async fn a_key_store_keeps_the_secrets_out_of_the_files() {
+    let relay = TestRelay::start().await;
+    let desk = Desk::start(&relay).await;
+    let home = tempfile::tempdir().unwrap();
+    let vault = FakeVault::new(0x5a);
+    let mut link = desk.link().await;
+    link.addresses.clear();
+    let store = RemoteStore::sealed(home.path(), vault.clone());
+    let paired = in_time(store.pair(&link.to_text(), "phone")).await;
+    let paired = paired.expect("pair");
+
+    let secrets = vault.secrets.lock().unwrap().clone();
+    let token = link.relay.unwrap().token.text();
+    assert!(secrets.contains(&token), "the token was not sealed");
+    let is_key = |secret: &&String| **secret != token && Keypair::parse_private(secret).is_ok();
+    assert_eq!(secrets.iter().filter(is_key).count(), 1, "one device key");
+    for path in files(home.path()) {
+        let bytes = std::fs::read(&path).unwrap();
+        for secret in &secrets {
+            let found = bytes.windows(secret.len()).any(|w| w == secret.as_bytes());
+            assert!(!found, "{} holds a secret", path.display());
+        }
+    }
+
+    // The app starts again: the same key store opens the files.
+    let store = RemoteStore::sealed(home.path(), vault);
+    assert_eq!(store.computers().unwrap(), [paired]);
+    let client = in_time(store.connect("desk", "phone")).await;
+    assert_eq!(
+        client.expect("connect").handshake().daemon_epoch,
+        desk.epoch()
+    );
+    assert_eq!(desk.devices().await, 1);
+    desk.server.shutdown().await;
+}
+
+/// A phone can lose the key of its key store. Then the user must pair again on purpose: with a new
+/// key in the old place, the desk would refuse the phone, and nobody would know why.
+#[tokio::test]
+async fn files_that_the_key_store_cannot_open_are_an_error_and_stay() {
+    let relay = TestRelay::start().await;
+    let desk = Desk::start(&relay).await;
+    let home = tempfile::tempdir().unwrap();
+    let key_file = device_key_path(home.path());
+    let plain = || RemoteStore::new(home.path());
+    let sealed = |key| RemoteStore::sealed(home.path(), FakeVault::new(key));
+    for (first, later) in [
+        (sealed(1), vec![sealed(2), plain()]),
+        (plain(), vec![sealed(1)]),
+    ] {
+        let link = desk.link().await.to_text();
+        in_time(first.pair(&link, "phone")).await.expect("pair");
+        let before = std::fs::read(&key_file).unwrap();
+        for store in later {
+            let link = desk.link().await;
+            let error = failed(in_time(store.pair(&link.to_text(), "phone")).await);
+            assert!(
+                matches!(&error, RemoteError::File { path, .. } if *path == key_file),
+                "{error:?}"
+            );
+            assert!(in_time(store.connect("desk", "phone")).await.is_err());
+            assert_eq!(std::fs::read(&key_file).unwrap(), before);
+            // The link was not used up.
+            Phone::new().pair(&link).await.expect("another phone");
+        }
+        std::fs::remove_dir_all(key_file.parent().unwrap()).unwrap();
+    }
     desk.server.shutdown().await;
 }

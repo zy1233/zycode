@@ -2,6 +2,8 @@
 // over a stand-in daemon. The real daemon and its calls have their tests in
 // crates/zycode-client/tests/remote_access.rs.
 import { describe, expect, open, test } from "nsh/test";
+import type { LayoutTreeNode } from "nsh/test";
+import { drawQr, qrSide } from "./src/ade/QrCode";
 import type { RemoteHarnessParams } from "./src/ade/RemoteAccessHarness";
 
 const PHONE = {
@@ -13,6 +15,8 @@ const PHONE = {
 };
 const ON = { devices: [PHONE], listen: "100.64.0.10:47800" };
 const LINK = "zycode://pair?v=1&harness";
+/** Not a real QR code: the drawing does not look at what it says. */
+const QR = ["1101", "0100", "0000", "0011"];
 
 async function card(params: RemoteHarnessParams) {
   const app = await open("./src/ade/RemoteAccessHarness.tsx", {
@@ -84,6 +88,57 @@ describe("Remote access", () => {
     await until("Tablet is paired.");
     expect(app.shows("id:settings-remote-link")).toBe(false);
     expect(shows("Connected now")).toBe(true);
+  });
+
+  test("a phone can scan the link", async () => {
+    const { app, until } = await card({ shown: ON, qr: QR });
+    await until("Devices connect to");
+    expect(app.shows("id:settings-remote-qr")).toBe(false);
+    await app.press("id:settings-remote-pair-btn");
+    await until(LINK);
+    const all = (nodes: LayoutTreeNode[]): LayoutTreeNode[] =>
+      nodes.flatMap((node) => [node, ...all(node.children)]);
+    const code = all(app.layoutTree()).find((node) => node.testID === "settings-remote-qr");
+    expect([code?.type, code?.frame.width, code?.frame.height]).toEqual([
+      "canvas",
+      qrSide(QR),
+      qrSide(QR),
+    ]);
+  });
+
+  test("an older daemon makes no QR code: the link alone", async () => {
+    const { app, until } = await card({ shown: ON });
+    await until("Devices connect to");
+    await app.press("id:settings-remote-pair-btn");
+    await until(LINK);
+    expect(app.shows("id:settings-remote-qr")).toBe(false);
+  });
+
+  // The headless test draws nothing, so this paper takes the place of the screen.
+  test("the drawing has each square of the code and a white border of four", () => {
+    const side = qrSide(QR);
+    const paper = Array.from({ length: side }, () => Array<string>(side).fill("?"));
+    const cx = {
+      fillStyle: "",
+      fillRect(x: number, y: number, width: number, height: number) {
+        for (let row = y; row < y + height; row++) {
+          for (let at = x; at < x + width; at++) paper[row]![at] = this.fillStyle;
+        }
+      },
+    };
+    drawQr(cx, QR);
+    const empty = "0".repeat(QR.length + 8);
+    const border = [empty, empty, empty, empty];
+    const wanted = [...border, ...QR.map((row) => `0000${row}0000`), ...border];
+    const point = side / wanted.length;
+    const color = (square: string) => (square === "1" ? "#000000" : "#ffffff");
+    const wrong = paper.flatMap((line, y) =>
+      line.flatMap((shown, x) => {
+        const square = wanted[Math.floor(y / point)]![Math.floor(x / point)]!;
+        return shown === color(square) ? [] : [`${x},${y}: ${shown}`];
+      }),
+    );
+    expect(wrong).toEqual([]);
   });
 
   test("a device that pairs again also ends the pairing", async () => {

@@ -21,6 +21,7 @@ futures-util.workspace = true
 gethostname.workspace = true
 getrandom.workspace = true
 hex.workspace = true
+qrcodegen = "1.8"
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
@@ -40,6 +41,7 @@ uuid.workspace = true
 windows-sys.workspace = true
 
 [dev-dependencies]
+rqrr = { version = "0.11", default-features = false }
 zycode-remote = { workspace = true, features = ["test-relay"] }
 tempfile.workspace = true
 # A clock that the tests move: they wait for no real time limit.
