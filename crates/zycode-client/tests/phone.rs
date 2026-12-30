@@ -247,8 +247,14 @@ async fn a_conversation_from_the_phone() {
     let computer = hold.phone.computer("desk");
     let session = in_time(computer.start(&cwd)).await.expect("a session");
     let listed = in_time(computer.sessions()).await.expect("sessions");
-    let listed: Vec<_> = listed.iter().map(|s| (&*s.id, &*s.cwd, s.busy)).collect();
-    assert_eq!(listed, [(&*session, &*cwd, false)]);
+    // The daemon gives the real path of the folder. The one of the test can be another name of it: a
+    // short name on Windows (`RUNNER~1`), a link on macOS.
+    let real = |path: &str| dunce::canonicalize(path).unwrap();
+    let listed: Vec<_> = listed
+        .iter()
+        .map(|s| (&*s.id, real(&s.cwd), s.busy))
+        .collect();
+    assert_eq!(listed, [(&*session, real(&cwd), false)]);
 
     let mut screen = hold.open(&session);
     screen.online().await;
