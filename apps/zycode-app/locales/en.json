@@ -847,6 +847,7 @@
       "pair": "Pair a Device",
       "copy": "Copy Link",
       "linkHint": "One device can use this link, until %{time}. Treat it as a password.",
+      "qrLabel": "QR code of the pairing link",
       "paired": "%{name} is paired.",
       "revoked": "%{name} has no access any more.",
       "expired": "The pairing link expired. No device used it.",

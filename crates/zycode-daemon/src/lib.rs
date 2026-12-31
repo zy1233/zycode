@@ -4,6 +4,7 @@ pub mod ahp;
 pub mod engine;
 pub mod keychain;
 pub mod lifecycle;
+mod qr;
 mod relay;
 pub mod remote;
 pub mod session_bus;

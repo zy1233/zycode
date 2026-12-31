@@ -1348,3 +1348,34 @@ async fn the_program_listens_on_this_computer_only_without_a_configuration() {
         program.kill().await.unwrap();
     }
 }
+
+/// What a camera reads in the QR code of `rows`, drawn as the clients draw it.
+fn scan(rows: &[String]) -> String {
+    const SQUARE: usize = 6;
+    const BORDER: usize = 4;
+    let side = (rows.len() + 2 * BORDER) * SQUARE;
+    let mut photo = rqrr::PreparedImage::prepare_from_greyscale(side, side, |x, y| {
+        let at = |pixel: usize| (pixel / SQUARE).checked_sub(BORDER);
+        let row = at(y).and_then(|y| rows.get(y));
+        let dark = row.zip(at(x)).and_then(|(row, x)| row.as_bytes().get(x));
+        if dark == Some(&b'1') { 0 } else { 255 }
+    });
+    let found = photo.detect_grids();
+    assert_eq!(found.len(), 1, "one QR code");
+    found[0].decode().expect("a QR code that can be read").1
+}
+
+/// The phone scans the link and does not type it. The longest one has a relay and several
+/// addresses.
+#[tokio::test]
+async fn the_qr_code_is_the_link() {
+    let desk = Daemon::start().await;
+    let mut local = desk.local("local").await;
+    let made = local.call("zycode/remote/pair_start", json!({})).await;
+    let made: zycode_protocol::PairStartResponse =
+        serde_json::from_value(made.expect("pair_start")).unwrap();
+    assert_eq!(scan(&made.qr), made.link);
+    let shown = format!("{made:?}");
+    assert!(!shown.contains(&made.qr[0]), "a log would hold the secret");
+    desk.server.shutdown().await;
+}

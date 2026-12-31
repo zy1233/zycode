@@ -12,9 +12,14 @@ pub struct PairStartResponse {
     /// `zycode://pair?...`, for a QR code or to paste. It lets one device pair, once.
     pub link: String,
     pub expires_at_ms: u64,
+    /// The link as a QR code, so that no client needs a library for it: one text for each row, `1`
+    /// for a dark square and `0` for a light one. The empty border that a camera needs (4 squares)
+    /// is not in it. It is as secret as the link. Empty: an older daemon, or a link too long.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub qr: Vec<String>,
 }
 
-/// Without the link: it is a secret, and a log must not hold it.
+/// Without the link and its QR code: they are a secret, and a log must not hold them.
 impl std::fmt::Debug for PairStartResponse {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("PairStartResponse")

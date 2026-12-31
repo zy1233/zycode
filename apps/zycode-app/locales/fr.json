@@ -847,6 +847,7 @@
       "pair": "Associer un appareil",
       "copy": "Copier le lien",
       "linkHint": "Un seul appareil peut utiliser ce lien, jusqu’à %{time}. Traitez-le comme un mot de passe.",
+      "qrLabel": "Code QR du lien d’association",
       "paired": "%{name} est associé.",
       "revoked": "%{name} n’a plus accès.",
       "expired": "Le lien d’association a expiré. Aucun appareil ne l’a utilisé.",

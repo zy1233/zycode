@@ -1253,33 +1253,34 @@ mod tests {
             session_env: None,
             default_timeout_seconds: None,
         };
-        let e = t
-            .execute(
-                "1",
-                json!({
-                    // The loop writes a new file and renames it over tick.txt: a rename is atomic, so a
-                    // kill between the truncate and the write of `echo` cannot leave tick.txt empty.
-                    "command": "(i=0; while true; do i=$((i+1)); echo $i > tick.tmp; mv tick.tmp tick.txt; sleep 0.1; done) & sleep 30",
-                    "timeout": 1.5,
-                }),
-                CancellationToken::new(),
-                Arc::new(|_| {}),
-            )
-            .await
-            .unwrap_err();
-        assert!(e.ends_with("Command timed out after 1.5 seconds"), "{e}");
-        // Git Bash's `mv` on Windows can remove tick.txt before it renames tick.tmp: a kill
-        // between the two leaves only tick.tmp, with the last count.
-        let read_tick = || {
-            std::fs::read_to_string(dir.path().join("tick.txt"))
-                .or_else(|_| std::fs::read_to_string(dir.path().join("tick.tmp")))
-                .unwrap()
-        };
+        // The loop only adds to the file, so a kill at any time leaves what it wrote.
+        let ticks = || std::fs::read(dir.path().join("ticks")).map_or(0, |text| text.len());
+        // A busy computer can need longer than the first limit to start the shell. Then the limit
+        // ended no loop, and the next one is longer.
+        for timeout in [1.5, 6.0, 24.0] {
+            let e = t
+                .execute(
+                    "1",
+                    json!({
+                        "command": "(while true; do echo tick >> ticks; sleep 0.1; done) & sleep 60",
+                        "timeout": timeout,
+                    }),
+                    CancellationToken::new(),
+                    Arc::new(|_| {}),
+                )
+                .await
+                .unwrap_err();
+            let end = format!("Command timed out after {timeout} seconds");
+            assert!(e.ends_with(&end), "{e}");
+            if ticks() > 0 {
+                break;
+            }
+        }
         tokio::time::sleep(Duration::from_millis(300)).await;
-        let first = read_tick();
+        let first = ticks();
         tokio::time::sleep(Duration::from_millis(800)).await;
-        let second = read_tick();
-        assert!(!first.trim().is_empty());
+        let second = ticks();
+        assert!(first > 0, "the background loop never ran");
         assert_eq!(first, second, "the background loop still runs");
     }
 

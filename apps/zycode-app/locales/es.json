@@ -847,6 +847,7 @@
       "pair": "Vincular un dispositivo",
       "copy": "Copiar enlace",
       "linkHint": "Solo un dispositivo puede usar este enlace, hasta las %{time}. Trátalo como una contraseña.",
+      "qrLabel": "Código QR del enlace de vinculación",
       "paired": "%{name} está vinculado.",
       "revoked": "%{name} ya no tiene acceso.",
       "expired": "El enlace de vinculación caducó. Ningún dispositivo lo usó.",

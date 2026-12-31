@@ -436,8 +436,10 @@ impl RemoteAccess {
             relay,
             computer: config.computer.clone(),
         };
+        let text = link.to_text();
         let made = PairStartResponse {
-            link: link.to_text(),
+            qr: crate::qr::rows(&text),
+            link: text,
             expires_at_ms: now_unix_ms() + PAIRING_TIME.as_millis() as u64,
         };
         inner.pairing = Some(Pairing {

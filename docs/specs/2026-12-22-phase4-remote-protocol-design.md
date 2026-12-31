@@ -1,6 +1,6 @@
 # Phase 4 远程通道：协议设计与威胁清单（草稿）
 
-> **状态**（2026-12-27）：§2 至 §6 的代码（计划的 B1 至 B4、C1 至 C4）已在 1.11.0 发布：daemon 有监听口，默认关闭；`zycode-client` 能配对与连接。`zypi attach --remote` 使用它。用户文档是 [`docs/REMOTE-ACCESS.md`](../REMOTE-ACCESS.md)（C5）。§7（A3）与 §8（A6）已合并。中继（§12，计划的 D1 至 D5）有代码，还没有合并，也没有在真实的 Cloudflare 上运行过（2026-12-30）。推送没有代码。这是[执行计划](2026-12-22-phase4-remote-and-mobile-plan.md) M4.0 的 A1 与 A2。
+> **状态**（2026-12-27）：§2 至 §6 的代码（计划的 B1 至 B4、C1 至 C4）已在 1.11.0 发布：daemon 有监听口，默认关闭；`zycode-client` 能配对与连接。`zypi attach --remote` 使用它。用户文档是 [`docs/REMOTE-ACCESS.md`](../REMOTE-ACCESS.md)（C5）。§7（A3）与 §8（A6）已合并。中继（§12，计划的 D1 至 D5）的代码已合并（#305，2026-12-30），没有发布，也没有在真实的 Cloudflare 上运行过。推送没有代码。这是[执行计划](2026-12-22-phase4-remote-and-mobile-plan.md) M4.0 的 A1 与 A2。
 >
 > **用户已经定的**（2026-12-22）：做手机 App；直连与中继共用一个 Noise 通道，监听口不做 TLS；安全审计最简化，以后有需要再专门加固；先做 Android；加入 `zypi attach --remote`。
 >
@@ -61,7 +61,7 @@ sequenceDiagram
    ```
 
    `k`、`s` 与 `t` 是 base64url，各 43 个字符。`d` 可以有多个，只用中继时没有。`r` 与 `t` 一起出现，或者都没有（§12）。
-2. 手机扫二维码，或粘贴这个链接。现在只显示链接；二维码随手机 App 加入（M4.4）。
+2. 手机扫二维码，或粘贴这个链接。`zycode daemon pair` 与桌面应用都显示二维码（M4.4）。二维码与链接一样是秘密，日志里没有它。
 3. 手机用 `Noise_XKpsk3_25519_ChaChaPoly_BLAKE2s` 连接。第 3 条消息带设备名。
 4. daemon 先让配对密钥失效，再写设备记录，然后发通知 `zycode/remote/paired { device_id }` 并关闭连接。
 5. 电脑上显示"已配对：<设备名>"。daemon 不向本机客户端发事件；命令行与桌面应用在等待时每隔一两秒问一次 `zycode/remote/devices`。
@@ -216,7 +216,7 @@ daemon 拒绝设备时，先发原因，然后读完设备正在发的内容，�
 
 | 方法 | 参数 | 结果 |
 |---|---|---|
-| `zycode/remote/pair_start` | — | `{ link, expires_at_ms }` |
+| `zycode/remote/pair_start` | — | `{ link, expires_at_ms, qr? }`。`qr` 是链接的二维码（0.2.6）：每行一段文字，`1` 是黑格，`0` 是白格，不含四周 4 格的空白。daemon 生成它，所以客户端不需要二维码库。没有 `qr`：旧的 daemon，或链接太长 |
 | `zycode/remote/devices` | — | `{ devices: [{ id, name, created_at_ms, last_seen_at_ms, connected }], listen?, problem?, relay?, relay_problem? }`。`listen` 是正在监听的地址；`problem` 是没有监听的原因；`relay` 与 `relay_problem` 对中继说明同样的事；四个都没有，就是远程功能关闭 |
 | `zycode/remote/revoke` | `{ id }` | `{ revoked }`。daemon 先立即断开这个设备的全部连接，再写文件 |
 
@@ -314,7 +314,7 @@ relay = "wss://relay.example.com"      # 中继（§12）。只有它时，daemo
 
 ## 9. 威胁清单
 
-每个威胁有一个对策和一个自动测试。"步"是计划里的步骤。T1、T3、T4、T6 至 T9 的测试已写好；T2 的测试也写好了；T5 写好了撤销的部分。`zypi` 一侧的测试在 `tui/crates/codegen/pi-pager/src/backend/daemon_remote_tests.rs`，真实程序的脚本是 `scripts/tui_pty/remote_probe.py`。其余的测试在 `crates/zycode-remote`（通道、链接、名称）、`crates/zycode-client/tests/remote_connection.rs`（设备一侧，T2）、`crates/zycode-protocol/src/home.rs`（配置）与 `crates/zycode-daemon`（`src/remote.rs`、`src/transport.rs`、`tests/remote_device.rs`）。
+每个威胁有一个对策和一个自动测试。"步"是计划里的步骤。T1、T3、T4、T6 至 T9 的测试已写好；T2 的测试也写好了；T5 的测试也写好了（撤销在 daemon 一侧；取消确认在 `crates/zycode-client/tests/phone.rs`）。`zypi` 一侧的测试在 `tui/crates/codegen/pi-pager/src/backend/daemon_remote_tests.rs`，真实程序的脚本是 `scripts/tui_pty/remote_probe.py`。其余的测试在 `crates/zycode-remote`（通道、链接、名称）、`crates/zycode-client/tests/remote_connection.rs`（设备一侧，T2）、`crates/zycode-protocol/src/home.rs`（配置）与 `crates/zycode-daemon`（`src/remote.rs`、`src/transport.rs`、`tests/remote_device.rs`）。
 
 | # | 威胁 | 对策 | 测试（步） |
 |---|---|---|---|
@@ -322,7 +322,7 @@ relay = "wss://relay.example.com"      # 中继（§12）。只有它时，daemo
 | T2 | 有人冒充 daemon | 设备在配对时记住 daemon 的公钥 | 另一个 daemon 占用这个地址、假的 daemon 应答、别的程序应答：设备都拒绝连接，对方收不到请求（C2） |
 | T3 | 没有配对的人连到远程口 | 默认关闭；认证之前不解析 JSON；握手限时限量 | 没有配置时只监听 `127.0.0.1`；未知设备不能调用任何方法；第 17 条握手被关闭（C1） |
 | T4 | 配对链接被别人看到 | 一次有效；10 分钟过期；只有一个有效；显示设备名 | 用过、过期、被替换的链接都被拒绝；两个设备同时用，只有一个成功（B3） |
-| T5 | 手机丢失 | 立即撤销；私钥在系统密钥存储里；回答审批前要生物识别 | 撤销后现有连接断开，新连接被拒绝（B3）；取消识别时不能回答（S3） |
+| T5 | 手机丢失 | 立即撤销；私钥在系统密钥存储里；回答审批前要手机的锁屏确认（PIN、图案、密码或生物识别） | 撤销后现有连接断开，新连接被拒绝（B3）；取消确认时，或手机没有锁屏时，不能回答（S3） |
 | T6 | 已配对的设备想扩大权限 | daemon 强制 `remote` | 声明 `local` 得到 `-32060`；白名单外的每个方法都被拒绝（B4） |
 | T7 | 客户端不读数据，耗尽内存 | 队列上限（A3）；写超时（C1） | 队列不超过上限；恢复后状态一致（A3）；不读数据的远程连接被关闭（C1） |
 | T8 | 设备名里有终端控制字符 | 去掉控制字符，限制长度 | 属性测试（B2） |
@@ -336,6 +336,7 @@ relay = "wss://relay.example.com"      # 中继（§12）。只有它时，daemo
 - **已配对的设备是一把远程执行的钥匙。** 它能发提示，也能批准工具调用，所以它能让 agent 运行命令。§5 的规则只是限制它，不是沙箱。
 - 已经以你的用户身份在电脑上运行的程序。它能读 `daemon.token` 与 `remote.key`。
 - 元数据。中继能看到 IP、时间与数据大小。运营 Cloudflare 的公司也能看到。推送服务商能看到有一个审批在等待，以及时间。
+- 手机上登记了 `zycode://` 的另一个 App。用系统相机扫码时，Android 可能把链接交给它，它就能先配对。App 内拍照没有这个问题。配对成功后，电脑显示设备名；不认识时立即撤销。
 - 占满握手名额的人。远程设备会连不上。本机的客户端不受影响。
 - 记录今天的密文、以后用量子计算机解密的人。
 
@@ -367,14 +368,15 @@ relay = "wss://relay.example.com"      # 中继（§12）。只有它时，daemo
 ## 11. 没有核实
 
 - 系统相机扫 `zycode://` 二维码后，iOS 与各个 Android 相机会不会打开 App。
-- Android Keystore 与 iOS Keychain 怎样保存这个密钥（Spike S3）。
+- Android Keystore 只在模拟器里试过。真实手机的硬件密钥存储没有试过。
+- iOS Keychain 怎样保存这个密钥。
 - iOS 上 Rust 直接打开的 TCP 连接，在局域网权限被拒绝时返回什么。
 - 桌面应用 1.8.0 收到未知事件后的界面表现。只测了客户端库。
 - 中继在真实的 Cloudflare 上的表现，以及到它的 TLS 连接（§12）。
 
 ## 12. 中继
 
-**状态**（2026-12-30）：代码写好了，没有合并，没有部署过。中继部署到用户自己的 Cloudflare 账号（Q4，已定，用户，2026-12-30）。这一节的其余内容由实现者提出。部署的步骤在 [`relay/README.md`](../../relay/README.md)。
+**状态**（2026-12-30）：代码已合并（#305），没有发布，没有部署过。中继部署到用户自己的 Cloudflare 账号（Q4，已定，用户，2026-12-30）。这一节的其余内容由实现者提出。部署的步骤在 [`relay/README.md`](../../relay/README.md)。
 
 设备不在电脑的网络里时，两边都连到互联网上的一个中继。中继把字节从一边传到另一边。加密通道（§4）从设备到 daemon，密钥与直连相同，所以中继读不到内容。电脑不打开端口。
 
