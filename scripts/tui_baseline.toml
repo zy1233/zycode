@@ -226,6 +226,11 @@ unset_env = ["NO_COLOR", "ZYCODE_HOME", "PI_HOME", "GROK_HOME", "PI_AGENT_COMMAN
 [test.env]
 TERM = "xterm-256color"
 COLORTERM = "truecolor"
+# The tests assert the glyphs of a modern console. On Windows, in a console that it does not know,
+# the renderer takes it for a legacy ConHost and draws simpler glyphs, so 3 tests of
+# `pi-pager-render` failed there. The Windows job of tui-ci.yml sets the same value. On Linux and
+# macOS the renderer never does that, so the value changes nothing.
+GROK_FORCE_LEGACY_CONSOLE = "0"
 
 # `reference_passed` is the Linux CI result of the last recorded run (TUI CI run 37389455793,
 # commit ac1d3ff; docs/baselines/tui.md); the summary flags a run that deviates by more than 5 %.

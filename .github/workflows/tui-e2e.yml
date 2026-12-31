@@ -107,4 +107,5 @@ jobs:
         env:
           TERM: xterm-256color
           COLORTERM: truecolor
+          GROK_FORCE_LEGACY_CONSOLE: 0
         run: cargo nextest run --locked --no-fail-fast -p pi-pager --test python_agent_e2e

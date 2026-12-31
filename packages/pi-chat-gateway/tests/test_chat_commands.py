@@ -19,9 +19,16 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from gateway_support import OWNER, TENANT, T, make_config, running_gateway
+from gateway_support import (
+    OWNER,
+    TENANT,
+    T,
+    make_config,
+    mock_agent_command,
+    running_gateway,
+    tool_agent_command,
+)
 
-from conftest import mock_agent_command, tool_agent_command
 from pi_chat_gateway.commands import (
     BUTTON_COMMANDS,
     COMMANDS,

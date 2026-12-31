@@ -1,12 +1,20 @@
-"""Helpers shared by the gateway tests: a gateway with a fake platform and a real agent."""
+"""Helpers shared by the gateway tests: a gateway with a fake platform and a real agent.
+
+A test imports its helpers from here, not from ``conftest``. Three packages have a ``conftest.py``
+and none of the test folders is a package, so ``from conftest import ...`` gets the file that pytest
+loaded first, and that depends on the order of the test files.
+"""
 
 from __future__ import annotations
 
 import contextlib
 import os
+import sys
 from collections.abc import AsyncIterator, Mapping
 from dataclasses import replace
 from pathlib import Path
+
+import pytest
 
 from pi_chat_gateway.config import GatewayConfig, PlatformConfig, ProjectConfig
 from pi_chat_gateway.gateway import Gateway
@@ -18,6 +26,18 @@ OWNER = "ou_owner"
 TENANT = "tenant-1"
 SECRET = "SECRET-VALUE-0123456789"
 T = Texts("zh")
+REPO_ROOT = Path(__file__).resolve().parents[3]
+TOOL_AGENT = REPO_ROOT / "packages" / "pi-agent-cli" / "tests" / "_tool_agent.py"
+
+
+def mock_agent_command() -> tuple[str, ...]:
+    return (sys.executable, "-m", "pi_agent_cli")
+
+
+def tool_agent_command() -> tuple[str, ...]:
+    if not TOOL_AGENT.is_file():
+        pytest.skip("needs the monorepo checkout (packages/pi-agent-cli/tests/_tool_agent.py)")
+    return (sys.executable, str(TOOL_AGENT))
 
 
 def make_config(home: Path, project: Path, **overrides: object) -> GatewayConfig:
