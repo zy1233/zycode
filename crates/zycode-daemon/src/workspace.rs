@@ -839,30 +839,49 @@ impl TrustedRepoGate {
     pub async fn git_status(&self, repo: &Path) -> Result<GitStatusSummary, WorkspaceError> {
         let root = self.require_trusted_async(repo).await?;
         let out = self
-            .run_git(&root, &["status", "--porcelain=v1", "-b"])
+            .run_git(
+                &root,
+                &[
+                    "status",
+                    "--porcelain=v1",
+                    "-b",
+                    "-z",
+                    "--untracked-files=all",
+                ],
+            )
             .await?;
         let mut branch = String::from("HEAD");
         let mut staged = Vec::new();
         let mut modified = Vec::new();
         let mut untracked = Vec::new();
 
-        for line in out.lines() {
-            if let Some(rest) = line.strip_prefix("## ") {
+        let mut entries = out.split('\0');
+        while let Some(entry) = entries.next() {
+            if let Some(rest) = entry.strip_prefix("## ") {
                 branch = rest.split("...").next().unwrap_or(rest).to_owned();
                 continue;
             }
-            if line.len() < 4 {
+            let bytes = entry.as_bytes();
+            if bytes.len() < 4 || bytes[2] != b' ' {
                 continue;
             }
-            let bytes = line.as_bytes();
-            let file = line[3..].to_owned();
-            if bytes[0] == b'?' && bytes[1] == b'?' {
+            let x = bytes[0];
+            let y = bytes[1];
+            let file = entry[3..].to_owned();
+            // In `-z` porcelain v1 format, rename/copy entries emit the original path as the
+            // next NUL-delimited record right after the destination path.
+            if matches!(x, b'R' | b'C') || matches!(y, b'R' | b'C') {
+                let _orig_path = entries.next();
+            }
+            if x == b'?' && y == b'?' {
                 untracked.push(file);
+            } else if x == b'!' && y == b'!' {
+                continue;
             } else {
-                if bytes[0] != b' ' {
+                if x != b' ' {
                     staged.push(file.clone());
                 }
-                if bytes[1] != b' ' {
+                if y != b' ' {
                     modified.push(file);
                 }
             }
@@ -878,9 +897,12 @@ impl TrustedRepoGate {
     pub async fn git_diff(&self, repo: &Path, staged: bool) -> Result<String, WorkspaceError> {
         let root = self.require_trusted_async(repo).await?;
         if staged {
-            self.run_git(&root, &["diff", "--cached"]).await
+            self.run_git(&root, &["-c", "core.quotepath=false", "diff", "--cached"])
+                .await
         } else {
-            let mut out = self.run_git(&root, &["diff"]).await?;
+            let mut out = self
+                .run_git(&root, &["-c", "core.quotepath=false", "diff"])
+                .await?;
             if let Ok(untracked_z) = self
                 .run_git(&root, &["ls-files", "--others", "--exclude-standard", "-z"])
                 .await
@@ -1600,5 +1622,108 @@ mod tests {
                 .await,
             Err(WorkspaceError::InvalidArgument(_))
         ));
+    }
+
+    #[tokio::test]
+    async fn git_status_and_diff_handle_utf8_nested_untracked_and_renames() {
+        let home = tempfile::tempdir().unwrap();
+        let repo = tempfile::tempdir().unwrap();
+
+        StdCommand::new("git")
+            .args(["init", "-q"])
+            .current_dir(repo.path())
+            .status()
+            .unwrap();
+        StdCommand::new("git")
+            .args(["config", "user.email", "test@example.com"])
+            .current_dir(repo.path())
+            .status()
+            .unwrap();
+        StdCommand::new("git")
+            .args(["config", "user.name", "Test"])
+            .current_dir(repo.path())
+            .status()
+            .unwrap();
+        StdCommand::new("git")
+            .args(["config", "core.autocrlf", "false"])
+            .current_dir(repo.path())
+            .status()
+            .unwrap();
+        // Force default quoting behavior so the test guards against octal-escaped UTF-8 paths.
+        StdCommand::new("git")
+            .args(["config", "core.quotepath", "true"])
+            .current_dir(repo.path())
+            .status()
+            .unwrap();
+
+        fs::write(repo.path().join("old.txt"), "rename me\n").unwrap();
+        StdCommand::new("git")
+            .args(["add", "old.txt"])
+            .current_dir(repo.path())
+            .status()
+            .unwrap();
+        StdCommand::new("git")
+            .args(["commit", "-q", "-m", "init"])
+            .current_dir(repo.path())
+            .status()
+            .unwrap();
+
+        // 1. Staged rename: old.txt -> new.txt
+        StdCommand::new("git")
+            .args(["mv", "old.txt", "new.txt"])
+            .current_dir(repo.path())
+            .status()
+            .unwrap();
+        // 2. Non-ASCII untracked file
+        fs::write(repo.path().join("中文.md"), "# 标题\n").unwrap();
+        // 3. Untracked file inside a brand-new directory
+        fs::create_dir_all(repo.path().join("newdir")).unwrap();
+        fs::write(repo.path().join("newdir/sub.txt"), "nested\n").unwrap();
+
+        let gate = TrustedRepoGate::new(home.path().to_path_buf());
+        gate.set_trusted_async(repo.path(), true).await.unwrap();
+
+        let status = gate.git_status(repo.path()).await.unwrap();
+        assert_eq!(status.staged, vec!["new.txt".to_owned()]);
+        assert!(status.modified.is_empty(), "modified={:?}", status.modified);
+        assert!(
+            status.untracked.contains(&"中文.md".to_owned()),
+            "expected unquoted UTF-8 filename in untracked, got {:?}",
+            status.untracked
+        );
+        assert!(
+            status.untracked.contains(&"newdir/sub.txt".to_owned()),
+            "expected expanded nested untracked file, got {:?}",
+            status.untracked
+        );
+        assert!(
+            !status.untracked.iter().any(|p| p == "newdir/"),
+            "must not collapse untracked dir to newdir/: {:?}",
+            status.untracked
+        );
+
+        // Staging the UTF-8 path reported by git_status must succeed and emit an unquoted diff header.
+        gate.stage(repo.path(), &["中文.md".to_owned()])
+            .await
+            .unwrap();
+        let staged_status = gate.git_status(repo.path()).await.unwrap();
+        assert!(
+            staged_status.staged.contains(&"中文.md".to_owned()),
+            "staged={:?}",
+            staged_status.staged
+        );
+        let staged_diff = gate.git_diff(repo.path(), true).await.unwrap();
+        assert!(
+            staged_diff.contains("diff --git a/中文.md b/中文.md"),
+            "expected unquoted UTF-8 header in staged diff, got:\n{staged_diff}"
+        );
+
+        // Modifying the staged UTF-8 file must also emit an unquoted unstaged diff header.
+        fs::write(repo.path().join("中文.md"), "# 标题\n更新\n").unwrap();
+        let unstaged_diff = gate.git_diff(repo.path(), false).await.unwrap();
+        assert!(
+            unstaged_diff.contains("diff --git a/中文.md b/中文.md"),
+            "expected unquoted UTF-8 header in unstaged diff, got:\n{unstaged_diff}"
+        );
     }
 }

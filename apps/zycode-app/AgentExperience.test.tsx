@@ -88,6 +88,13 @@ describe("toolPresentation helpers", () => {
         },
       ]),
     ).toEqual({ files: 1, added: 2, deleted: 2 });
+
+    // Rewrite whose edit distance exceeds maxD (500) cleanly falls back to trimmed hunk counts.
+    const oldRewrite = Array.from({ length: 300 }, (_, i) => `old_line_${i}`).join("\n");
+    const newRewrite = Array.from({ length: 300 }, (_, i) => `new_line_${i}`).join("\n");
+    expect(
+      summarizeToolDiffs([{ path: "src/rewrite.ts", old_text: oldRewrite, new_text: newRewrite }]),
+    ).toEqual({ files: 1, added: 300, deleted: 300 });
   });
 
   test("formats elapsed tool durations cleanly", () => {
@@ -244,6 +251,16 @@ describe("Composer Dock inline pickers, focus-scoped Shift+Tab, Slash nav, and D
     expect(app.texts()).toContain("-1");
     expect(app.texts()).toContain("1.2s");
     expect(app.texts().some((t) => t.includes("Shift+Enter"))).toBe(true);
+
+    // Finished messages expose speaker group containers ("You" / "zycode") without hiding child controls.
+    const userMsgA11y = app.accessibility("id:chat-msg-u1");
+    const assistantMsgA11y = app.accessibility("id:chat-msg-a1");
+    expect(userMsgA11y?.role).toBe("group");
+    expect(userMsgA11y?.name).toBe("You");
+    expect(assistantMsgA11y?.role).toBe("group");
+    expect(assistantMsgA11y?.name).toBe("zycode");
+    expect(assistantMsgA11y?.children.some((c) => c.name === "Copy message")).toBe(true);
+    expect(assistantMsgA11y?.children.some((c) => c.name === "Copy code")).toBe(true);
 
     // Model picker popover opens and switches model.
     await app.press("id:chat-model-picker-btn");
@@ -453,24 +470,36 @@ describe("Split Diff Workbench layout, strict segments, and Master-Detail file j
     await app.press("id:ade-diff-layout-btn");
     await app.waitUntil(() => app.texts().some((t) => t.includes("layout=split")), { timeout: 5000 });
 
-    // Pressing Staged twice stays in Staged scope (showing App.tsx patch, never toggling back).
-    await app.press("id:ade-diff-staged-btn");
-    await app.waitUntil(() => app.texts().some((t) => t.includes("apps/zycode-app/App.tsx")), {
+    // Initially in Unstaged scope: shows ChatWorkspace.tsx patch line, not App.tsx staged patch line.
+    await app.waitUntil(() => app.texts().some((t) => t.includes("const sleek = true;")), {
       timeout: 5000,
     });
+    expect(app.texts().some((t) => t.includes('const header = "slim";'))).toBe(false);
+
+    // Pressing Staged switches to App.tsx patch; pressing Staged a second time stays in Staged scope.
+    await app.press("id:ade-diff-staged-btn");
+    await app.waitUntil(() => app.texts().some((t) => t.includes('const header = "slim";')), {
+      timeout: 5000,
+    });
+    expect(app.texts().some((t) => t.includes("const sleek = true;"))).toBe(false);
     await app.press("id:ade-diff-staged-btn");
     await app.wait(40);
-    expect(app.texts().some((t) => t.includes("apps/zycode-app/App.tsx"))).toBe(true);
+    expect(app.texts().some((t) => t.includes('const header = "slim";'))).toBe(true);
+    expect(app.texts().some((t) => t.includes("const sleek = true;"))).toBe(false);
 
-    // Switch back to Unstaged, then click the staged file row -> jumps to Staged App.tsx diff.
+    // Switch back to Unstaged (staged patch disappears), then click the staged file row -> jumps to Staged App.tsx diff.
     await app.press("id:ade-diff-unstaged-btn");
     await app.waitUntil(
-      () => app.texts().some((t) => t.includes("apps/zycode-app/src/ade/ChatWorkspace.tsx")),
+      () =>
+        app.texts().some((t) => t.includes("const sleek = true;")) &&
+        !app.texts().some((t) => t.includes('const header = "slim";')),
       { timeout: 5000 },
     );
     await app.press("id:ade-diff-file-staged-apps/zycode-app/App.tsx");
     await app.waitUntil(
-      () => app.texts().some((t) => t.includes("apps/zycode-app/App.tsx")),
+      () =>
+        app.texts().some((t) => t.includes('const header = "slim";')) &&
+        !app.texts().some((t) => t.includes("const sleek = true;")),
       { timeout: 5000 },
     );
   });
@@ -494,5 +523,78 @@ describe("Split Diff Workbench layout, strict segments, and Master-Detail file j
     expect(store.activeWorkspacePath()).toBe("/work/plain-folder");
     expect(store.gitStatus()).toBeNull();
     expect(store.gitDiff()).toBe("");
+  });
+
+  test("store pendingPermissionMode advances across rapid calls, ignores stale resolutions, and rolls back on error", async () => {
+    const { createAdeStore } = await import("./src/ade/store");
+    const pendingResolvers: Array<{
+      mode: string;
+      resolve: (v: string) => void;
+      reject: (e: Error) => void;
+    }> = [];
+    let serverMode = "ask";
+    let seq = 1;
+    const makeSnap = (mode: string) => ({
+      snapshot_seq: ++seq,
+      daemon_epoch: "epoch-store-mode",
+      session_meta: {
+        session_id: "sess-mode-1",
+        cwd: "/work/zycode",
+        workspace_root: "/work/zycode",
+        engine: "rust",
+        status: "idle" as const,
+        permission_mode: mode,
+        thinking_level: "medium",
+      },
+      committed_messages: [],
+      in_flight_assistant: null,
+      active_tool_calls: [],
+      running_tools: [],
+      pending_approvals: [],
+      pending_steers: [],
+      has_more_history: false,
+    });
+
+    const store = createAdeStore({
+      native: {
+        setPermissionMode: (_sid: string, mode: string) =>
+          new Promise<string>((resolve, reject) => {
+            pendingResolvers.push({ mode, resolve, reject });
+          }),
+        attachSession: async () => JSON.stringify({ snapshot: makeSnap(serverMode) }),
+        listSessions: async () => JSON.stringify([makeSnap(serverMode).session_meta]),
+        listQuestions: async () => "[]",
+      },
+    });
+    const initial = makeSnap("ask");
+    store.connected.set(true);
+    store.sessions.set([initial.session_meta]);
+    store.activeSessionId.set("sess-mode-1");
+    store.snapshots.set({ "sess-mode-1": initial });
+
+    // Two rapid mode changes before either RPC finishes: activePermissionMode steps synchronously.
+    const first = store.setActivePermissionMode("auto");
+    expect(store.activePermissionMode()).toBe("auto");
+    const second = store.setActivePermissionMode("plan");
+    expect(store.activePermissionMode()).toBe("plan");
+    expect(pendingResolvers.map((r) => r.mode)).toEqual(["auto", "plan"]);
+
+    // Resolve the second call first, then let the stale first call settle: mode MUST stay "plan".
+    serverMode = "plan";
+    pendingResolvers[1]!.resolve("plan");
+    await second;
+    expect(store.activePermissionMode()).toBe("plan");
+
+    pendingResolvers[0]!.resolve("auto");
+    await first;
+    expect(store.activePermissionMode()).toBe("plan");
+
+    // Failed RPC clears pendingPermissionMode and rolls back to the server snapshot mode ("plan").
+    const failing = store.setActivePermissionMode("ask");
+    expect(store.activePermissionMode()).toBe("ask");
+    pendingResolvers[2]!.reject(new Error("daemon busy"));
+    await failing;
+    expect(store.activePermissionMode()).toBe("plan");
+    expect(store.sessionError()).toContain("daemon busy");
   });
 });

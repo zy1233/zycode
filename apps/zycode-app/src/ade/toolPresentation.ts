@@ -75,7 +75,7 @@ function splitNonEmptyTail(text: string): string[] {
 function myersEditDistance(
   a: readonly string[],
   b: readonly string[],
-  maxD = 2000,
+  maxD = 500,
 ): number | null {
   const n = a.length;
   const m = b.length;

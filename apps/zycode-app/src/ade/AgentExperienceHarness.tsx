@@ -18,15 +18,8 @@ function makeStore(
     delayModeMs?: number;
   } = {},
 ) {
-  const store = createAdeStore();
   const trusted = opts.trusted ?? false;
   const sessionCwd = opts.cwd ?? "/work/zycode";
-  store.connected.set(true);
-  store.workspaces.set([
-    { path: "/work/zycode", trusted, registered_at_ms: 1 },
-    { path: "/work/plain-notes", trusted: true, registered_at_ms: 2 },
-  ]);
-  store.activeWorkspacePath.set("/work/zycode");
 
   const longCommand = [
     "set -euo pipefail",
@@ -38,7 +31,7 @@ function makeStore(
     "echo line-6-visible-when-scrollable",
   ].join("\n");
 
-  const snap: SessionStateSnapshot = {
+  let serverSnap: SessionStateSnapshot = {
     snapshot_seq: 1,
     daemon_epoch: "ux-test-epoch",
     session_meta: {
@@ -123,39 +116,58 @@ function makeStore(
     has_more_history: false,
   };
 
-  store.sessions.set([snap.session_meta]);
-  store.activeSessionId.set("sess-ux-1");
-  store.snapshots.set({ "sess-ux-1": snap });
+  const patchServerMeta = (patch: Partial<SessionStateSnapshot["session_meta"]>) => {
+    serverSnap = {
+      ...serverSnap,
+      snapshot_seq: serverSnap.snapshot_seq + 1,
+      session_meta: { ...serverSnap.session_meta, ...patch },
+    };
+  };
 
-  // Override RPC mutators locally so headless UX harness verifies state updates without daemon.
-  const updateMeta = (patch: Partial<SessionStateSnapshot["session_meta"]>) => {
-    const cur = store.snapshots()["sess-ux-1"];
-    if (!cur) return;
-    const nextMeta = { ...cur.session_meta, ...patch };
-    store.snapshots.set({
-      ...store.snapshots(),
-      "sess-ux-1": { ...cur, session_meta: nextMeta },
-    });
-    store.sessions.set([nextMeta]);
-  };
-  store.setActiveModel = async (modelId: string) => {
-    updateMeta({ model: modelId });
-  };
-  store.setActiveThinkingLevel = async (level: string) => {
-    updateMeta({ thinking_level: level });
-  };
-  store.setActivePermissionMode = async (mode: string) => {
-    if (mode === "always-approve" && !store.activeSessionWorkspaceTrusted()) return;
-    if (opts.delayModeMs && opts.delayModeMs > 0) {
-      await new Promise((resolve) => setTimeout(resolve, opts.delayModeMs));
-    }
-    updateMeta({ permission_mode: mode });
-  };
-  store.listWorkspaceFiles = async (q?: string) => {
-    const all = ["apps/zycode-app/App.tsx", "apps/zycode-app/src/ade/ChatWorkspace.tsx", "README.md"];
-    const lower = (q ?? "").toLowerCase();
-    return all.filter((f) => f.toLowerCase().includes(lower));
-  };
+  // Inject a fake native RPC client so the REAL store.setActivePermissionMode (including
+  // pendingPermissionMode, token ordering, and reattachSession) runs end-to-end without a daemon.
+  const store = createAdeStore({
+    native: {
+      setPermissionMode: async (_sid: string, mode: string) => {
+        if (opts.delayModeMs && opts.delayModeMs > 0) {
+          await new Promise((resolve) => setTimeout(resolve, opts.delayModeMs));
+        }
+        patchServerMeta({ permission_mode: mode });
+        return mode;
+      },
+      setThinkingLevel: async (_sid: string, level: string) => {
+        patchServerMeta({ thinking_level: level });
+        return level;
+      },
+      setModel: async (_sid: string, modelId: string) => {
+        patchServerMeta({ model: modelId });
+        return modelId;
+      },
+      attachSession: async () => JSON.stringify({ snapshot: serverSnap }),
+      listSessions: async () => JSON.stringify([serverSnap.session_meta]),
+      listQuestions: async () => "[]",
+      workspaceListFiles: async (_path: string, q?: string | null) => {
+        const all = [
+          "apps/zycode-app/App.tsx",
+          "apps/zycode-app/src/ade/ChatWorkspace.tsx",
+          "README.md",
+        ];
+        const lower = (q ?? "").toLowerCase();
+        return JSON.stringify(all.filter((f) => f.toLowerCase().includes(lower)));
+      },
+    },
+  });
+
+  store.connected.set(true);
+  store.workspaces.set([
+    { path: "/work/zycode", trusted, registered_at_ms: 1 },
+    { path: "/work/plain-notes", trusted: true, registered_at_ms: 2 },
+  ]);
+  store.activeWorkspacePath.set("/work/zycode");
+  store.sessions.set([serverSnap.session_meta]);
+  store.activeSessionId.set("sess-ux-1");
+  store.snapshots.set({ "sess-ux-1": serverSnap });
+
   store.setDiffStaged = async (staged: boolean) => {
     store.diffStaged.set(staged);
   };

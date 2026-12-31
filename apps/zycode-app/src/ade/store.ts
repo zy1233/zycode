@@ -159,8 +159,14 @@ export interface ContextCardState {
   notice?: string;
 }
 
-export function createAdeStore() {
-  const native = new ZycodeNativeClient();
+export interface AdeStoreDeps {
+  native?: Partial<ZycodeNativeClient>;
+}
+
+export function createAdeStore(deps?: AdeStoreDeps) {
+  const native = (
+    deps?.native ? { onEvent: () => {}, ...deps.native } : new ZycodeNativeClient()
+  ) as ZycodeNativeClient;
   const mcpApps = createMcpApps({
     open: async (r) => {
       const raw = await native.openMcpApp(r.sessionId, r.toolCallId, r.theme, r.locale, r.browser);

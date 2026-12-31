@@ -443,7 +443,7 @@ export function ToolCallCard(props: {
   const isFailed = () => tc().status === "failed";
   const isRunning = () => !isDone() && !isFailed();
   const inputDetail = () => formatToolInputDetail(tc(), fullLabel());
-  const diffStats = () => summarizeToolDiffs(tc().diffs);
+  const diffStats = computed(() => summarizeToolDiffs(tc().diffs));
   const durationLabel = () => formatToolDuration(tc().started_at_ms, tc().finished_at_ms);
   const hasDetails = () =>
     Boolean(inputDetail()) ||
@@ -750,8 +750,6 @@ export function ChatWorkspace(props: { store: AdeStore }) {
   const modePickerOpen = signal(false);
   const copiedMsgId = signal<string | null>(null);
   const copiedFullMsgId = signal<string | null>(null);
-  const pendingMode = signal<{ sessionId: string; mode: string; token: number } | null>(null);
-  let pendingModeToken = 0;
   let composerRef: InputRef | null = null;
   let slashScrollRef: ScrollRef | null = null;
   let slashScrollY = 0;
@@ -803,28 +801,7 @@ export function ChatWorkspace(props: { store: AdeStore }) {
   const runningTools = () => snap()?.running_tools ?? [];
   const pendingApprovals = () => snap()?.pending_approvals ?? [];
   const pendingSteers = () => snap()?.pending_steers ?? [];
-  const activeMode = () => {
-    const sid = store.activeSessionId();
-    const pending = pendingMode();
-    if (pending && pending.sessionId === sid) return pending.mode;
-    return store.activePermissionMode();
-  };
-  const applyPermissionMode = (mode: string) => {
-    const sid = store.activeSessionId();
-    if (!sid) return;
-    if (mode === "always-approve") {
-      // Confirmation modal runs inside store.setActivePermissionMode; never optimistically flip.
-      void store.setActivePermissionMode(mode);
-      return;
-    }
-    const token = ++pendingModeToken;
-    pendingMode.set({ sessionId: sid, mode, token });
-    void Promise.resolve(store.setActivePermissionMode(mode)).finally(() => {
-      if (pendingMode()?.token === token) {
-        pendingMode.set(null);
-      }
-    });
-  };
+  const activeMode = () => store.activePermissionMode();
   const activeThinking = () =>
     snap()?.session_meta.thinking_level ?? store.configSummary()?.thinking_level ?? "off";
   const activeModelId = () => {
@@ -1228,7 +1205,7 @@ export function ChatWorkspace(props: { store: AdeStore }) {
         "shift+tab",
         () => {
           const next = nextSafePermissionMode(activeMode());
-          applyPermissionMode(next);
+          void store.setActivePermissionMode(next);
         },
         { when: "always", overFocused: true },
       );
@@ -2197,6 +2174,7 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                     <View class="w-full max-w-3xl self-center flex-row justify-end">
                       <View
                         testID={`chat-msg-${item().id}`}
+                        role="group"
                         accessibilityLabel={t("chat.you")}
                         class="max-w-[82%] min-w-0 overflow-hidden rounded-2xl border border-border/55 bg-secondary/80 px-4 py-2.5 gap-1.5"
                       >
@@ -2245,6 +2223,7 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                     /* Assistant Message: open, borderless editorial prose on calm canvas */
                     <View
                       testID={`chat-msg-${item().id}`}
+                      role="group"
                       accessibilityLabel={t("chat.assistant")}
                       class="w-full max-w-3xl self-center min-w-0 overflow-hidden px-1 py-0.5 gap-2"
                     >
@@ -3101,7 +3080,7 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                             disabled={opt.disabled}
                             onPress={() => {
                               modePickerOpen.set(false);
-                              applyPermissionMode(opt.id);
+                              void store.setActivePermissionMode(opt.id);
                             }}
                             class={
                               active()
