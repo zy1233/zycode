@@ -100,9 +100,11 @@ model to call by itself. `pi-rust` has the same tool and command
   the board in memory, so its calls do not go through the permission check; every other tool call
   of a worker does, with `origin.kind = "subagent"` and the label `swarm wN: <title>`. With no
   check, `swarm` refuses.
-- When no task can start, the verifier (only `read`, `grep`, `find`, `ls`, `bash`) checks the
-  work and answers `PASS` or `FAIL` with findings. Each finding becomes a task, up to
-  `[swarm] rounds` (2) times.
+- When no task can start, if at least one task finished (`done`), the verifier (only `read`,
+  `grep`, `find`, `ls`, `bash`) checks the work and answers `PASS` or `FAIL` with findings. Each
+  finding becomes a task, up to `[swarm] rounds` (2) times. If no task reached `done` (all failed
+  or were skipped), the verifier is skipped (`Verifier: NONE`); a worker that timed out or failed
+  after editing files may leave unchecked changes in the folder for the coordinator to inspect.
 - Progress lines name the worker (`w2 bash pytest -q`). A cancel stops every worker.
 - The result is the board, each task's answer and the last verdict, cut to the limits of
   `bash` output. `details` has the tasks, the verdicts and the usage of all the agents (not

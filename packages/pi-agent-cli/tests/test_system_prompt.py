@@ -81,6 +81,7 @@ def test_the_prompt_constrains_search_to_workspace():
         active_tool_names=[tool.name for tool in tools],
     )
     assert prompt.count(f"- {WORKSPACE_SCOPE_GUIDELINE}") == 1
+    assert "or a tool result or a skill names a path there" in prompt
     no_tools = build_coding_agent_harness_system_prompt(cwd=_CWD, tools=[], active_tool_names=[])
     assert WORKSPACE_SCOPE_GUIDELINE not in no_tools
 

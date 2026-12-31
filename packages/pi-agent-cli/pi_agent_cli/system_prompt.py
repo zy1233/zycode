@@ -32,8 +32,8 @@ VERIFIED_CLAIMS_GUIDELINE = (
 WORKSPACE_SCOPE_GUIDELINE = (
     "Stay within the current working directory when searching files; do not scan outside it "
     "(such as ~, $HOME, user profile folders, OneDrive or other cloud-synced folders, /tmp, "
-    "or ~/.zycode) unless the user explicitly asks for a path there. Prefer built-in find, "
-    "grep, ls, and read tools over shell find or grep"
+    "or ~/.zycode) unless the user explicitly asks, or a tool result or a skill names a path "
+    "there. Prefer built-in find, grep, ls, and read tools over shell find or grep"
 )
 
 

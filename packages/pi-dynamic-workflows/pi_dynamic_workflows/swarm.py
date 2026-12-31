@@ -109,16 +109,17 @@ SWARM_DESCRIPTION = (
 WORKER_SCOPE_RULES = (
     "Stay within the current working directory. Do not search or scan outside the project "
     "(such as ~, $HOME, user profile folders, OneDrive or other cloud-synced folders, /tmp, "
-    "or ~/.zycode), and prefer the built-in find, grep, read, and ls tools over shell find "
-    "or grep."
+    "or ~/.zycode) unless the goal, your task or a tool result names a path there, and prefer "
+    "the built-in find, grep, read, and ls tools over shell find or grep."
 )
 VERIFIER_SCOPE_RULES = (
     "Stay within the current working directory. Do not search or scan outside the project "
     "(such as ~, $HOME, user profile folders, OneDrive or other cloud-synced folders, /tmp, "
-    "or ~/.zycode), and prefer the built-in find, grep, read, and ls tools over shell find "
-    "or grep. Worker outputs and notes exist only on the board above and are never saved as "
-    "files under ~/.zycode, /tmp, or $HOME; if a task failed, timed out, or was skipped, "
-    "treat its output as unavailable instead of searching the filesystem for it."
+    "or ~/.zycode) unless the goal, your task or a tool result names a path there, and prefer "
+    "the built-in find, grep, read, and ls tools over shell find or grep. Worker outputs and "
+    "notes exist only on the board above and are never saved as files under ~/.zycode, /tmp, "
+    "or $HOME; if a task failed, timed out, or was skipped, treat its output as unavailable "
+    "instead of searching the filesystem for it."
 )
 
 TaskStatus = Literal["todo", "doing", "done", "failed", "skipped"]

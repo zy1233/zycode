@@ -267,7 +267,9 @@ def test_worker_and_verifier_prompts_constrain_search_scope() -> None:
     assert WORKER_SCOPE_RULES in w_prompt
     assert VERIFIER_SCOPE_RULES in v_prompt
     assert "OneDrive" in w_prompt and "~/.zycode" in w_prompt
+    assert "unless the goal, your task or a tool result names a path there" in w_prompt
     assert "never saved as files" in v_prompt and "OneDrive" in v_prompt
+    assert "unless the goal, your task or a tool result names a path there" in v_prompt
 
 
 async def test_a_failed_task_skips_the_tasks_that_wait_for_it(tmp_path: Path) -> None:

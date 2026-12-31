@@ -44,8 +44,8 @@ pub const NAME: &str = "swarm";
 pub const SNIPPET: &str = "Run a job with parallel workers and a verifier on a shared task board";
 pub const GUIDELINE: &str = "The `swarm` tool runs a job as a team, and you are its coordinator. Give the goal with every fact the workers need, a board of tasks that workers can do at the same time, and what the verifier must check (for example the test command). Put all the work on one file in one task, so that two workers do not edit the same file, and use `depends_on` for order. Work that is all in one file, or that is tied together, can be one task: the verifier still checks the result. Workers run in parallel in the same folder, each with its own context and the coding tools; they do not see this conversation. The tool returns the board and the verifier's verdict. Then check the result yourself and fix what is left, or call `swarm` again.";
 pub const DESCRIPTION: &str = "Run a job as a team: parallel workers do the tasks of a shared board, then a verifier checks the work. Use it for a job with several parts, such as different files, modules, features or tests. You write the plan. Workers do not see this conversation, so put every fact in the goal and in each task. Returns the board and the verifier's verdict.";
-pub const WORKER_SCOPE_RULES: &str = "Stay within the current working directory. Do not search or scan outside the project (such as ~, $HOME, user profile folders, OneDrive or other cloud-synced folders, /tmp, or ~/.zycode), and prefer the built-in find, grep, read, and ls tools over shell find or grep.";
-pub const VERIFIER_SCOPE_RULES: &str = "Stay within the current working directory. Do not search or scan outside the project (such as ~, $HOME, user profile folders, OneDrive or other cloud-synced folders, /tmp, or ~/.zycode), and prefer the built-in find, grep, read, and ls tools over shell find or grep. Worker outputs and notes exist only on the board above and are never saved as files under ~/.zycode, /tmp, or $HOME; if a task failed, timed out, or was skipped, treat its output as unavailable instead of searching the filesystem for it.";
+pub const WORKER_SCOPE_RULES: &str = "Stay within the current working directory. Do not search or scan outside the project (such as ~, $HOME, user profile folders, OneDrive or other cloud-synced folders, /tmp, or ~/.zycode) unless the goal, your task or a tool result names a path there, and prefer the built-in find, grep, read, and ls tools over shell find or grep.";
+pub const VERIFIER_SCOPE_RULES: &str = "Stay within the current working directory. Do not search or scan outside the project (such as ~, $HOME, user profile folders, OneDrive or other cloud-synced folders, /tmp, or ~/.zycode) unless the goal, your task or a tool result names a path there, and prefer the built-in find, grep, read, and ls tools over shell find or grep. Worker outputs and notes exist only on the board above and are never saved as files under ~/.zycode, /tmp, or $HOME; if a task failed, timed out, or was skipped, treat its output as unavailable instead of searching the filesystem for it.";
 
 /// Swarm mode (`pi-dynamic-workflows`, decision S4): `/swarm <job>` turns it on for the session
 /// and sends the model `COMMAND_INSTRUCTION`, a blank line and the job; `/swarm on` turns it on
@@ -1840,7 +1840,9 @@ mod tests {
         assert!(w.contains(WORKER_SCOPE_RULES));
         assert!(v.contains(VERIFIER_SCOPE_RULES));
         assert!(w.contains("OneDrive") && w.contains("~/.zycode"));
+        assert!(w.contains("unless the goal, your task or a tool result names a path there"));
         assert!(v.contains("never saved as files") && v.contains("OneDrive"));
+        assert!(v.contains("unless the goal, your task or a tool result names a path there"));
         let max_settings = SwarmSettings {
             max_workers: MAX_WORKERS_LIMIT,
             ..SwarmSettings::default()
