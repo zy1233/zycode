@@ -153,7 +153,9 @@
     "openCommandPalette": "Open Command Palette",
     "toggleSidebar": "Toggle sidebar",
     "collapseSidebar": "Collapse sidebar",
-    "expandSidebar": "Expand sidebar"
+    "expandSidebar": "Expand sidebar",
+    "openIde": "Open in IDE",
+    "openTerminal": "Open Terminal"
   },
   "statusbar": {
     "daemonStatusA11y": "Daemon connection status",
@@ -193,7 +195,8 @@
       "appearance": "Appearance",
       "language": "Language",
       "daemon": "Daemon",
-      "sessions": "Sessions"
+      "sessions": "Sessions",
+      "mode": "Mode"
     },
     "items": {
       "navChat": "Go to Agent Chat",
@@ -220,8 +223,14 @@
       "langKo": "Language: 한국어",
       "langFr": "Language: Français",
       "langEs": "Language: Español",
-      "toggleSwarmPanel": "Toggle Live Swarm Side Panel"
-    }
+      "toggleSwarmPanel": "Toggle Live Swarm Side Panel",
+      "modeAsk": "Permission Mode: Ask",
+      "modeAuto": "Permission Mode: Auto",
+      "modePlan": "Permission Mode: Plan",
+      "wsCursor": "Open Active Workspace in Cursor",
+      "wsZed": "Open Active Workspace in Zed"
+    },
+    "navHint": "↑↓ Navigate · Enter Run · Esc Close"
   },
   "sidebar": {
     "daemon": {
@@ -231,19 +240,18 @@
       "offline": "Daemon Offline",
       "disconnect": "Disconnect",
       "disconnectA11y": "Disconnect from daemon",
-      "meta": "PID %{pid} · %{count} active session(s)",
       "restartIncompatible": "Restart Incompatible Daemon",
       "connect": "Connect",
       "mockSandbox": "Mock Sandbox",
       "pythonSandbox": "Python Sandbox"
     },
     "workbench": {
-      "heading": "WORKBENCH",
       "approvalsLabel": "Approvals (%{count})"
     },
     "search": {
       "placeholder": "Filter sessions & workspaces...",
-      "ariaLabel": "Filter sessions and history"
+      "ariaLabel": "Filter sessions and history",
+      "clearA11y": "Clear filter"
     },
     "sessions": {
       "heading": "SESSIONS",
@@ -252,7 +260,8 @@
       "empty": "No active sessions.",
       "noMatch": "No matching sessions.",
       "closeA11y": "Close session %{label}",
-      "meta": "%{ws}%{wt} · %{status} · %{mode}"
+      "meta": "%{ws}%{wt} · %{status} · %{mode}",
+      "newThread": "New Session"
     },
     "workspaces": {
       "heading": "WORKSPACES",
@@ -370,8 +379,6 @@
     "addImageBtn": "Image",
     "pathBtn": "Path",
     "pathToggleA11y": "Toggle manual image path input",
-    "hintBusy": "Turn active · Enter queues a mid-turn steer without cancelling.",
-    "hintIdle": "Enter to send · Shift+Enter for newline · /btw for side Q&A",
     "sendStarting": "Starting...",
     "sendSteer": "Steer",
     "send": "Send",
@@ -440,7 +447,31 @@
       "kindCode": "Code",
       "kindTools": "%{count} tools",
       "kindNotice": "Notice"
-    }
+    },
+    "modeLabel": "Mode",
+    "modePickerA11y": "Select permission mode",
+    "modelPickerA11y": "Select model",
+    "thinkPickerA11y": "Select thinking level",
+    "configureModels": "Configure models...",
+    "modeCycleHint": "Shift+Tab to switch mode",
+    "modeAskDesc": "Confirm edits and commands before running",
+    "modeAutoDesc": "Auto-review file writes and commands; asks when unsure",
+    "modePlanDesc": "Inspect and draft a plan before editing",
+    "modeAlwaysDesc": "Run tools without confirmation (trusted repos only)",
+    "dropFilesHint": "Drop images to attach or files to mention with @",
+    "diffShortcutA11y": "Review workspace changes",
+    "starterExploreTitle": "Explore codebase",
+    "starterReviewTitle": "Review changes",
+    "starterPlanTitle": "Plan a feature",
+    "starterPlanPrompt": "Help me plan the architecture and steps before editing code",
+    "starterBtwTitle": "Quick side question",
+    "connectToStart": "Connect daemon",
+    "approvalPlanBadge": "Plan Ready",
+    "approvalTrustBadge": "Project Trust",
+    "approvalToolBadge": "Permission Required",
+    "pasteImageTooLarge": "Pasted image is too large: %{name}",
+    "newlineHint": "Enter to send · Shift+Enter for newline",
+    "pasteUnsupportedImage": "Unsupported image format: %{name} (PNG, JPEG, GIF, or WebP only)."
   },
   "context": {
     "title": "Context",
@@ -579,7 +610,15 @@
     "trustRequiredBody": "Untrusted workspace blocked before spawning any git subprocess. Inspect the repository before granting trust.",
     "grantTrustBtn": "Trust Project & Unlock Git",
     "cleanTitle": "✓ Working tree diff is clean for the selected scope.",
-    "cleanBody": "Switch between Unstaged and Staged above, or refresh after editing files."
+    "cleanBody": "Switch between Unstaged and Staged above, or refresh after editing files.",
+    "filesHeading": "Changed Files (%{count})",
+    "groupStaged": "Staged (%{count})",
+    "groupModified": "Modified (%{count})",
+    "groupUntracked": "Untracked (%{count})",
+    "scopeUnstagedShort": "Unstaged",
+    "scopeStagedShort": "Staged",
+    "layoutSplitShort": "Split",
+    "layoutUnifiedShort": "Unified"
   },
   "approvals": {
     "header": "HITL Approval Center — pending=%{pending} | resolved=%{resolved}",

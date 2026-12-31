@@ -153,7 +153,9 @@
     "openCommandPalette": "명령 팔레트 열기",
     "toggleSidebar": "사이드바 전환",
     "collapseSidebar": "사이드바 접기",
-    "expandSidebar": "사이드바 펼치기"
+    "expandSidebar": "사이드바 펼치기",
+    "openIde": "IDE에서 열기",
+    "openTerminal": "터미널 열기"
   },
   "statusbar": {
     "daemonStatusA11y": "데몬 연결 상태",
@@ -193,7 +195,8 @@
       "appearance": "외관",
       "language": "언어",
       "daemon": "데몬",
-      "sessions": "세션"
+      "sessions": "세션",
+      "mode": "모드"
     },
     "items": {
       "navChat": "에이전트 채팅으로 이동",
@@ -220,8 +223,14 @@
       "langEs": "언어: Español",
       "daemonRefresh": "데몬 상태 새로고침",
       "switchSession": "세션 %{id}(으)로 전환 (%{status})",
-      "toggleSwarmPanel": "라이브 Swarm 사이드 패널 전환"
-    }
+      "toggleSwarmPanel": "라이브 Swarm 사이드 패널 전환",
+      "modeAsk": "권한 모드: 확인 (ask)",
+      "modeAuto": "권한 모드: 자동 (auto)",
+      "modePlan": "권한 모드: 계획 (plan)",
+      "wsCursor": "현재 워크스페이스를 Cursor에서 열기",
+      "wsZed": "현재 워크스페이스를 Zed에서 열기"
+    },
+    "navHint": "↑↓ 이동 · Enter 실행 · Esc 닫기"
   },
   "sidebar": {
     "daemon": {
@@ -231,19 +240,18 @@
       "offline": "데몬 오프라인",
       "disconnect": "연결 끊기",
       "disconnectA11y": "데몬 연결 끊기",
-      "meta": "PID %{pid} · 활성 세션 %{count}개",
       "restartIncompatible": "호환되지 않는 데몬 재시작",
       "connect": "연결",
       "mockSandbox": "모의 샌드박스",
       "pythonSandbox": "Python 샌드박스"
     },
     "workbench": {
-      "heading": "워크벤치",
       "approvalsLabel": "승인 (%{count})"
     },
     "search": {
       "placeholder": "세션 및 워크스페이스 필터...",
-      "ariaLabel": "세션 및 기록 필터"
+      "ariaLabel": "세션 및 기록 필터",
+      "clearA11y": "필터 지우기"
     },
     "sessions": {
       "heading": "세션",
@@ -252,7 +260,8 @@
       "empty": "활성 세션이 없습니다.",
       "noMatch": "일치하는 세션이 없습니다.",
       "closeA11y": "세션 %{label} 닫기",
-      "meta": "%{ws}%{wt} · %{status} · %{mode}"
+      "meta": "%{ws}%{wt} · %{status} · %{mode}",
+      "newThread": "새 세션"
     },
     "workspaces": {
       "heading": "워크스페이스",
@@ -370,8 +379,6 @@
     "addImageBtn": "이미지",
     "pathBtn": "경로",
     "pathToggleA11y": "수동 이미지 경로 입력 전환",
-    "hintBusy": "턴 실행 중 · Enter는 취소하지 않고 턴 내 조향을 대기열에 추가합니다.",
-    "hintIdle": "Enter로 전송 · Shift+Enter로 줄바꿈 · /btw로 사이드 질문",
     "sendStarting": "시작 중…",
     "sendSteer": "조향",
     "send": "전송",
@@ -440,7 +447,31 @@
       "kindCode": "코드",
       "kindTools": "도구 %{count}개",
       "kindNotice": "알림"
-    }
+    },
+    "modeLabel": "모드",
+    "modePickerA11y": "권한 모드 선택",
+    "modelPickerA11y": "모델 선택",
+    "thinkPickerA11y": "사고 깊이 선택",
+    "configureModels": "모델 설정…",
+    "modeCycleHint": "Shift+Tab으로 모드 전환",
+    "modeAskDesc": "편집 및 명령 실행 전마다 확인",
+    "modeAutoDesc": "파일 쓰기와 명령 실행을 자동 검토하고 불확실할 때 확인",
+    "modePlanDesc": "편집 전에 분석하고 계획을 수립",
+    "modeAlwaysDesc": "확인 없이 도구 실행 (신뢰된 저장소만)",
+    "dropFilesHint": "이미지를 놓아 첨부하거나 파일을 놓아 @로 참조",
+    "diffShortcutA11y": "워크스페이스 변경 사항 검토",
+    "starterExploreTitle": "코드베이스 탐색",
+    "starterReviewTitle": "변경 사항 검토",
+    "starterPlanTitle": "기능 계획",
+    "starterPlanPrompt": "코드를 수정하기 전에 아키텍처와 단계를 계획해 주세요",
+    "starterBtwTitle": "빠른 보조 질문",
+    "connectToStart": "데몬 연결",
+    "approvalPlanBadge": "계획 검토",
+    "approvalTrustBadge": "프로젝트 신뢰",
+    "approvalToolBadge": "권한 필요",
+    "pasteImageTooLarge": "붙여넣은 이미지가 너무 큽니다: %{name}",
+    "newlineHint": "Enter로 전송 · Shift+Enter로 줄바꿈",
+    "pasteUnsupportedImage": "지원하지 않는 이미지 형식입니다: %{name} (PNG, JPEG, GIF, WebP만 지원)."
   },
   "context": {
     "title": "컨텍스트",
@@ -579,7 +610,15 @@
     "trustRequiredBody": "신뢰되지 않은 워크스페이스는 git 하위 프로세스를 실행하기 전에 차단됩니다. 신뢰를 부여하기 전에 저장소를 확인하세요.",
     "grantTrustBtn": "프로젝트 신뢰 및 Git 잠금 해제",
     "cleanTitle": "✓ 선택한 범위의 작업 트리에 변경사항이 없습니다.",
-    "cleanBody": "위에서 스테이징 안 됨/됨을 전환하거나 파일 편집 후 새로고침하세요."
+    "cleanBody": "위에서 스테이징 안 됨/됨을 전환하거나 파일 편집 후 새로고침하세요.",
+    "filesHeading": "변경된 파일 (%{count})",
+    "groupStaged": "스테이징됨 (%{count})",
+    "groupModified": "수정됨 (%{count})",
+    "groupUntracked": "추적 안 됨 (%{count})",
+    "scopeUnstagedShort": "미스테이징",
+    "scopeStagedShort": "스테이징됨",
+    "layoutSplitShort": "분할",
+    "layoutUnifiedShort": "통합"
   },
   "approvals": {
     "header": "HITL 승인 센터 — 대기=%{pending} | 해결=%{resolved}",

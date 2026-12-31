@@ -1,4 +1,17 @@
-import { appInfo, effect, type JSX, keymap, platform, Scroll, signal, Text, View } from "nsh";
+import {
+  appInfo,
+  cleanup,
+  computed,
+  effect,
+  type JSX,
+  keymap,
+  linkedSignal,
+  platform,
+  Scroll,
+  type ScrollRef,
+  Text,
+  View,
+} from "nsh";
 import {
   Button,
   Dialog,
@@ -14,7 +27,7 @@ import {
   type MenuItem,
 } from "nsh/desktop";
 import { pathTail } from "./historyGroups";
-import { AppIcon } from "./icons";
+import { AppIcon, type IconName } from "./icons";
 import { type LocalePref, stateLabel, t } from "./i18n";
 import {
   MENU_POPUP_CLASS,
@@ -23,8 +36,17 @@ import {
   MENU_ROW_CLASS,
   MENU_SEPARATOR_CLASS,
 } from "./menuStyles";
+import {
+  clampSelection,
+  computeScrollIntoViewY,
+  groupPaletteItems,
+  scorePaletteMatch,
+  stepSelection,
+} from "./paletteNav";
 import type { AdeStore } from "./store";
+import { nextSafePermissionMode } from "./toolPresentation";
 import { AppTooltip } from "./tooltip";
+import { GHOST_ICON_BTN_TITLEBAR, KBD_PILL_CLASS } from "./uiStyles";
 
 export interface DesktopActions {
   showMainWindow: () => void;
@@ -564,6 +586,14 @@ export function DesktopTitleBar(props: { store: AdeStore; actions: DesktopAction
     const p = store.activeWorkspacePath();
     return p ? pathTail(p) : null;
   };
+  const activeBranch = () => store.gitStatus()?.branch ?? null;
+  const centerLabel = () => {
+    const ws = wsName();
+    const branch = activeBranch();
+    if (ws && branch) return `${ws} · ${branch}`;
+    if (ws) return ws;
+    return isMac ? t("app.subtitle") : "";
+  };
 
   const titleArea = () => win?.titleBar() ?? { height: 38, left: 0, right: 0 };
   const barHeight = () => Math.max(38, titleArea().height || 38);
@@ -668,18 +698,21 @@ export function DesktopTitleBar(props: { store: AdeStore; actions: DesktopAction
         ) : null}
       </View>
 
-      {/* Center: Draggable window title & workspace context */}
+      {/* Center: Draggable window workspace & git branch breadcrumb */}
       <View
         desktop={{ windowDrag: true }}
-        class="flex-1 min-w-0 flex-row items-center justify-center px-3"
+        class="flex-1 min-w-0 flex-row items-center justify-center gap-1.5 px-3"
       >
-        <Text class="line-clamp-1 text-xs text-muted-foreground">
-          {wsName() ? wsName()! : isMac ? t("app.subtitle") : ""}
+        <If when={Boolean(wsName() && activeBranch())}>
+          <AppIcon name="git-branch" size={11} class="tint-muted-foreground" />
+        </If>
+        <Text class="line-clamp-1 text-xs font-medium text-muted-foreground">
+          {centerLabel()}
         </Text>
       </View>
 
-      {/* Right: Contextual setup icons & command palette */}
-      <View desktop={{ windowDrag: false }} class="shrink-0 flex-row items-center gap-1.5">
+      {/* Right: Quick handoff ghost icons, setup cues, sidebar toggle & command palette */}
+      <View desktop={{ windowDrag: false }} class="shrink-0 flex-row items-center gap-1">
         {store.homeInfo()?.needs_migration ? (
           <Button
             testID="menubar-migrate-btn"
@@ -701,11 +734,34 @@ export function DesktopTitleBar(props: { store: AdeStore; actions: DesktopAction
               store.setupWizardOpen.set(true);
               store.activeTab.set("chat");
             }}
-            class="min-h-6 min-w-6 items-center justify-center rounded-md border border-sidebar-border bg-card px-1.5 py-0.5 hover:bg-sidebar-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+            class={GHOST_ICON_BTN_TITLEBAR}
           >
-            <AppIcon name="sparkles" size={13} class="tint-foreground" />
+            <AppIcon name="sparkles" size={13} class="tint-primary" />
           </Button>
         ) : null}
+        <If when={Boolean(wsName())}>
+          <View class="flex-row items-center gap-0.5">
+            <Button
+              testID="titlebar-terminal-btn"
+              accessibilityLabel={t("titlebar.openTerminal")}
+              tooltip={<AppTooltip label={t("titlebar.openTerminal")} placement="bottom" />}
+              onPress={() => void store.openActiveWorkspaceTerminal()}
+              class={GHOST_ICON_BTN_TITLEBAR}
+            >
+              <AppIcon name="terminal" size={13} class="tint-muted-foreground" />
+            </Button>
+            <Button
+              testID="titlebar-ide-btn"
+              accessibilityLabel={t("titlebar.openIde")}
+              tooltip={<AppTooltip label={t("titlebar.openIde")} placement="bottom" />}
+              onPress={() => store.openActiveWorkspaceInIde()}
+              class={GHOST_ICON_BTN_TITLEBAR}
+            >
+              <AppIcon name="external-link" size={13} class="tint-muted-foreground" />
+            </Button>
+            <View class="mx-0.5 h-3.5 w-px bg-sidebar-border" />
+          </View>
+        </If>
         <Button
           testID="titlebar-sidebar-btn"
           selected={!store.sidebarCollapsed()}
@@ -727,12 +783,12 @@ export function DesktopTitleBar(props: { store: AdeStore; actions: DesktopAction
             />
           }
           onPress={() => actions.toggleSidebar()}
-          class="min-h-6 min-w-6 items-center justify-center rounded-md border border-sidebar-border bg-card px-1.5 py-0.5 hover:bg-sidebar-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+          class={GHOST_ICON_BTN_TITLEBAR}
         >
           <AppIcon
             testID="icon-titlebar-sidebar"
             name={store.sidebarCollapsed() ? "panel-left-open" : "panel-left-close"}
-            size={13}
+            size={14}
             class="tint-muted-foreground"
           />
         </Button>
@@ -747,9 +803,9 @@ export function DesktopTitleBar(props: { store: AdeStore; actions: DesktopAction
             />
           }
           onPress={() => store.commandPaletteOpen.update((v) => !v)}
-          class="min-h-6 min-w-6 items-center justify-center rounded-md border border-sidebar-border bg-card px-1.5 py-0.5 hover:bg-sidebar-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+          class={GHOST_ICON_BTN_TITLEBAR}
         >
-          <AppIcon name="command" size={13} class="tint-muted-foreground" />
+          <AppIcon name="command" size={14} class="tint-muted-foreground" />
         </Button>
       </View>
     </View>
@@ -759,7 +815,7 @@ export function DesktopTitleBar(props: { store: AdeStore; actions: DesktopAction
 /** Backwards-compatible alias for `DesktopTitleBar`. */
 export const DesktopMenuBar = DesktopTitleBar;
 
-/** Persistent bottom IDE status bar displaying daemon, home/config, trust, model, and approvals. */
+/** Quiet, interactive bottom status bar displaying daemon, config, trust, model, mode, context & approvals. */
 export function DesktopStatusBar(props: { store: AdeStore }) {
   const { store } = props;
   const status = () => store.daemonStatus();
@@ -790,7 +846,7 @@ export function DesktopStatusBar(props: { store: AdeStore }) {
   };
 
   const modeLabel = () => {
-    const m = snap()?.session_meta.permission_mode ?? cfg()?.permission ?? "ask";
+    const m = store.activePermissionMode();
     const th = snap()?.session_meta.thinking_level ?? cfg()?.thinking_level ?? "off";
     return t("statusbar.modeLabel", { mode: stateLabel("mode", m), thinking: th });
   };
@@ -798,9 +854,9 @@ export function DesktopStatusBar(props: { store: AdeStore }) {
   return (
     <View
       testID="ade-status-bar"
-      class="flex-row flex-wrap items-center justify-between gap-2 border-t border-sidebar-border bg-sidebar px-3 py-1"
+      class="flex-row flex-wrap items-center justify-between gap-2 border-t border-sidebar-border/80 bg-sidebar px-3 py-1"
     >
-      <View class="flex-row flex-wrap items-center gap-2">
+      <View class="flex-row flex-wrap items-center gap-1.5">
         <Button
           testID="statusbar-daemon-btn"
           accessibilityLabel={t("statusbar.daemonStatusA11y")}
@@ -813,20 +869,18 @@ export function DesktopStatusBar(props: { store: AdeStore }) {
               store.activeTab.set("settings");
             }
           }}
-          class="flex-row items-center gap-1.5 rounded bg-transparent px-1.5 py-0.5 hover:bg-sidebar-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+          class="flex-row items-center gap-1.5 rounded-md bg-transparent px-1.5 py-0.5 hover:bg-sidebar-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
         >
-          <Text
+          <View
             class={
               store.connected()
-                ? "text-xs font-semibold text-ok"
+                ? "h-1.5 w-1.5 rounded-full bg-ok"
                 : store.connecting()
-                  ? "text-xs font-semibold text-warn"
-                  : "text-xs text-muted-foreground"
+                  ? "h-1.5 w-1.5 rounded-full bg-warn"
+                  : "h-1.5 w-1.5 rounded-full bg-muted-foreground/50"
             }
-          >
-            {store.connected() ? "●" : store.connecting() ? "◌" : "○"}
-          </Text>
-          <Text class="text-xs font-medium text-sidebar-foreground">
+          />
+          <Text class="text-[11px] font-medium text-sidebar-foreground">
             {store.connected()
               ? t("statusbar.daemonOnline", { pid: status()?.pid ?? "?" })
               : store.connecting()
@@ -834,8 +888,6 @@ export function DesktopStatusBar(props: { store: AdeStore }) {
                 : t("statusbar.daemonOffline")}
           </Text>
         </Button>
-
-        <Text class="text-xs text-muted-foreground">·</Text>
 
         <Button
           testID="statusbar-home-btn"
@@ -851,43 +903,42 @@ export function DesktopStatusBar(props: { store: AdeStore }) {
               store.activeTab.set("settings");
             }
           }}
-          class="flex-row items-center gap-1 rounded bg-transparent px-1.5 py-0.5 hover:bg-sidebar-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+          class="flex-row items-center gap-1 rounded-md bg-transparent px-1.5 py-0.5 hover:bg-sidebar-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
         >
-          <AppIcon name="folder" size={12} class="tint-muted-foreground" />
-          <Text class="text-xs text-muted-foreground">{homeLabel()}</Text>
+          <AppIcon name="folder" size={11} class="tint-muted-foreground" />
+          <Text class="text-[11px] text-muted-foreground">{homeLabel()}</Text>
         </Button>
 
         <If when={Boolean(ws())}>
-          <View class="flex-row items-center gap-2">
-            <Text class="text-xs text-muted-foreground">·</Text>
-            <Button
-              testID="statusbar-trust-btn"
-              accessibilityLabel={t("statusbar.trustA11y")}
-              tooltip={<AppTooltip label={t("statusbar.trustA11y")} placement="top" />}
-              onPress={() => {
-                store.setupWizardOpen.set(false);
-                store.activeTab.set("diff");
-              }}
-              class="flex-row items-center gap-1 rounded bg-transparent px-1.5 py-0.5 hover:bg-sidebar-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+          <Button
+            testID="statusbar-trust-btn"
+            accessibilityLabel={t("statusbar.trustA11y")}
+            tooltip={<AppTooltip label={t("statusbar.trustA11y")} placement="top" />}
+            onPress={() => {
+              store.setupWizardOpen.set(false);
+              store.activeTab.set("diff");
+            }}
+            class="flex-row items-center gap-1 rounded-md bg-transparent px-1.5 py-0.5 hover:bg-sidebar-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <AppIcon
+              name={ws()?.trusted ? "shield-check" : "shield-alert"}
+              size={11}
+              class={ws()?.trusted ? "tint-ok" : "tint-warn"}
+            />
+            <Text
+              class={
+                ws()?.trusted
+                  ? "text-[11px] font-medium text-ok"
+                  : "text-[11px] font-medium text-warn"
+              }
             >
-              <AppIcon
-                name={ws()?.trusted ? "shield-check" : "shield-alert"}
-                size={12}
-                class={ws()?.trusted ? "tint-ok" : "tint-warn"}
-              />
-              <Text
-                class={
-                  ws()?.trusted ? "text-xs font-medium text-ok" : "text-xs font-medium text-warn"
-                }
-              >
-                {ws()?.trusted ? t("statusbar.trusted") : t("statusbar.untrusted")}
-              </Text>
-            </Button>
-          </View>
+              {ws()?.trusted ? t("statusbar.trusted") : t("statusbar.untrusted")}
+            </Text>
+          </Button>
         </If>
       </View>
 
-      <View class="flex-row flex-wrap items-center gap-2.5">
+      <View class="flex-row flex-wrap items-center gap-1.5">
         <Button
           testID="statusbar-model-btn"
           accessibilityLabel={t("statusbar.modelA11y")}
@@ -897,28 +948,54 @@ export function DesktopStatusBar(props: { store: AdeStore }) {
             store.setupWizardOpen.set(true);
             store.activeTab.set("chat");
           }}
-          class="flex-row items-center gap-1 rounded bg-transparent px-1.5 py-0.5 hover:bg-sidebar-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+          class="flex-row items-center gap-1 rounded-md bg-transparent px-1.5 py-0.5 hover:bg-sidebar-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
         >
-          <AppIcon name="cpu" size={12} class="tint-sidebar-foreground" />
-          <Text class="text-xs font-medium text-sidebar-foreground">{modelLabel()}</Text>
+          <AppIcon name="cpu" size={11} class="tint-muted-foreground" />
+          <Text class="text-[11px] font-medium text-sidebar-foreground">{modelLabel()}</Text>
         </Button>
 
-        <Text class="text-xs text-muted-foreground">{modeLabel()}</Text>
+        <Button
+          testID="statusbar-mode-btn"
+          accessibilityLabel={t("chat.modePickerA11y")}
+          tooltip={<AppTooltip label={t("chat.modeCycleHint")} shortcut="shift+tab" placement="top" />}
+          onPress={() => {
+            if (snap()) {
+              void store.setActivePermissionMode(
+                nextSafePermissionMode(store.activePermissionMode()),
+              );
+            }
+          }}
+          class="flex-row items-center gap-1 rounded-md bg-transparent px-1.5 py-0.5 hover:bg-sidebar-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <Text class="text-[11px] text-muted-foreground">{modeLabel()}</Text>
+        </Button>
 
         <If
           when={Boolean(
             snap()?.session_meta.context_usage && snap()!.session_meta.context_usage!.size > 0,
           )}
         >
-          <Text testID="statusbar-context" class="text-xs text-muted-foreground">
-            {(() => {
-              const usage = snap()?.session_meta.context_usage;
-              if (!usage || usage.size <= 0) return "";
-              return t("statusbar.ctxLabel", {
-                pct: Math.round((usage.used / usage.size) * 100),
-              });
-            })()}
-          </Text>
+          <Button
+            testID="statusbar-context"
+            accessibilityLabel={t("chat.contextBtnA11y")}
+            tooltip={<AppTooltip label={t("chat.contextBtnA11y")} placement="top" />}
+            onPress={() => {
+              store.setupWizardOpen.set(false);
+              store.activeTab.set("chat");
+              void store.showContext("local");
+            }}
+            class="flex-row items-center gap-1 rounded-md bg-transparent px-1.5 py-0.5 hover:bg-sidebar-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <Text class="font-mono text-[11px] text-muted-foreground">
+              {(() => {
+                const usage = snap()?.session_meta.context_usage;
+                if (!usage || usage.size <= 0) return "";
+                return t("statusbar.ctxLabel", {
+                  pct: Math.round((usage.used / usage.size) * 100),
+                });
+              })()}
+            </Text>
+          </Button>
         </If>
 
         <If when={store.runningSwarmRuns().length > 0}>
@@ -930,10 +1007,10 @@ export function DesktopStatusBar(props: { store: AdeStore }) {
               const first = store.runningSwarmRuns()[0];
               if (first) store.openSwarmBoard(first.sessionId, first.toolCallId);
             }}
-            class="flex-row items-center gap-1 rounded bg-primary px-2 py-0.5 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+            class="flex-row items-center gap-1 rounded-full bg-primary px-2 py-0.5 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
           >
-            <AppIcon name="kanban" size={12} class="tint-primary-foreground" />
-            <Text class="text-xs font-semibold text-primary-foreground">
+            <AppIcon name="kanban" size={11} class="tint-primary-foreground" />
+            <Text class="font-mono text-[11px] font-semibold text-primary-foreground">
               {(() => {
                 const runningSwarms = store.runningSwarmRuns();
                 const first = runningSwarms[0];
@@ -959,20 +1036,20 @@ export function DesktopStatusBar(props: { store: AdeStore }) {
           }}
           class={
             pending() > 0
-              ? "flex-row items-center gap-1 rounded bg-destructive px-2 py-0.5 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
-              : "flex-row items-center gap-1 rounded bg-transparent px-1.5 py-0.5 hover:bg-sidebar-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+              ? "flex-row items-center gap-1 rounded-full bg-destructive px-2 py-0.5 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+              : "flex-row items-center gap-1 rounded-md bg-transparent px-1.5 py-0.5 hover:bg-sidebar-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
           }
         >
           <AppIcon
             name="bell"
-            size={12}
+            size={11}
             class={pending() > 0 ? "tint-destructive-foreground" : "tint-muted-foreground"}
           />
           <Text
             class={
               pending() > 0
-                ? "text-xs font-semibold text-destructive-foreground"
-                : "text-xs text-muted-foreground"
+                ? "text-[11px] font-semibold text-destructive-foreground"
+                : "text-[11px] text-muted-foreground"
             }
           >
             {pending() > 0
@@ -981,7 +1058,9 @@ export function DesktopStatusBar(props: { store: AdeStore }) {
           </Text>
         </Button>
 
-        <Text class="text-xs text-muted-foreground">{`v${info.version ?? "0.1.0"}`}</Text>
+        <Text class="px-1 font-mono text-[11px] text-muted-foreground/80">
+          {`v${info.version ?? "0.1.0"}`}
+        </Text>
       </View>
     </View>
   );
@@ -990,34 +1069,106 @@ export function DesktopStatusBar(props: { store: AdeStore }) {
 interface PaletteItem {
   id: string;
   label: string;
+  subtitle?: string;
   section: string;
+  icon: IconName;
   shortcut?: string;
   run: () => void;
 }
 
+interface PaletteSessionEntry {
+  sessionId: string;
+  title: string;
+  wsTail: string;
+  status: string;
+}
+
+type PaletteRow =
+  | { kind: "header"; key: string; section: string; isFirst: boolean }
+  | { kind: "item"; key: string; item: PaletteItem; flatIndex: number };
+
 export function CommandPalette(props: { store: AdeStore; actions: DesktopActions }) {
   const { store, actions } = props;
-  const query = signal("");
+  const query = linkedSignal<string>(() => {
+    void store.commandPaletteOpen();
+    return "";
+  });
+  const selectedIndex = linkedSignal<number>(() => {
+    void store.commandPaletteOpen();
+    void query();
+    return 0;
+  });
+
+  let paletteScrollRef: ScrollRef | null = null;
+  let paletteScrollY = 0;
+  let paletteViewportH = 320;
+  const rowBounds = new Map<number, { y: number; height: number }>();
+
+  const resetScrollTop = () => {
+    paletteScrollY = 0;
+    paletteScrollRef?.scrollTo({ y: 0, animated: false });
+  };
+
+  const scrollPaletteIndexIntoView = (index: number) => {
+    if (!paletteScrollRef) return;
+    const bounds = rowBounds.get(index);
+    const rowTop = bounds?.y ?? index * 38;
+    const rowH = bounds?.height ?? 34;
+    const targetY = computeScrollIntoViewY(rowTop, rowH, paletteScrollY, paletteViewportH, 6);
+    if (targetY !== null) {
+      paletteScrollRef.scrollTo({ y: targetY, animated: false });
+      paletteScrollY = targetY;
+    }
+  };
 
   const close = () => {
     query.set("");
+    selectedIndex.set(0);
+    resetScrollTop();
     store.commandPaletteComposing.set(false);
     store.commandPaletteOpen.set(false);
   };
 
-  effect(() => {
-    if (!store.commandPaletteOpen()) {
-      query.set("");
-      store.commandPaletteComposing.set(false);
-    }
+  // Serialize only stable session header fields so streaming assistant deltas in `store.snapshots()`
+  // do not rebuild CommandPalette rows on every token.
+  const hasActiveSession = computed(() => Boolean(store.activeSessionId() && store.activeSnapshot()));
+  const pendingApprovalCount = computed(() => store.allPendingApprovals().length);
+  const sessionEntriesKey = computed(() => {
+    const snapshots = store.snapshots();
+    const history = store.historySessions();
+    const entries: PaletteSessionEntry[] = store.sessions().map((s) => {
+      const snap = snapshots[s.session_id];
+      const firstUser = snap?.committed_messages.find((m) => m.role === "user")?.text.trim() ?? "";
+      const histTitle = history.find((h) => h.session_id === s.session_id)?.title ?? "";
+      const title =
+        firstUser ||
+        histTitle ||
+        t("palette.items.switchSession", {
+          id: s.session_id.slice(0, 12),
+          status: s.status,
+        });
+      return {
+        sessionId: s.session_id,
+        title,
+        wsTail: pathTail(s.worktree_path || s.workspace_root || s.cwd),
+        status: s.status,
+      };
+    });
+    return JSON.stringify(entries);
   });
+  const sessionEntries = computed<PaletteSessionEntry[]>(
+    () => JSON.parse(sessionEntriesKey()) as PaletteSessionEntry[],
+  );
 
-  const items = (): PaletteItem[] => {
+  const rankedItems = computed<PaletteItem[]>(() => {
+    const hasSession = hasActiveSession();
+
     const base: PaletteItem[] = [
       {
         id: "nav-chat",
         label: t("palette.items.navChat"),
         section: t("palette.sections.navigation"),
+        icon: "message-square",
         shortcut: "mod+1",
         run: () => {
           store.setupWizardOpen.set(false);
@@ -1028,6 +1179,7 @@ export function CommandPalette(props: { store: AdeStore; actions: DesktopActions
         id: "nav-swarm",
         label: t("palette.items.navSwarm"),
         section: t("palette.sections.navigation"),
+        icon: "kanban",
         shortcut: "mod+2",
         run: () => store.openSwarmBoard(),
       },
@@ -1035,6 +1187,7 @@ export function CommandPalette(props: { store: AdeStore; actions: DesktopActions
         id: "nav-diff",
         label: t("palette.items.navDiff"),
         section: t("palette.sections.navigation"),
+        icon: "git-compare",
         shortcut: "mod+3",
         run: () => {
           store.setupWizardOpen.set(false);
@@ -1043,8 +1196,9 @@ export function CommandPalette(props: { store: AdeStore; actions: DesktopActions
       },
       {
         id: "nav-approvals",
-        label: t("palette.items.navApprovals", { count: store.allPendingApprovals().length }),
+        label: t("palette.items.navApprovals", { count: pendingApprovalCount() }),
         section: t("palette.sections.navigation"),
+        icon: "shield-check",
         shortcut: "mod+4",
         run: () => {
           store.setupWizardOpen.set(false);
@@ -1055,6 +1209,7 @@ export function CommandPalette(props: { store: AdeStore; actions: DesktopActions
         id: "nav-settings",
         label: t("palette.items.navSettings"),
         section: t("palette.sections.navigation"),
+        icon: "settings",
         shortcut: "mod+5",
         run: () => {
           store.setupWizardOpen.set(false);
@@ -1065,6 +1220,7 @@ export function CommandPalette(props: { store: AdeStore; actions: DesktopActions
         id: "session-new",
         label: t("palette.items.sessionNew"),
         section: t("palette.sections.session"),
+        icon: "square-pen",
         shortcut: "mod+n",
         run: () => {
           store.setupWizardOpen.set(false);
@@ -1076,6 +1232,7 @@ export function CommandPalette(props: { store: AdeStore; actions: DesktopActions
         id: "session-compact",
         label: t("palette.items.sessionCompact"),
         section: t("palette.sections.session"),
+        icon: "minimize-2",
         run: () => {
           store.activeTab.set("chat");
           void store.compactActiveSession();
@@ -1085,6 +1242,7 @@ export function CommandPalette(props: { store: AdeStore; actions: DesktopActions
         id: "session-btw",
         label: t("palette.items.sessionBtw"),
         section: t("palette.sections.session"),
+        icon: "panel-right",
         shortcut: "mod+/",
         run: () => {
           store.activeTab.set("chat");
@@ -1097,6 +1255,7 @@ export function CommandPalette(props: { store: AdeStore; actions: DesktopActions
         id: "toggle-swarm-panel",
         label: t("palette.items.toggleSwarmPanel"),
         section: t("palette.sections.session"),
+        icon: "columns-2",
         shortcut: "mod+shift+s",
         run: () => {
           store.setupWizardOpen.set(false);
@@ -1108,25 +1267,68 @@ export function CommandPalette(props: { store: AdeStore; actions: DesktopActions
         id: "session-cancel",
         label: t("palette.items.sessionCancel"),
         section: t("palette.sections.session"),
+        icon: "square",
         shortcut: "mod+.",
         run: () => void store.cancelActiveTurn(),
       },
+      ...(hasSession
+        ? [
+            {
+              id: "mode-ask",
+              label: t("palette.items.modeAsk"),
+              section: t("palette.sections.mode"),
+              icon: "shield-check" as IconName,
+              run: () => void store.setActivePermissionMode("ask"),
+            },
+            {
+              id: "mode-auto",
+              label: t("palette.items.modeAuto"),
+              section: t("palette.sections.mode"),
+              icon: "zap" as IconName,
+              run: () => void store.setActivePermissionMode("auto"),
+            },
+            {
+              id: "mode-plan",
+              label: t("palette.items.modePlan"),
+              section: t("palette.sections.mode"),
+              icon: "compass" as IconName,
+              run: () => void store.setActivePermissionMode("plan"),
+            },
+          ]
+        : []),
       {
         id: "workspace-terminal",
         label: t("palette.items.wsTerminal"),
         section: t("palette.sections.workspace"),
+        icon: "terminal",
         run: () => void store.openActiveWorkspaceTerminal(),
       },
       {
         id: "workspace-ide",
         label: t("palette.items.wsIde"),
         section: t("palette.sections.workspace"),
+        icon: "external-link",
         run: () => store.openActiveWorkspaceInIde("code"),
+      },
+      {
+        id: "workspace-cursor",
+        label: t("palette.items.wsCursor"),
+        section: t("palette.sections.workspace"),
+        icon: "external-link",
+        run: () => store.openActiveWorkspaceInIde("cursor"),
+      },
+      {
+        id: "workspace-zed",
+        label: t("palette.items.wsZed"),
+        section: t("palette.sections.workspace"),
+        icon: "external-link",
+        run: () => store.openActiveWorkspaceInIde("zed"),
       },
       {
         id: "view-sidebar",
         label: t("palette.items.viewSidebar"),
         section: t("palette.sections.view"),
+        icon: "panel-left",
         shortcut: "mod+b",
         run: () => actions.toggleSidebar(),
       },
@@ -1134,96 +1336,180 @@ export function CommandPalette(props: { store: AdeStore; actions: DesktopActions
         id: "appearance-light",
         label: t("palette.items.themeLight"),
         section: t("palette.sections.appearance"),
+        icon: "sun",
         run: () => store.setAppearance("light"),
       },
       {
         id: "appearance-dark",
         label: t("palette.items.themeDark"),
         section: t("palette.sections.appearance"),
+        icon: "moon",
         run: () => store.setAppearance("dark"),
       },
       {
         id: "appearance-system",
         label: t("palette.items.themeSystem"),
         section: t("palette.sections.appearance"),
+        icon: "monitor",
         run: () => store.setAppearance("system"),
       },
       {
         id: "lang-system",
         label: t("palette.items.langSystem"),
         section: t("palette.sections.language"),
+        icon: "globe",
         run: () => store.setAppLocale("system"),
       },
       {
         id: "lang-en",
         label: t("palette.items.langEn"),
         section: t("palette.sections.language"),
+        icon: "globe",
         run: () => store.setAppLocale("en"),
       },
       {
         id: "lang-zh",
         label: t("palette.items.langZh"),
         section: t("palette.sections.language"),
+        icon: "globe",
         run: () => store.setAppLocale("zh-CN"),
       },
       {
         id: "lang-ja",
         label: t("palette.items.langJa"),
         section: t("palette.sections.language"),
+        icon: "globe",
         run: () => store.setAppLocale("ja"),
       },
       {
         id: "lang-ko",
         label: t("palette.items.langKo"),
         section: t("palette.sections.language"),
+        icon: "globe",
         run: () => store.setAppLocale("ko"),
       },
       {
         id: "lang-fr",
         label: t("palette.items.langFr"),
         section: t("palette.sections.language"),
+        icon: "globe",
         run: () => store.setAppLocale("fr"),
       },
       {
         id: "lang-es",
         label: t("palette.items.langEs"),
         section: t("palette.sections.language"),
+        icon: "globe",
         run: () => store.setAppLocale("es"),
       },
       {
         id: "daemon-refresh",
         label: t("palette.items.daemonRefresh"),
         section: t("palette.sections.daemon"),
+        icon: "refresh-cw",
         run: () => void store.refreshDaemonStatus(),
       },
-      ...store.sessions().map((s) => ({
-        id: `switch-session-${s.session_id}`,
-        label: t("palette.items.switchSession", {
-          id: s.session_id.slice(0, 12),
-          status: s.status,
-        }),
+      ...sessionEntries().map((s) => ({
+        id: `switch-session-${s.sessionId}`,
+        label: s.title,
+        subtitle: `${s.wsTail} · ${stateLabel("session", s.status)}`,
         section: t("palette.sections.sessions"),
+        icon: "message-square" as IconName,
         run: () => {
-          void store.selectSession(s.session_id);
+          void store.selectSession(s.sessionId);
           store.activeTab.set("chat");
         },
       })),
     ];
 
-    const q = query().trim().toLowerCase();
+    const q = query().trim();
     if (!q) return base;
-    return base.filter(
-      (it) =>
-        it.label.toLowerCase().includes(q) ||
-        it.section.toLowerCase().includes(q) ||
-        it.id.toLowerCase().includes(q),
-    );
-  };
+    return base
+      .map((it) => ({
+        it,
+        score: scorePaletteMatch(q, [it.label, it.subtitle, it.section, it.id]),
+      }))
+      .filter((entry) => entry.score >= 0)
+      .sort((a, b) => a.score - b.score)
+      .map((entry) => entry.it);
+  });
+
+  const groupedPalette = computed<{ orderedItems: PaletteItem[]; rows: PaletteRow[] }>(() => {
+    const { groups, orderedItems } = groupPaletteItems(rankedItems());
+    const rows: PaletteRow[] = [];
+    groups.forEach((group, gIdx) => {
+      rows.push({
+        kind: "header",
+        key: `hdr:${group.section}`,
+        section: group.section,
+        isFirst: gIdx === 0,
+      });
+      for (const entry of group.entries) {
+        rows.push({
+          kind: "item",
+          key: `item:${entry.item.id}`,
+          item: entry.item,
+          flatIndex: entry.flatIndex,
+        });
+      }
+    });
+    return { orderedItems, rows };
+  });
 
   const execute = (item: PaletteItem) => {
     close();
     item.run();
   };
+
+  // Keyboard Up/Down navigation while Command Palette is open (and not composing IME).
+  let disposePaletteKeys: (() => void) | null = null;
+  effect(() => {
+    if (disposePaletteKeys) {
+      try {
+        disposePaletteKeys();
+      } catch {
+        // Ignore cleanup errors.
+      }
+      disposePaletteKeys = null;
+    }
+    if (!store.commandPaletteOpen() || store.commandPaletteComposing()) return;
+    try {
+      const bound = keymap.bind(
+        {
+          down: () => {
+            const count = groupedPalette().orderedItems.length;
+            if (count > 0) {
+              const next = stepSelection(selectedIndex(), 1, count);
+              selectedIndex.set(next);
+              scrollPaletteIndexIntoView(next);
+            }
+          },
+          up: () => {
+            const count = groupedPalette().orderedItems.length;
+            if (count > 0) {
+              const next = stepSelection(selectedIndex(), -1, count);
+              selectedIndex.set(next);
+              scrollPaletteIndexIntoView(next);
+            }
+          },
+        },
+        { when: "always", overFocused: true, repeat: true },
+      );
+      if (typeof bound === "function") {
+        disposePaletteKeys = bound;
+      }
+    } catch {
+      // Ignore on restricted test hosts.
+    }
+  });
+  cleanup(() => {
+    try {
+      disposePaletteKeys?.();
+    } catch {
+      // Ignore cleanup errors.
+    }
+    disposePaletteKeys = null;
+  });
 
   return (
     <Dialog
@@ -1237,59 +1523,146 @@ export function CommandPalette(props: { store: AdeStore; actions: DesktopActions
         if (!open) close();
       }}
       onCancel={close}
-      class="self-center w-full max-w-lg rounded-xl border border-border bg-card p-4 gap-3"
+      class="self-center mt-16 w-full max-w-xl rounded-2xl border border-border bg-popover p-0 shadow-lg overflow-hidden"
     >
-      <View class="gap-2.5 min-w-0">
-        <View class="flex-row items-center justify-between gap-2">
-          <Text class="text-xs font-semibold text-foreground">{t("palette.title")}</Text>
+      <View class="min-w-0">
+        {/* Top Search Input Bar */}
+        <View class="flex-row items-center gap-2.5 border-b border-border/80 px-4 py-3">
+          <AppIcon name="search" size={15} class="tint-muted-foreground" />
+          <ThemedInput
+            testID="command-palette-input"
+            accessibilityLabel={t("palette.searchA11y")}
+            autoFocus
+            value={query()}
+            placeholder={t("palette.placeholder")}
+            onChange={({ value }) => {
+              query.set(value);
+              selectedIndex.set(0);
+              rowBounds.clear();
+              resetScrollTop();
+            }}
+            onCompositionChange={({ composing }) => store.commandPaletteComposing.set(composing)}
+            onSubmit={() => {
+              const list = groupedPalette().orderedItems;
+              const picked = list[clampSelection(selectedIndex(), list.length)];
+              if (picked) execute(picked);
+            }}
+            class="flex-1 min-w-0 bg-transparent py-0.5 text-sm text-popover-foreground"
+          />
           <Button
             testID="command-palette-close-btn"
             accessibilityLabel={t("common.close")}
             tooltip={<AppTooltip label={t("common.close")} shortcut="escape" placement="bottom" />}
             onPress={close}
-            class="min-h-6 min-w-6 items-center justify-center rounded border border-border bg-background px-1.5 py-0.5 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+            class={GHOST_ICON_BTN_TITLEBAR}
           >
-            <AppIcon name="x" size={12} class="tint-muted-foreground" />
+            <AppIcon name="x" size={13} class="tint-muted-foreground" />
           </Button>
         </View>
 
-        <ThemedInput
-          testID="command-palette-input"
-          accessibilityLabel={t("palette.searchA11y")}
-          autoFocus
-          value={query()}
-          placeholder={t("palette.placeholder")}
-          onChange={({ value }) => query.set(value)}
-          onCompositionChange={({ composing }) => store.commandPaletteComposing.set(composing)}
-          onSubmit={() => {
-            const first = items()[0];
-            if (first) execute(first);
+        {/* Grouped Command List (keyed Each for zero flicker & direct scroll-into-view coords) */}
+        <Scroll
+          testID="command-palette-scroll"
+          ref={(node) => {
+            paletteScrollRef = node;
           }}
-          class="rounded-lg border border-input bg-background px-3 py-2 text-xs text-foreground focus:border-ring"
-        />
-
-        <Scroll class="max-h-72" contentClass="gap-1">
-          {items().length === 0 ? (
-            <Text class="px-2 py-3 text-xs text-muted-foreground">{t("palette.empty")}</Text>
-          ) : (
-            items().map((item) => (
-              <Button
-                testID={`cmd-item-${item.id}`}
-                onPress={() => execute(item)}
-                class="flex-row items-center justify-between gap-2 rounded-lg border border-transparent bg-background/70 px-3 py-2 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
-              >
-                <Text class="flex-1 min-w-0 line-clamp-1 text-xs font-medium text-foreground">
-                  {`${item.section}: ${item.label}`}
-                </Text>
-                {item.shortcut ? (
-                  <Text class="shrink-0 text-xs text-muted-foreground">
-                    {formatShortcut(item.shortcut) ?? item.shortcut}
-                  </Text>
-                ) : null}
-              </Button>
-            ))
-          )}
+          onScroll={(e) => {
+            paletteScrollY = e.offset.y;
+            if (e.size.height > 0) paletteViewportH = e.size.height;
+          }}
+          onLayout={({ bounds }) => {
+            if (bounds.size.height > 0) paletteViewportH = bounds.size.height;
+          }}
+          class="max-h-80 p-2"
+          contentClass="gap-0.5"
+        >
+          <If when={groupedPalette().rows.length === 0}>
+            <Text class="px-3 py-6 text-center text-xs text-muted-foreground">
+              {t("palette.empty")}
+            </Text>
+          </If>
+          <Each of={groupedPalette().rows} key={(row: PaletteRow) => row.key}>
+            {(row) => {
+              const isHeader = () => row().kind === "header";
+              return (
+                <>
+                  <If when={isHeader()}>
+                    <Text
+                      testID={`cmd-section-${row().kind === "header" ? (row() as Extract<PaletteRow, { kind: "header" }>).section : ""}`}
+                      class={
+                        row().kind === "header" &&
+                        (row() as Extract<PaletteRow, { kind: "header" }>).isFirst
+                          ? "px-2.5 pt-1 pb-0.5 text-[11px] font-semibold text-muted-foreground"
+                          : "px-2.5 pt-2.5 pb-0.5 text-[11px] font-semibold text-muted-foreground"
+                      }
+                    >
+                      {row().kind === "header"
+                        ? (row() as Extract<PaletteRow, { kind: "header" }>).section
+                        : ""}
+                    </Text>
+                  </If>
+                  <If when={!isHeader()}>
+                    {() => {
+                      const entry = () => row() as Extract<PaletteRow, { kind: "item" }>;
+                      const highlighted = () =>
+                        clampSelection(selectedIndex(), groupedPalette().orderedItems.length) ===
+                        entry().flatIndex;
+                      return (
+                        <Button
+                          testID={`cmd-item-${entry().item.id}`}
+                          selected={highlighted()}
+                          onLayout={({ bounds }) => {
+                            rowBounds.set(entry().flatIndex, {
+                              y: bounds.origin.y,
+                              height: bounds.size.height,
+                            });
+                          }}
+                          onPress={() => execute(entry().item)}
+                          class={
+                            highlighted()
+                              ? "flex-row items-center justify-between gap-2.5 rounded-lg bg-accent px-2.5 py-2 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                              : "flex-row items-center justify-between gap-2.5 rounded-lg bg-transparent px-2.5 py-2 hover:bg-accent/70 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                          }
+                        >
+                          <View class="flex-1 min-w-0 flex-row items-center gap-2.5">
+                            <AppIcon
+                              name={entry().item.icon}
+                              size={13}
+                              class={highlighted() ? "tint-foreground" : "tint-muted-foreground"}
+                            />
+                            <View class="flex-1 min-w-0 flex-row items-center gap-2">
+                              <Text class="min-w-0 line-clamp-1 text-xs font-medium text-popover-foreground">
+                                {entry().item.label}
+                              </Text>
+                              {entry().item.subtitle ? (
+                                <Text class="shrink-0 line-clamp-1 text-[11px] text-muted-foreground">
+                                  {entry().item.subtitle}
+                                </Text>
+                              ) : null}
+                            </View>
+                          </View>
+                          {entry().item.shortcut ? (
+                            <Text class={KBD_PILL_CLASS}>
+                              {formatShortcut(entry().item.shortcut) ?? entry().item.shortcut}
+                            </Text>
+                          ) : highlighted() ? (
+                            <AppIcon name="corner-down-left" size={11} class="tint-muted-foreground" />
+                          ) : null}
+                        </Button>
+                      );
+                    }}
+                  </If>
+                </>
+              );
+            }}
+          </Each>
         </Scroll>
+
+        {/* Subtle Keyboard Legend Footer */}
+        <View class="flex-row items-center justify-between border-t border-border/70 bg-muted/40 px-4 py-1.5">
+          <Text class="text-[11px] text-muted-foreground">{t("palette.navHint")}</Text>
+          <Text class="text-[11px] font-medium text-muted-foreground">{t("palette.title")}</Text>
+        </View>
       </View>
     </Dialog>
   );

@@ -153,7 +153,9 @@
     "openCommandPalette": "Ouvrir la palette de commandes",
     "toggleSidebar": "Afficher/masquer la barre latérale",
     "collapseSidebar": "Réduire la barre latérale",
-    "expandSidebar": "Développer la barre latérale"
+    "expandSidebar": "Développer la barre latérale",
+    "openIde": "Ouvrir dans l'IDE",
+    "openTerminal": "Ouvrir le terminal"
   },
   "statusbar": {
     "daemonStatusA11y": "État de connexion du démon",
@@ -193,7 +195,8 @@
       "appearance": "Apparence",
       "language": "Langue",
       "daemon": "Démon",
-      "sessions": "Sessions"
+      "sessions": "Sessions",
+      "mode": "Mode"
     },
     "items": {
       "navChat": "Aller à la discussion",
@@ -220,8 +223,14 @@
       "langEs": "Langue : Español",
       "daemonRefresh": "Actualiser l'état du démon",
       "switchSession": "Passer à la session %{id} (%{status})",
-      "toggleSwarmPanel": "Afficher/masquer le panneau latéral Swarm"
-    }
+      "toggleSwarmPanel": "Afficher/masquer le panneau latéral Swarm",
+      "modeAsk": "Mode d'autorisation : Demander (ask)",
+      "modeAuto": "Mode d'autorisation : Auto (auto)",
+      "modePlan": "Mode d'autorisation : Plan (plan)",
+      "wsCursor": "Ouvrir l'espace actif dans Cursor",
+      "wsZed": "Ouvrir l'espace actif dans Zed"
+    },
+    "navHint": "↑↓ Naviguer · Entrée Exécuter · Échap Fermer"
   },
   "sidebar": {
     "daemon": {
@@ -231,19 +240,18 @@
       "offline": "Démon hors ligne",
       "disconnect": "Déconnecter",
       "disconnectA11y": "Déconnecter du démon",
-      "meta": "PID %{pid} · %{count} session(s) active(s)",
       "restartIncompatible": "Redémarrer le démon incompatible",
       "connect": "Connecter",
       "mockSandbox": "Bac à sable factice",
       "pythonSandbox": "Bac à sable Python"
     },
     "workbench": {
-      "heading": "OUTILS",
       "approvalsLabel": "Approbations (%{count})"
     },
     "search": {
       "placeholder": "Filtrer sessions et espaces...",
-      "ariaLabel": "Filtrer les sessions et l'historique"
+      "ariaLabel": "Filtrer les sessions et l'historique",
+      "clearA11y": "Effacer le filtre"
     },
     "sessions": {
       "heading": "SESSIONS",
@@ -252,7 +260,8 @@
       "empty": "Aucune session active.",
       "noMatch": "Aucune session correspondante.",
       "closeA11y": "Fermer la session %{label}",
-      "meta": "%{ws}%{wt} · %{status} · %{mode}"
+      "meta": "%{ws}%{wt} · %{status} · %{mode}",
+      "newThread": "Nouvelle session"
     },
     "workspaces": {
       "heading": "ESPACES DE TRAVAIL",
@@ -370,8 +379,6 @@
     "addImageBtn": "Image",
     "pathBtn": "Chemin",
     "pathToggleA11y": "Afficher/masquer la saisie manuelle du chemin d'image",
-    "hintBusy": "Tour actif · Entrée met une orientation en file sans annuler.",
-    "hintIdle": "Entrée pour envoyer · Maj+Entrée pour nouvelle ligne · /btw question annexe",
     "sendStarting": "Démarrage…",
     "sendSteer": "Orienter",
     "send": "Envoyer",
@@ -440,7 +447,31 @@
       "kindCode": "Code",
       "kindTools": "%{count} outils",
       "kindNotice": "Note"
-    }
+    },
+    "modeLabel": "Mode",
+    "modePickerA11y": "Choisir le mode d'autorisation",
+    "modelPickerA11y": "Choisir le modèle",
+    "thinkPickerA11y": "Choisir le niveau de réflexion",
+    "configureModels": "Configurer les modèles…",
+    "modeCycleHint": "Maj+Tab pour changer de mode",
+    "modeAskDesc": "Confirmer chaque modification et commande",
+    "modeAutoDesc": "Évaluer automatiquement les écritures et commandes ; demander en cas de doute",
+    "modePlanDesc": "Analyser et rédiger un plan avant d'éditer",
+    "modeAlwaysDesc": "Exécuter sans confirmation (dépôts approuvés)",
+    "dropFilesHint": "Déposez des images à joindre ou des fichiers à mentionner avec @",
+    "diffShortcutA11y": "Examiner les modifications",
+    "starterExploreTitle": "Explorer le code",
+    "starterReviewTitle": "Examiner les diffs",
+    "starterPlanTitle": "Planifier une tâche",
+    "starterPlanPrompt": "Aide-moi à planifier l'architecture et les étapes avant d'éditer le code",
+    "starterBtwTitle": "Question rapide",
+    "connectToStart": "Connecter le démon",
+    "approvalPlanBadge": "Plan prêt",
+    "approvalTrustBadge": "Confiance projet",
+    "approvalToolBadge": "Autorisation requise",
+    "pasteImageTooLarge": "Image collée trop volumineuse : %{name}",
+    "newlineHint": "Entrée pour envoyer · Maj+Entrée pour nouvelle ligne",
+    "pasteUnsupportedImage": "Format d'image non pris en charge : %{name} (PNG, JPEG, GIF ou WebP uniquement)."
   },
   "context": {
     "title": "Contexte",
@@ -579,7 +610,15 @@
     "trustRequiredBody": "L'espace sans confiance est bloqué avant le lancement de tout sous-processus git. Vérifiez le dépôt avant d'accorder votre confiance.",
     "grantTrustBtn": "Faire confiance au projet et déverrouiller Git",
     "cleanTitle": "✓ L'arbre de travail est propre pour la portée sélectionnée.",
-    "cleanBody": "Basculez entre Non indexé et Indexé ci-dessus ou actualisez après édition."
+    "cleanBody": "Basculez entre Non indexé et Indexé ci-dessus ou actualisez après édition.",
+    "filesHeading": "Fichiers modifiés (%{count})",
+    "groupStaged": "Indexés (%{count})",
+    "groupModified": "Modifiés (%{count})",
+    "groupUntracked": "Non suivis (%{count})",
+    "scopeUnstagedShort": "Non indexés",
+    "scopeStagedShort": "Indexés",
+    "layoutSplitShort": "Côte à côte",
+    "layoutUnifiedShort": "Unifié"
   },
   "approvals": {
     "header": "Centre d'approbations HITL — en attente=%{pending} | résolues=%{resolved}",

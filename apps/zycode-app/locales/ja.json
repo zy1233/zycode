@@ -153,7 +153,9 @@
     "openCommandPalette": "コマンドパレットを開く",
     "toggleSidebar": "サイドバーを切り替え",
     "collapseSidebar": "サイドバーを折りたたむ",
-    "expandSidebar": "サイドバーを展開"
+    "expandSidebar": "サイドバーを展開",
+    "openIde": "IDE で開く",
+    "openTerminal": "ターミナルを開く"
   },
   "statusbar": {
     "daemonStatusA11y": "デーモン接続状態",
@@ -193,7 +195,8 @@
       "appearance": "外観",
       "language": "言語",
       "daemon": "デーモン",
-      "sessions": "セッション"
+      "sessions": "セッション",
+      "mode": "モード"
     },
     "items": {
       "navChat": "エージェントチャットへ移動",
@@ -220,8 +223,14 @@
       "langEs": "言語：Español",
       "daemonRefresh": "デーモンの状態を更新",
       "switchSession": "セッション %{id} に切り替え（%{status}）",
-      "toggleSwarmPanel": "ライブ Swarm サイドパネルを切り替え"
-    }
+      "toggleSwarmPanel": "ライブ Swarm サイドパネルを切り替え",
+      "modeAsk": "権限モード：確認 (ask)",
+      "modeAuto": "権限モード：自動 (auto)",
+      "modePlan": "権限モード：計画 (plan)",
+      "wsCursor": "現在のワークスペースを Cursor で開く",
+      "wsZed": "現在のワークスペースを Zed で開く"
+    },
+    "navHint": "↑↓ 移動 · Enter 実行 · Esc 閉じる"
   },
   "sidebar": {
     "daemon": {
@@ -231,19 +240,18 @@
       "offline": "デーモン未接続",
       "disconnect": "切断",
       "disconnectA11y": "デーモンから切断",
-      "meta": "PID %{pid} · %{count} アクティブセッション",
       "restartIncompatible": "非互換デーモンを再起動",
       "connect": "接続",
       "mockSandbox": "モックサンドボックス",
       "pythonSandbox": "Python サンドボックス"
     },
     "workbench": {
-      "heading": "ワークベンチ",
       "approvalsLabel": "承認（%{count}）"
     },
     "search": {
       "placeholder": "セッションとワークスペースを絞り込み...",
-      "ariaLabel": "セッションと履歴を絞り込み"
+      "ariaLabel": "セッションと履歴を絞り込み",
+      "clearA11y": "フィルターをクリア"
     },
     "sessions": {
       "heading": "セッション",
@@ -252,7 +260,8 @@
       "empty": "アクティブなセッションはありません。",
       "noMatch": "一致するセッションはありません。",
       "closeA11y": "セッション %{label} を閉じる",
-      "meta": "%{ws}%{wt} · %{status} · %{mode}"
+      "meta": "%{ws}%{wt} · %{status} · %{mode}",
+      "newThread": "新しいセッション"
     },
     "workspaces": {
       "heading": "ワークスペース",
@@ -370,8 +379,6 @@
     "addImageBtn": "画像",
     "pathBtn": "パス",
     "pathToggleA11y": "画像パス手入力を切り替え",
-    "hintBusy": "ターン実行中 · Enter でキャンセルせずステアリングをキューに追加します。",
-    "hintIdle": "Enter で送信 · Shift+Enter で改行 · /btw でサイド質問",
     "sendStarting": "起動中…",
     "sendSteer": "誘導",
     "send": "送信",
@@ -440,7 +447,31 @@
       "kindCode": "コード",
       "kindTools": "%{count} ツール",
       "kindNotice": "通知"
-    }
+    },
+    "modeLabel": "モード",
+    "modePickerA11y": "権限モードを選択",
+    "modelPickerA11y": "モデルを選択",
+    "thinkPickerA11y": "思考レベルを選択",
+    "configureModels": "モデルを設定…",
+    "modeCycleHint": "Shift+Tab でモードを切替",
+    "modeAskDesc": "編集やコマンド実行前に毎回確認",
+    "modeAutoDesc": "ファイル書き込みとコマンド実行を自動判定し、判断に迷う場合は確認",
+    "modePlanDesc": "編集前に調査して計画を作成",
+    "modeAlwaysDesc": "確認なしでツールを実行（信頼済みリポジトリのみ）",
+    "dropFilesHint": "ドロップして画像を添付、または @ でファイルを参照",
+    "diffShortcutA11y": "ワークスペースの変更を確認",
+    "starterExploreTitle": "コードベースを探索",
+    "starterReviewTitle": "変更をレビュー",
+    "starterPlanTitle": "機能を計画",
+    "starterPlanPrompt": "コードを編集する前に構成と手順を計画してください",
+    "starterBtwTitle": "サイド質問",
+    "connectToStart": "デーモンに接続",
+    "approvalPlanBadge": "計画レビュー",
+    "approvalTrustBadge": "プロジェクト信頼",
+    "approvalToolBadge": "権限の確認",
+    "pasteImageTooLarge": "貼り付けた画像が大きすぎます：%{name}",
+    "newlineHint": "Enter で送信 · Shift+Enter で改行",
+    "pasteUnsupportedImage": "未対応の画像形式です: %{name}（PNG / JPEG / GIF / WebP のみ）。"
   },
   "context": {
     "title": "コンテキスト",
@@ -579,7 +610,15 @@
     "trustRequiredBody": "未信頼のワークスペースは git サブプロセスの起動前にブロックされています。信頼を付与する前にリポジトリを確認してください。",
     "grantTrustBtn": "プロジェクトを信頼して Git を解除",
     "cleanTitle": "✓ 選択した範囲の作業ツリーに未コミット差分はありません。",
-    "cleanBody": "上で「未ステージ」と「ステージ済み」を切り替えるか、ファイル編集後に更新してください。"
+    "cleanBody": "上で「未ステージ」と「ステージ済み」を切り替えるか、ファイル編集後に更新してください。",
+    "filesHeading": "変更ファイル（%{count}）",
+    "groupStaged": "ステージ済み（%{count}）",
+    "groupModified": "変更済み（%{count}）",
+    "groupUntracked": "未追跡（%{count}）",
+    "scopeUnstagedShort": "未ステージ",
+    "scopeStagedShort": "ステージ済み",
+    "layoutSplitShort": "分割",
+    "layoutUnifiedShort": "統合"
   },
   "approvals": {
     "header": "HITL 承認センター — 承認待ち=%{pending} | 解決済み=%{resolved}",

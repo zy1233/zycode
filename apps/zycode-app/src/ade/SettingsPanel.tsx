@@ -473,7 +473,7 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
     <Scroll class="flex-1 bg-background" contentClass="p-5 gap-4">
       <View class="w-full max-w-3xl self-center gap-4 min-w-0">
         {/* Category Switcher (defaults to All so every control is immediately accessible) */}
-        <View class="flex-row flex-wrap items-center gap-1.5 rounded-xl border border-border bg-card p-2">
+        <View class="flex-row flex-wrap items-center gap-1 rounded-xl bg-muted/80 p-1">
           {CATEGORY_IDS.map((c) => {
             const active = () => activeCat() === c.id;
             return (
@@ -483,20 +483,20 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                 onPress={() => activeCat.set(c.id)}
                 class={
                   active()
-                    ? "min-h-7 flex-row items-center justify-center gap-1.5 rounded-lg bg-primary px-3 py-1"
-                    : "min-h-7 flex-row items-center justify-center gap-1.5 rounded-lg border border-border bg-background px-3 py-1 hover:bg-accent"
+                    ? "min-h-7 flex-row items-center justify-center gap-1.5 rounded-lg bg-card px-3 py-1 shadow-sm focus-visible:ring-2 focus-visible:ring-ring"
+                    : "min-h-7 flex-row items-center justify-center gap-1.5 rounded-lg bg-transparent px-3 py-1 hover:bg-card/60 focus-visible:ring-2 focus-visible:ring-ring"
                 }
               >
                 <AppIcon
                   name={c.icon}
                   size={12}
-                  class={active() ? "tint-primary-foreground" : "tint-foreground"}
+                  class={active() ? "tint-primary" : "tint-muted-foreground"}
                 />
                 <Text
                   class={
                     active()
-                      ? "text-xs font-medium text-primary-foreground"
-                      : "text-xs text-foreground"
+                      ? "text-xs font-semibold text-foreground"
+                      : "text-xs font-medium text-muted-foreground"
                   }
                 >
                   {t(c.key)}
