@@ -232,7 +232,7 @@ export const en: Messages = {
     mobile: {
       name: 'zycode Mobile',
       badge: 'Planned',
-      body: 'Phase 4 plans a mobile app from the same `longbridge/nsh` project: Android first, then iOS. It connects to your daemon directly on your own network. A remote relay is still a proposal.',
+      body: 'Phase 4 plans a mobile app from the same `longbridge/nsh` project: Android first, then iOS. It connects to your daemon directly on your own network. A remote relay is not released yet.',
       points: [
         'The plan proposes cross-device approval so you can approve or reject tool calls from your phone.',
         'The plan proposes following a running session remotely through the daemon.',

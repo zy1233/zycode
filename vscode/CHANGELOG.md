@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.36.0 (unreleased)
+## 1.36.0 (2026-12-30)
 
 Stable release. It follows 1.34.0 and bundles agent 1.12.0, `zycode-daemon` 1.12.0 and `pi-rust` 1.12.0 (1.34.0 had 1.11.0 of all three). The workflow pins the agent of the release `v1.12.0` when it packages (`docs/RELEASING.md`, step 4). A user of 1.34.0 gets it as an update.
 

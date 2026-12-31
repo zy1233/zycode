@@ -6,6 +6,7 @@ import { Button } from "nsh/base";
 import { ThemedTextView as TextView } from "./ThemedTextView";
 import { currentLocaleTag, t } from "./i18n";
 import { AppIcon } from "./icons";
+import { QrCode } from "./QrCode";
 import type { RemoteAccess, RemoteNotice } from "./remoteAccess";
 import type { RemoteDevice } from "./types";
 
@@ -55,16 +56,22 @@ export function RemoteAccessCard(props: {
     return () => clearInterval(timer);
   });
 
-  const state = () => {
+  /** The addresses that work: the port of this computer, and the relay. */
+  const ways = () => [remote.shown()?.listen, remote.shown()?.relay].filter((way) => !!way);
+  const states = () => {
     const shown = remote.shown();
-    if (!props.connected() || !shown) return t("settings.daemon.disconnected");
-    if (shown.listen) return t("settings.remote.on", { address: shown.listen });
-    if (shown.problem) return t("settings.remote.problem", { reason: shown.problem });
-    return t("settings.remote.off");
+    if (!props.connected() || !shown) return [t("settings.daemon.disconnected")];
+    const { problem, relay_problem } = shown;
+    const lines = [];
+    if (ways().length > 0) lines.push(t("settings.remote.on", { address: ways().join(", ") }));
+    if (problem) lines.push(t("settings.remote.problem", { reason: problem }));
+    if (relay_problem) lines.push(t("settings.remote.relayProblem", { reason: relay_problem }));
+    return lines.length > 0 ? lines : [t("settings.remote.off")];
   };
   const isOff = () => {
     const shown = remote.shown();
-    return props.connected() && shown !== null && !shown.listen && !shown.problem;
+    if (!props.connected() || !shown) return false;
+    return ways().length === 0 && !shown.problem && !shown.relay_problem;
   };
   const devices = () => (props.connected() ? (remote.shown()?.devices ?? []) : []);
   const link = () => (props.connected() ? remote.link() : null);
@@ -81,7 +88,7 @@ export function RemoteAccessCard(props: {
         <Text class="text-xs text-muted-foreground">{t("settings.remote.description")}</Text>
       </View>
       <Text testID="settings-remote-state" class="text-xs text-foreground">
-        {state()}
+        {states().join("\n")}
       </Text>
       {isOff() ? (
         <TextView
@@ -97,7 +104,14 @@ export function RemoteAccessCard(props: {
         </Text>
       ) : null}
       {link() ? (
-        <View class="gap-1.5 rounded-lg border border-border bg-background p-3">
+        <View class="items-start gap-1.5 rounded-lg border border-border bg-background p-3">
+          {link()!.qr ? (
+            <QrCode
+              testID="settings-remote-qr"
+              rows={link()!.qr!}
+              label={t("settings.remote.qrLabel")}
+            />
+          ) : null}
           <Text testID="settings-remote-link" class="font-mono text-xs text-foreground">
             {link()!.link}
           </Text>
@@ -148,7 +162,7 @@ export function RemoteAccessCard(props: {
       ) : null}
       <Button
         testID="settings-remote-pair-btn"
-        disabled={!props.connected() || !remote.shown()?.listen}
+        disabled={!props.connected() || ways().length === 0}
         onPress={() => {
           copied.set(false);
           void remote.pair();

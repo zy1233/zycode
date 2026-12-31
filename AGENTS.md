@@ -39,6 +39,8 @@ AgentMessage[] → transform_context() → convert_to_llm() → LangChain BaseMe
 | `packages/pi-chat-gateway/` | Use the agent from Feishu, Slack or WeCom (alpha) | — |
 | `packaging/agent/` | One-folder agent programs and their smoke test | — |
 | `crates/zycode-{core,llm,tools,harness,acp,safety,mcp,web}` | `pi-rust`: the Rust port of the agent (plan `docs/specs/2026-12-03-pi-rust-v1-plan.md`) | `pi-python` |
+| `relay/` | Relay for paired devices: a Cloudflare Worker (TypeScript) that passes encrypted bytes on; its other side is `crates/zycode-remote/src/relay/` | — |
+| `apps/zycode-mobile/` | Android app for a trial (NSH: TSX and `ext/zycode-mobile-nshm`); its logic and tests are `crates/zycode-client/src/phone/` | — |
 | `tui/` | Rust TUI `zypi` | — |
 | `vscode/` | VS Code extension `zycode.zycode` (an ACP client) | — |
 | `web/` | Product site `zycode.dev` (Astro) | — |
@@ -62,11 +64,12 @@ ACP items beyond standard ACP: `docs/specs/2026-11-05-acp-extension-registry.md`
 ## Commands
 
 - Install: the `pip install -e ...` line of the `test` job in `.github/workflows/ci.yml`, into `.venv` (`uv pip install --python .venv ...` works).
-- Test: `.venv/bin/python -m pytest` (Windows: `.venv\Scripts\python.exe`). Live-API tests: `-m real_llm`. A plain run also runs Ruff and mypy (`test_repo_policy.py`) and takes about 7 minutes. While you work, run the test files of the area you change. Run the full suite before you push.
+- Test: `.venv/bin/python -m pytest` (Windows: `.venv\Scripts\python.exe`). Live-API tests: `-m real_llm` (the Python agent) and `scripts/pi_rust_real_check.py` (`pi-rust`, the default engine of `zypi` and the desktop app). A plain run also runs Ruff and mypy (`test_repo_policy.py`) and takes about 7 minutes. While you work, run the test files of the area you change. Run the full suite before you push.
 - Claude Code hooks (`.claude/settings.json`, `scripts/claude_hooks.py`): an edit of a contract test asks the user first. Before the agent stops, Ruff runs on the changed Python files and pytest on the changed test files. The hooks do not see shell edits; CI still decides.
 - Lint: `ruff check .`, `ruff format --check .`, `mypy`. `git config core.hooksPath .githooks` runs Ruff before a push.
 - Rust TUI (`tui/`): `python scripts/tui_baseline.py test`. Do not run its test binaries or `zypi` by hand while `ZYCODE_HOME`/`PI_HOME` is set: they write to the real home.
-- `vscode/`, `web/`: `npm run check` in that folder.
+- `apps/zycode-mobile/`: `nsh check` and `nsh test` with that folder; see its README.
+- `vscode/`, `web/`: `npm run check` in that folder. `relay/`: `npm run check` and `npm test`.
 
 ## Tests
 

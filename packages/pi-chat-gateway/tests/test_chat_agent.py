@@ -22,11 +22,12 @@ from gateway_support import (
     T,
     finished_turn,
     make_config,
+    mock_agent_command,
     notices_text,
     running_gateway,
+    tool_agent_command,
 )
 
-from conftest import mock_agent_command, tool_agent_command
 from pi_chat_gateway.backend import AgentProcess
 from pi_chat_gateway.identity import Pairing
 from pi_chat_gateway.platforms.base import InboundMessage

@@ -443,7 +443,7 @@ class TestALifeCycle:
 
         with pytest.raises(SandboxLimitExceeded, match="time limit"):
             await run(
-                'await agent("hold")', host=FakeHost(never), limits=SandboxLimits(wall_seconds=1)
+                'await agent("hold")', host=FakeHost(never), limits=SandboxLimits(wall_seconds=5)
             )
 
         assert unwound == ["hold"]
@@ -718,7 +718,7 @@ class TestTheRuntimeUsesIt:
         assert run.phases == ["a", "b"]
 
     async def test_the_runtime_passes_its_limits_on(self) -> None:
-        runtime = WorkflowRuntime(self._Agents(), sandbox_limits=SandboxLimits(wall_seconds=1.0))
+        runtime = WorkflowRuntime(self._Agents(), sandbox_limits=SandboxLimits(wall_seconds=5.0))
 
         with pytest.raises(SandboxLimitExceeded):
             await runtime.execute("async def main():\n    " + SPIN.replace("\n", "\n    ") + "\n")

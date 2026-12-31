@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **A first Android app, for a trial (Phase 4, step M4.4; not released)**: `apps/zycode-mobile` pairs with your computer, lists its sessions, shows a session while the agent writes, sends messages, stops a turn and answers approvals. It connects as `zypi attach --remote` does, directly or through the relay, and connects again when you come back to it. The private key of the phone is encrypted with a key of the Android Keystore. **Each answer to an approval needs the screen lock of the phone**; a phone without a screen lock cannot answer. No store and no release has the app: [`apps/zycode-mobile/README.md`](apps/zycode-mobile/README.md) has the steps to build it. **Tests:** `crates/zycode-client/tests/phone.rs` (the core of the app with a real daemon) and `apps/zycode-mobile/Phone.test.tsx` (the pages); also by hand in an emulator with Android 11 and a mock model. **Not verified:** a real phone, so also not its camera, its fingerprint reader, a Chinese input method and how smooth a long answer is. There was no independent security audit.
+- **The pairing link as a QR code**: `zycode daemon pair` and the card **Remote Access** of the desktop app show it below the link, for the camera of a phone. The code is the same secret as the link. The daemon makes it (`qr` in the answer of `zycode/remote/pair_start`, protocol 0.2.6); a program that does not know the field goes on as before. **Not verified:** the Windows console, and a real camera.
+- **A relay for paired devices, in your own Cloudflare account (Phase 4, step M4.3; off by default)**: with `relay = "wss://<host>"` in `[daemon.remote]`, a paired device can reach the computer from any network, and the computer opens no port. `listen` can stay beside it or go away. Both sides connect to the relay, a Cloudflare Worker in the new folder `relay/`, and it passes the encrypted channel on. It cannot read a session, and it stores nothing; it sees the addresses, the times and the sizes. A device tries the address of the computer first, and the relay when that does not work or takes more than a second; after each lost connection it chooses again. The pairing link carries both ways. `zycode daemon devices` and the card **Remote Access** of the desktop app show the state of the relay. **Who may use a relay:** only the computers that its owner put into `ROOMS`; the list is empty at first. Small parts of an answer go out together, at most 20 messages each second: with 60 parts each second, the relay gets about 1,170 messages each minute, and about 3,600 without this. The project runs no public relay; the steps to deploy one are in [`relay/README.md`](relay/README.md). Design (in Chinese): [`docs/specs/2026-12-22-phase4-remote-protocol-design.md`](docs/specs/2026-12-22-phase4-remote-protocol-design.md) §12. **Tests:** `crates/zycode-daemon/tests/relay.rs` (one list of cases for the relay of the tests and for the real Worker), `relay/test/relay.test.ts`, `remote_device.rs`, `remote_relay.rs`, `remote_overflow.rs`, and `remote_probe.py --relay` (the real `zypi`, daemon and agents through the Worker on one Linux computer). **Not verified:** the relay at Cloudflare and the steps to deploy it (it ran only in the Workers runtime on Linux), a TLS connection to it, two real computers, Windows and macOS. There was no independent security audit.
+
 ### Changed
 
 - **Swarm concurrency limit is configurable and the default per-run time limit is now 30 minutes (both engines)**: `[swarm] max_workers` in `agent.toml` raises or lowers the worker cap (1 to 32; default 6) and adjusts both `[swarm] workers` validation and the `swarm` tool schema. When `max_workers` is above 12, the initial task limit (`max(12, max_workers)`) and board task limit (`max(20, max_plan_tasks + 8)`) grow with it, and the X14 progress card (`PROGRESS_MAX_TASKS`) now holds up to 40 tasks so large boards stay complete during a run. The default `[swarm] timeout_seconds` for one worker or verifier run increased from 900 to 1800 seconds. **Tests:** `test_swarm_config.py`, `test_swarm.py`, `crates/zycode-acp/src/config.rs`, `crates/zycode-acp/tests/multi_agent.rs`. **Not verified:** a live run with a real model at > 6 workers.
@@ -41,13 +47,13 @@ This is a minor release. The close button of the desktop app now hides the windo
 
 ### Not verified
 
-- **The tray, the notifications, the minimized window and the new order of the chat** on a real desktop (Windows, macOS, Linux).
+- **The notifications and the minimized window** on a real desktop. Closing to the tray, the new order of the chat and the update from 1.11.0 to 1.12.0 work on one desktop (checked after the release; the system was not recorded).
 - **The time limit of shell commands** with a real model, and on macOS and Windows.
 - **The second try after an empty answer** with a real provider.
 - **The thinking on OpenRouter** with another model, and in `pi-python` with a real model.
-- **Still open from 1.11.0:** remote access between two real computers, and the update of the desktop app from one release to the next.
+- **Still open from 1.11.0:** remote access between two real computers.
 
-The VS Code extension 1.34.0 bundles agent 1.11.0. The extension 1.36.0 bundles agent 1.12.0; it is published after this release, when the agent archives exist (`docs/RELEASING.md`, step 4).
+The VS Code extension 1.34.0 bundles agent 1.11.0. The extension 1.36.0 bundles agent 1.12.0; it was published after this release, on the same day.
 
 The sections below have the technical details of each change.
 

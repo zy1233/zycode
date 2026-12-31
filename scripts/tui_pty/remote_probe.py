@@ -1,7 +1,7 @@
 """``zypi attach --remote`` with real programs and a network that goes away (Phase 4, step C3).
 
     remote_probe.py --zypi PATH --daemon PATH --pi-rust PATH [--python PATH]
-                    [--engine rust|python] [--show]
+                    [--engine rust|python] [--relay ws://127.0.0.1:PORT] [--show]
 
 Two throw-away homes on this computer take the part of two computers: the "desk", with a real
 ``zycode-daemon`` that takes devices and starts a real agent (mock model), and the "laptop", with
@@ -21,6 +21,9 @@ Two throw-away homes on this computer take the part of two computers: the "desk"
   says so, the user answers meanwhile, and when the wire is back zypi connects again and the call
   runs one time.
 
+With ``--relay``, the desk opens no port, and both sides connect to that relay (step M4.3): start
+one with ``npm run dev`` in ``relay/``. The wire is then the one between the laptop and the relay.
+
 The wire is a small TCP forwarder in this script. It uses ``any_term.py``, as ``attach_probe.py``
 does. The exit status is the number of failed checks (0: all passed). What it does not show: two
 real computers, and a real network.
@@ -36,6 +39,7 @@ import socket
 import subprocess
 import threading
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import portable_smoke as smoke
 import psutil
@@ -137,14 +141,15 @@ def says(term: AnyTerm, part: str, timeout: float = 20) -> bool:
 
 
 def probe(engine: str, args: argparse.Namespace) -> smoke.Result:
-    result = smoke.Result(f"attach --remote, {engine} engine")
+    through = ", through a relay" if args.relay else ""
+    result = smoke.Result(f"attach --remote, {engine} engine{through}")
     desk, laptop = env.scratch("pi-desk-"), env.scratch("pi-laptop-")
     folder = desk / "work"
     target = folder / "probe.txt"
     (laptop / "work" / "only-on-the-laptop.txt").write_text("", encoding="utf-8")
-    port = free_port()
-    config = f'[daemon.remote]\nlisten = "127.0.0.1:{port}"\n'
-    (desk / "home" / "agent.toml").write_text(config, encoding="utf-8")
+    port = (urlsplit(args.relay).port if args.relay else None) or free_port()
+    way = f'relay = "{args.relay}"' if args.relay else f'listen = "127.0.0.1:{port}"'
+    (desk / "home" / "agent.toml").write_text(f"[daemon.remote]\n{way}\n", encoding="utf-8")
     values = smoke.run_env(
         desk,
         "in-process",
@@ -178,6 +183,13 @@ def probe(engine: str, args: argparse.Namespace) -> smoke.Result:
         ready = until(lambda: (desk / "home" / "daemon" / "daemon.json").exists(), [], 20)
         if not result.check("the daemon of the desk starts", ready):
             return result
+        if args.relay:
+
+            def at_the_relay() -> bool:
+                return "relay" in ask_daemon(desk / "home", "zycode/remote/devices")
+
+            if not result.check("the desk is at the relay", until(at_the_relay, [], 20)):
+                return result
         link = ask_daemon(desk / "home", "zycode/remote/pair_start")["link"]
         lost = zypi("--pair", link, "--cwd", str(desk / "missing"))
         # On the screen for some milliseconds only: then zypi opens its full-screen view.
@@ -244,7 +256,13 @@ def probe(engine: str, args: argparse.Namespace) -> smoke.Result:
         code = leave(back)
         result.check("/exit ends it with status 0", code == 0, f"status={code}")
 
-        computers["computers"][0]["addresses"] = [wire.address]
+        if args.relay:
+            result.check(
+                "the laptop knows the relay only", not computers["computers"][0]["addresses"]
+            )
+            computers["computers"][0]["relay"]["url"] = f"ws://{wire.address}"
+        else:
+            computers["computers"][0]["addresses"] = [wire.address]
         saved.write_text(json.dumps(computers), encoding="utf-8")
         second = zypi("--remote", name, "--cwd", str(folder))
         if not result.check("a second session starts", second.wait_for(smoke.WELCOME, 60)):
@@ -296,6 +314,7 @@ def main() -> int:
     parser.add_argument("--pi-rust", required=True, help="the pi-rust program")
     parser.add_argument("--python", help="a Python with pi_agent_cli (default: $PI_PYTHON)")
     parser.add_argument("--engine", choices=ENGINES, help="only this engine")
+    parser.add_argument("--relay", help="go through the relay at this address on this computer")
     parser.add_argument("--show", action="store_true", help="print the screens at the end")
     args = parser.parse_args()
     args.zypi = smoke.find_zypi(args.zypi)

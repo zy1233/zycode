@@ -11,11 +11,14 @@
 //! - [`pair`]: a new device, with the secret of a [`PairingLink`] (`Noise_XKpsk3`).
 //! - [`connect`]: a device that is paired (`Noise_XK`).
 //! - [`accept`]: the daemon's side of both.
+//!
+//! [`relay`] is another way to carry the same bytes, for a device that cannot reach the computer.
 
 mod handshake;
 mod keys;
 mod link;
 mod name;
+pub mod relay;
 mod stream;
 
 pub use handshake::{

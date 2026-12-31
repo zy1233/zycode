@@ -13,6 +13,7 @@ export interface RemoteHarnessParams {
   /** How long a pairing link lives. */
   linkMs?: number;
   pairError?: string;
+  qr?: string[];
 }
 
 function Harness() {
@@ -29,6 +30,7 @@ function Harness() {
       if (params.pairError) throw new Error(params.pairError);
       return {
         link: "zycode://pair?v=1&harness",
+        qr: params.qr,
         expires_at_ms: Date.now() + (params.linkMs ?? 300_000),
       };
     },

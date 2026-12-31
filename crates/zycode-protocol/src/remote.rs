@@ -12,9 +12,14 @@ pub struct PairStartResponse {
     /// `zycode://pair?...`, for a QR code or to paste. It lets one device pair, once.
     pub link: String,
     pub expires_at_ms: u64,
+    /// The link as a QR code, so that no client needs a library for it: one text for each row, `1`
+    /// for a dark square and `0` for a light one. The empty border that a camera needs (4 squares)
+    /// is not in it. It is as secret as the link. Empty: an older daemon, or a link too long.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub qr: Vec<String>,
 }
 
-/// Without the link: it is a secret, and a log must not hold it.
+/// Without the link and its QR code: they are a secret, and a log must not hold them.
 impl std::fmt::Debug for PairStartResponse {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("PairStartResponse")
@@ -37,7 +42,7 @@ pub struct RemoteDevice {
     pub connected: bool,
 }
 
-/// `zycode/remote/devices` response. Without `listen` and without `problem`, remote access is off.
+/// `zycode/remote/devices` response. With the devices alone, remote access is off.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct RemoteDevicesResponse {
     pub devices: Vec<RemoteDevice>,
@@ -47,6 +52,12 @@ pub struct RemoteDevicesResponse {
     /// Why it takes none, although the configuration asks for it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub problem: Option<String>,
+    /// The relay to which the daemon is connected now (0.2.5): `wss://<host>`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relay: Option<String>,
+    /// Why it is not, although the configuration asks for it (0.2.5).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relay_problem: Option<String>,
 }
 
 /// `zycode/remote/revoke` request.
@@ -93,5 +104,5 @@ pub const REMOTE_OFF_REASON: &str = "remote_off";
 /// access, and the daemon cannot listen: the message says why.
 pub const REMOTE_NOT_LISTENING_REASON: &str = "remote_not_listening";
 /// `data.reason` of an error of `zycode/remote/*` when the daemon cannot use one of its files
-/// (`remote.key`, `devices.json`).
+/// (`remote.key`, `relay.token`, `devices.json`).
 pub const REMOTE_FILE_REASON: &str = "remote_file";

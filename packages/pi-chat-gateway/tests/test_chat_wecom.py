@@ -18,11 +18,10 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from gateway_support import SECRET, T, make_config
+from gateway_support import SECRET, T, make_config, tool_agent_command
 
 pytest.importorskip("aibot")
 
-from conftest import tool_agent_command
 from pi_chat_gateway.config import PlatformConfig
 from pi_chat_gateway.gateway import Gateway
 from pi_chat_gateway.platforms import wecom

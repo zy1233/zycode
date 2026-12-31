@@ -7,6 +7,8 @@ with a real daemon and a real device.
 from __future__ import annotations
 
 import json
+import re
+import sys
 import time
 from pathlib import Path
 from typing import Any
@@ -16,6 +18,8 @@ import pytest
 from pi_agent_cli import daemon_cli
 
 LINK = "zycode://pair?v=1&k=K&s=S&d=100.64.0.10%3A47800&n=desk"
+#: Not a real QR code. An odd number of rows, as each real one has.
+QR = ["110", "010", "101"]
 
 
 def _device(id_: str, name: str, created: int = 1_000, **more: Any) -> dict[str, Any]:
@@ -30,6 +34,7 @@ class FakeDaemon:
         self.shown: dict[str, Any] = {"listen": "100.64.0.10:47800"}
         self.errors: dict[str, dict[str, Any]] = {}
         self.valid_ms = 600_000
+        self.made: dict[str, Any] = {"link": LINK, "qr": QR}
         self.revoked: list[str] = []
         #: Runs before each list of devices after the first one.
         self.on_poll = lambda: None
@@ -51,7 +56,7 @@ class FakeDaemon:
                 self.on_poll()
             return {"result": {"devices": list(self.devices), **self.shown}}
         if method == "zycode/remote/pair_start":
-            return {"result": {"link": LINK, "expires_at_ms": time.time() * 1000 + self.valid_ms}}
+            return {"result": {**self.made, "expires_at_ms": time.time() * 1000 + self.valid_ms}}
         assert method == "zycode/remote/revoke", method
         self.revoked.append(params["id"])
         return {"result": {"revoked": True}}
@@ -112,6 +117,57 @@ def test_pair_ends_when_the_new_device_is_in_the_list(run, daemon: FakeDaemon):
     assert out.splitlines()[-1] == "Paired: My Pixel"
 
 
+def _terminal(monkeypatch: pytest.MonkeyPatch, columns: int, encoding: str = "utf-8") -> None:
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
+    monkeypatch.setattr(type(sys.stdout), "encoding", encoding)
+    monkeypatch.setattr(daemon_cli, "_console_reads_colors", lambda: True)
+    # Not a patch of `shutil`: pytest itself asks it for the width before the patch goes away.
+    monkeypatch.setenv("COLUMNS", str(columns))
+    monkeypatch.setenv("LINES", "24")
+
+
+def _squares(out: str) -> list[str]:
+    """What a camera sees: each colored line has two rows of squares."""
+    halves = {" ": "00", "▄": "01", "▀": "10", "█": "11"}
+    # Black on white, whatever the theme of the terminal is.
+    lines = re.findall(r"^\x1b\[38;5;16;48;5;231m([ ▄▀█]+)\x1b\[0m$", out, re.MULTILINE)
+    return ["".join(halves[c][half] for c in line) for line in lines for half in (0, 1)]
+
+
+def test_pair_shows_the_qr_code_in_a_terminal(run, daemon: FakeDaemon, monkeypatch):
+    """A phone scans it. The standard wants a light border of 4 squares on each side."""
+    _terminal(monkeypatch, columns=11)
+    code, out, _ = run("pair", "--no-wait")
+    assert code == 0
+    assert out.splitlines()[0] == LINK
+    empty = "0" * 11
+    border = [empty] * 4
+    # The last row fills the line of the row before it.
+    assert _squares(out) == [*border, *(f"0000{row}0000" for row in QR), *border, empty]
+
+
+def test_pair_shows_no_qr_code_where_a_camera_cannot_read_it(run, daemon, monkeypatch):
+    _, out, _ = run("pair", "--no-wait")
+    assert "\x1b" not in out, "a file or a pipe gets no colors"
+
+    _terminal(monkeypatch, columns=10)
+    _, out, _ = run("pair", "--no-wait")
+    assert "\x1b" not in out, "the lines would wrap"
+    assert "11 columns" in out
+
+    _terminal(monkeypatch, columns=80, encoding="cp1252")
+    _, out, _ = run("pair", "--no-wait")
+    assert "\x1b" not in out, "this terminal has no block characters"
+
+
+def test_pair_works_with_a_daemon_that_makes_no_qr_code(run, daemon: FakeDaemon, monkeypatch):
+    del daemon.made["qr"]
+    _terminal(monkeypatch, columns=80)
+    code, out, _ = run("pair", "--no-wait")
+    assert (code, out.splitlines()[0]) == (0, LINK)
+    assert "\x1b" not in out
+
+
 def test_pair_sees_a_device_that_pairs_again(run, daemon: FakeDaemon):
     """The daemon keeps its id, so only the time tells."""
     daemon.devices = [_device("a", "phone", 1_000)]
@@ -142,18 +198,27 @@ def test_pair_no_wait_prints_the_link_only_once_and_ends(run, daemon: FakeDaemon
 
 
 @pytest.mark.parametrize(
-    ("shown", "line"),
+    ("shown", "states"),
     [
-        ({"listen": "100.64.0.10:47800"}, "Remote access: on, 100.64.0.10:47800"),
-        ({"problem": "cannot listen"}, "Remote access: not available: cannot listen"),
-        ({}, "Remote access: off"),
+        ({"listen": "100.64.0.10:47800"}, ["on, 100.64.0.10:47800"]),
+        ({"problem": "cannot listen"}, ["not available: cannot listen"]),
+        ({"relay": "wss://relay.example.com"}, ["on, through the relay wss://relay.example.com"]),
+        (
+            {"listen": "100.64.0.10:47800", "relay_problem": "the room R is not allowed"},
+            [
+                "on, 100.64.0.10:47800",
+                "not available through the relay: the room R is not allowed",
+            ],
+        ),
+        ({}, ["off"]),
     ],
 )
-def test_devices_shows_where_the_daemon_listens(run, daemon: FakeDaemon, shown, line):
+def test_devices_shows_each_way_to_the_daemon(run, daemon: FakeDaemon, shown, states):
     daemon.shown = shown
     code, out, _ = run("devices")
     assert code == 0
-    assert out.splitlines() == [line, "  no paired devices"]
+    lines = [f"Remote access: {state}" for state in states]
+    assert out.splitlines() == [*lines, "  no paired devices"]
 
 
 def test_devices_shows_each_device(run, daemon: FakeDaemon):

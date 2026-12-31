@@ -1,0 +1,86 @@
+name: Mobile App (NSH)
+
+# Checks apps/zycode-mobile, the Android app (Phase 4): formatting, clippy, the tests of the native
+# module (ext/zycode-mobile-nshm), the types, and the tests of the pages. They run headless on Linux.
+# The logic of the app is zycode_client::phone, and crates-ci.yml tests it.
+# This workflow does not compile src/android.rs and builds no APK (step E4 of the plan,
+# docs/specs/2026-12-22-phase4-remote-and-mobile-plan.md).
+
+on:
+  pull_request:
+    paths:
+      - "apps/zycode-mobile/**"
+      - "crates/zycode-client/**"
+      - "crates/zycode-protocol/**"
+      - "crates/zycode-remote/**"
+      - ".github/workflows/mobile-app.yml"
+  push:
+    branches: [main]
+    paths:
+      - "apps/zycode-mobile/**"
+      - "crates/zycode-client/**"
+      - "crates/zycode-protocol/**"
+      - "crates/zycode-remote/**"
+      - ".github/workflows/mobile-app.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mobile-app-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # The same version and checksum as in desktop-app.yml.
+  NSH_VERSION: v0.10.1
+  NSH_SHA256_LINUX_X86_64: 2db39dbf996459f477d34d7ab95e730ec4af1902965fd0b6cb9ea34bc1a18ed6
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache cargo registry and target
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/zycode-mobile/ext/zycode-mobile-nshm
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Install the libraries that NSH needs on Linux
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libgtk-4-dev clang pkg-config
+
+      - name: Install SHA-256 verified NSH ${{ env.NSH_VERSION }}
+        run: |
+          set -euo pipefail
+          URL="https://github.com/longbridge/nsh/releases/download/${NSH_VERSION}/nsh-linux-x86_64.tar.gz"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/nsh.tar.gz" "$URL"
+          echo "${NSH_SHA256_LINUX_X86_64}  $RUNNER_TEMP/nsh.tar.gz" | sha256sum --check
+          mkdir "$RUNNER_TEMP/nsh"
+          tar -xzf "$RUNNER_TEMP/nsh.tar.gz" -C "$RUNNER_TEMP/nsh"
+          BIN="$(dirname "$(find "$RUNNER_TEMP/nsh" -path '*/bin/nsh' -type f)")"
+          "$BIN/nsh" --version
+          echo "$BIN" >> "$GITHUB_PATH"
+
+      - name: Check the format and the lints of the native module
+        working-directory: apps/zycode-mobile/ext/zycode-mobile-nshm
+        run: |
+          cargo fmt -- --check
+          cargo clippy --locked --all-targets -- -D warnings
+
+      - name: Check the types
+        run: nsh check apps/zycode-mobile
+
+      # The tests of the native module (cargo test), and those of the pages.
+      - name: Test
+        run: nsh test apps/zycode-mobile

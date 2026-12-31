@@ -232,6 +232,7 @@ async fn an_impostor_gets_no_request_and_no_name() {
         name: "desk".into(),
         key: *Keypair::generate().unwrap().public(),
         addresses: vec![address],
+        relay: None,
     };
     let device = Keypair::generate().unwrap();
     let error = failed(in_time(remote::connect(&computer, &device, "laptop-test")).await);
@@ -261,6 +262,7 @@ async fn a_program_that_is_no_daemon_is_not_the_computer() {
         name: "desk".into(),
         key: *Keypair::generate().unwrap().public(),
         addresses: vec![address],
+        relay: None,
     };
     let device = Keypair::generate().unwrap();
     let error = failed(in_time(remote::connect(&computer, &device, "laptop-test")).await);
@@ -470,6 +472,7 @@ async fn a_connection_that_ends_drops_what_did_not_go_out() {
         name: "desk".into(),
         key: *keys.public(),
         addresses: vec![listener.local_addr().unwrap().to_string()],
+        relay: None,
     };
     let daemon = tokio::spawn(async move {
         let (stream, _) = listener.accept().await.unwrap();
@@ -504,6 +507,7 @@ async fn a_daemon_of_another_protocol_is_named_as_such() {
         name: "desk".into(),
         key: *keys.public(),
         addresses: vec![address],
+        relay: None,
     };
     let device = Keypair::generate().unwrap();
     let error = failed(in_time(remote::connect(&computer, &device, "test")).await);
@@ -520,6 +524,7 @@ async fn a_daemon_of_another_protocol_is_named_as_such() {
         daemon: computer.key,
         secret: PairingSecret::generate().unwrap(),
         addresses: computer.addresses.clone(),
+        relay: None,
         computer: "desk".into(),
     };
     let laptop = Laptop::new();
@@ -535,6 +540,7 @@ async fn a_daemon_that_says_nothing_does_not_hold_the_device() {
         name: "desk".into(),
         key: *keys.public(),
         addresses: vec![listener.local_addr().unwrap().to_string()],
+        relay: None,
     };
     tokio::spawn(async move {
         let (stream, _) = listener.accept().await.unwrap();
@@ -668,6 +674,7 @@ async fn programs_at_the_same_time_use_one_key_and_keep_every_computer() {
             daemon: *keys.public(),
             secret: secret.clone(),
             addresses: vec![listener.local_addr().unwrap().to_string()],
+            relay: None,
             computer: format!("desk {n}"),
         };
         let used = Arc::clone(&used);

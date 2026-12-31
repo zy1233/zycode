@@ -16,11 +16,10 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from gateway_support import T, make_config
+from gateway_support import T, make_config, tool_agent_command
 
 pytest.importorskip("slack_sdk")
 
-from conftest import tool_agent_command
 from pi_chat_gateway.commands import COMMANDS, NATIVE_PREFIX
 from pi_chat_gateway.config import PlatformConfig
 from pi_chat_gateway.gateway import Gateway

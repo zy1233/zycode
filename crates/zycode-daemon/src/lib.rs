@@ -4,6 +4,8 @@ pub mod ahp;
 pub mod engine;
 pub mod keychain;
 pub mod lifecycle;
+mod qr;
+mod relay;
 pub mod remote;
 pub mod session_bus;
 pub mod transport;
@@ -1160,8 +1162,7 @@ impl DaemonServer {
 
         let remote_config = match config.remote {
             Some(remote) => Ok(Some(remote)),
-            None => zycode_protocol::read_daemon_remote_listen(&home)
-                .map(|listen| listen.map(remote::RemoteConfig::new)),
+            None => remote::RemoteConfig::of_home(&home),
         };
         if let Err(why) = &remote_config {
             tracing::error!(why, "remote access stays off");
@@ -1293,6 +1294,10 @@ impl DaemonServer {
         if let Some(listener) = remote::RemoteListener::open(Arc::clone(&state)).await {
             idle_timeout = None;
             tasks.push(tokio::spawn(listener.run()));
+        }
+        if let Some(relay) = state.remote.config().and_then(|c| c.relay.clone()) {
+            idle_timeout = None;
+            tasks.push(tokio::spawn(relay::run(Arc::clone(&state), relay)));
         }
 
         // RM-2 decoupled idle exit task: never exits while active turns, pending approvals, or attached clients exist.

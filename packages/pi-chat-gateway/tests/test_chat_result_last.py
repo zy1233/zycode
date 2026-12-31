@@ -19,9 +19,16 @@ import logging
 from pathlib import Path
 
 import pytest
-from gateway_support import OWNER, T, finished_turn, make_config, running_gateway
+from gateway_support import (
+    OWNER,
+    T,
+    finished_turn,
+    make_config,
+    mock_agent_command,
+    running_gateway,
+    tool_agent_command,
+)
 
-from conftest import mock_agent_command, tool_agent_command
 from pi_chat_gateway.config import ChannelConfig
 from pi_chat_gateway.platforms.base import Chat
 from pi_chat_gateway.platforms.fake import FakePlatform

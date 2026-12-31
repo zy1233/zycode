@@ -408,6 +408,8 @@ export interface DaemonStatusResponse {
 export interface PairStartResponse {
   link: string;
   expires_at_ms: number;
+  /** The link as a QR code: a text for each row, `1` for a dark square. An older daemon has none. */
+  qr?: string[];
 }
 
 export interface RemoteDevice {
@@ -418,11 +420,16 @@ export interface RemoteDevice {
   connected: boolean;
 }
 
-/** `zycode/remote/devices`. With no `listen` and no `problem`, remote access is off. */
+/**
+ * `zycode/remote/devices`. The daemon has a port, a relay, both, or none: then remote access is
+ * off. Each way has its address when it works, and the reason when it does not.
+ */
 export interface RemoteDevicesResponse {
   devices: RemoteDevice[];
   listen?: string;
   problem?: string;
+  relay?: string;
+  relay_problem?: string;
 }
 
 export interface DrainAndRestartResponse {

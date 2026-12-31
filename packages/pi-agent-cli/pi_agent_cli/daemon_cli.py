@@ -543,6 +543,51 @@ def _remote_devices(home: Path) -> dict[str, Any]:
     return _call_running(home, [("zycode/remote/devices", {})])[0]
 
 
+def _qr_lines(rows: list[str]) -> list[str]:
+    """The QR code for a terminal: two rows of squares in each line, black on white whatever the
+    theme is, with the light border of 4 squares that the standard asks for."""
+    empty = "0" * (len(rows[0]) + 8)
+    squares = [empty] * 4 + [f"0000{row}0000" for row in rows] + [empty] * 5
+    glyphs = {("0", "0"): " ", ("0", "1"): "▄", ("1", "0"): "▀", ("1", "1"): "█"}
+    pairs = zip(squares[::2], squares[1::2], strict=False)
+    lines = ("".join(glyphs[both] for both in zip(*pair, strict=True)) for pair in pairs)
+    return [f"\x1b[38;5;16;48;5;231m{line}\x1b[0m" for line in lines]
+
+
+def _console_reads_colors() -> bool:
+    """An older Windows console shows the codes of the colors as text until a program asks it to
+    read them."""
+    if sys.platform != "win32":
+        return True
+    import ctypes
+
+    kernel32 = ctypes.WinDLL("kernel32")
+    kernel32.GetStdHandle.restype = ctypes.c_void_p
+    console = ctypes.c_void_p(kernel32.GetStdHandle(-11))  # STD_OUTPUT_HANDLE
+    mode = ctypes.c_uint32()
+    if not kernel32.GetConsoleMode(console, ctypes.byref(mode)):
+        return False
+    # ENABLE_VIRTUAL_TERMINAL_PROCESSING
+    return bool(kernel32.SetConsoleMode(console, ctypes.c_uint32(mode.value | 4)))
+
+
+def _print_qr(rows: list[str]) -> None:
+    """Print the QR code where a camera can read it: in a terminal that is wide enough. An older
+    daemon makes none."""
+    if not rows or not sys.stdout.isatty():
+        return
+    try:
+        "▀▄█".encode(sys.stdout.encoding)
+    except UnicodeEncodeError:
+        return
+    width = len(rows[0]) + 8
+    if shutil.get_terminal_size().columns < width:
+        print(f"For a QR code, make the terminal {width} columns wide and run the command again.")
+    elif _console_reads_colors():
+        print("\n".join(_qr_lines(rows)))
+    print()
+
+
 def _cmd_pair(args: argparse.Namespace) -> int:
     home = resolve_daemon_home(args.home)
     before, made = _call_running(
@@ -551,6 +596,7 @@ def _cmd_pair(args: argparse.Namespace) -> int:
     minutes = round((made["expires_at_ms"] / 1000 - time.time()) / 60)
     print(made["link"])
     print()
+    _print_qr(made.get("qr", []))
     print(f"Open this link on the device. It works once, for {minutes} minutes.")
     print("Keep it secret: who uses it first can run commands on this computer.")
     if args.no_wait:
@@ -578,11 +624,16 @@ def _cmd_devices(args: argparse.Namespace) -> int:
     if args.json:
         print(json.dumps(shown, indent=2, ensure_ascii=False))
         return 0
+    # A line for each way that the configuration has: the port, the relay, or both.
     if shown.get("listen"):
         print(f"Remote access: on, {shown['listen']}")
     elif shown.get("problem"):
         print(f"Remote access: not available: {shown['problem']}")
-    else:
+    if shown.get("relay"):
+        print(f"Remote access: on, through the relay {shown['relay']}")
+    elif shown.get("relay_problem"):
+        print(f"Remote access: not available through the relay: {shown['relay_problem']}")
+    if not any(shown.get(key) for key in ("listen", "problem", "relay", "relay_problem")):
         print("Remote access: off")
     for device in shown["devices"]:
         seen = device.get("last_seen_at_ms")

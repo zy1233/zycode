@@ -10,10 +10,14 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, DuplexStream};
 use tokio::net::{TcpListener, TcpStream};
-use zycode_daemon::remote::{RemoteConfig, RemoteLimits, serve_remote_stream};
+use zycode_daemon::remote::{RelayLimits, RemoteConfig, RemoteLimits, serve_remote_stream};
 use zycode_daemon::transport::serve_ipc_stream;
 use zycode_daemon::{DaemonConfig, DaemonServer, DaemonState};
-use zycode_protocol::{CreateSessionRequest, PROTOCOL_VERSION, error_codes, remote_devices_path};
+use zycode_protocol::{
+    CreateSessionRequest, PROTOCOL_VERSION, error_codes, relay_token_path, remote_devices_path,
+};
+use zycode_remote::relay::test_relay::TestRelay;
+use zycode_remote::relay::{RelayStream, reach_desk};
 use zycode_remote::{Keypair, PairingLink, SecureStream};
 
 /// Long enough for a busy computer. A test that passes does not wait for it.
@@ -807,6 +811,11 @@ async fn the_agent_toml_of_the_home_opens_the_port() {
             "[daemon.remote]\nlisten = \"0.0.0.0:47800\"\n".to_owned(),
             None,
         ),
+        // Without TLS, the way to the relay is not safe: then the port stays closed too.
+        (
+            format!("[daemon.remote]\nlisten = \"{address}\"\nrelay = \"ws://r.example\"\n"),
+            None,
+        ),
     ] {
         let tmp = tempfile::tempdir().unwrap();
         let home = tmp.path().join("home");
@@ -852,14 +861,286 @@ async fn a_daemon_with_remote_access_does_not_end_by_itself() {
         (tmp, DaemonServer::start(config).await.unwrap())
     }
     let (_tmp, kept) = start(Some(RemoteConfig::new(any_port()))).await;
+    // Also when the relay is away for longer than the time after which an idle daemon ends.
+    let relay = TestRelay::start().await;
+    relay.set_down(true);
+    let (_tmp2, behind) = start(Some(only_through(&relay))).await;
     for _ in 0..2 {
         let (_tmp, plain) = start(None).await;
         tokio::time::timeout(WAIT, plain.run_until_shutdown())
             .await
             .expect("an idle daemon without remote access ends");
     }
-    assert!(!kept.state().is_shutting_down());
-    kept.shutdown().await;
+    for daemon in [kept, behind] {
+        assert!(!daemon.state().is_shutting_down());
+        daemon.shutdown().await;
+    }
+}
+
+// --- through a relay (design §12) -------------------------------------------------------------
+
+/// A daemon with a relay and without a port, which tries again fast.
+fn only_through(relay: &TestRelay) -> RemoteConfig {
+    let mut config = RemoteConfig::through(relay.url());
+    config.limits.relay = RelayLimits {
+        first: Duration::from_millis(5),
+        longest: Duration::from_millis(40),
+    };
+    config
+}
+
+impl Daemon {
+    async fn behind(relay: &TestRelay) -> Self {
+        let daemon = Self::start_with(Some(only_through(relay))).await;
+        daemon.at_the_relay(true).await;
+        daemon
+    }
+
+    /// Wait until the daemon is connected to the relay, or is not. It returns what the user sees.
+    async fn at_the_relay(&self, connected: bool) -> Value {
+        let seen = async {
+            loop {
+                let shown = self.remote().await;
+                if shown["relay"].is_string() == connected {
+                    return shown;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        };
+        let seen = tokio::time::timeout(WAIT, seen).await;
+        seen.unwrap_or_else(|_| panic!("connected to the relay: never {connected}"))
+    }
+}
+
+/// The stream of a device to the desk of `link`.
+async fn through_the_relay(link: &PairingLink) -> RelayStream {
+    let route = link.relay.as_ref().expect("the link names the relay");
+    let stream = tokio::time::timeout(WAIT, reach_desk(route)).await;
+    stream.expect("in time").expect("the desk answers")
+}
+
+/// The exit condition of step D2: the daemon opens no port, and a device pairs and works.
+#[tokio::test]
+async fn a_device_works_through_the_relay_and_the_daemon_opens_no_port() {
+    let relay = TestRelay::start().await;
+    let daemon = Daemon::behind(&relay).await;
+    let shown = daemon.remote().await;
+    assert_eq!(shown["relay"], relay.url().to_string());
+    for none in ["listen", "problem", "relay_problem"] {
+        assert_eq!(shown[none], Value::Null, "{none}: {shown}");
+    }
+
+    let device = Device {
+        keys: Keypair::generate().unwrap(),
+        link: daemon.link().await,
+    };
+    assert_eq!(device.link.addresses, [""; 0], "there is no port");
+    let wire = through_the_relay(&device.link).await;
+    let (key, secret) = (&device.link.daemon, &device.link.secret);
+    let stream = zycode_remote::pair(wire, &device.keys, key, secret, "phone").await;
+    let said = Rpc::new(stream.expect("the secure channel")).rest().await;
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert_eq!(said[0]["method"], "zycode/remote/paired", "{said:?}");
+
+    // Two connections at the same time, each with the rights of a remote client.
+    let mut both = Vec::new();
+    for _ in 0..2 {
+        let wire = through_the_relay(&device.link).await;
+        let mut rpc = device.connect_on(wire).await;
+        let answer = rpc.handshake("", Some("remote")).await.expect("handshake");
+        assert_eq!(answer["client_scope"], "remote");
+        both.push(rpc);
+    }
+    for rpc in &mut both {
+        assert!(rpc.call("zycode/daemon/status", json!({})).await.is_ok());
+        assert_forbidden(
+            "pair",
+            rpc.call("zycode/remote/pair_start", json!({})).await,
+        );
+    }
+
+    // To revoke the device ends both.
+    let id = daemon.devices().await[0]["id"].as_str().unwrap().to_owned();
+    assert_eq!(daemon.revoke(&id).await["revoked"], true);
+    for rpc in &mut both {
+        assert_eq!(rpc.line().await, None, "the connection must end");
+    }
+    let wire = through_the_relay(&device.link).await;
+    let refused = device.connect_on(wire).await.line().await;
+    assert_eq!(reason(refused), "device_unknown");
+    daemon.server.shutdown().await;
+}
+
+/// The other exit condition of D2. The user sees why, and has nothing to do.
+#[tokio::test]
+async fn the_daemon_comes_back_when_the_relay_does() {
+    let relay = TestRelay::start().await;
+    let daemon = Daemon::behind(&relay).await;
+    let before = daemon.link().await;
+    for round in 0..3 {
+        relay.set_down(true);
+        let shown = daemon.at_the_relay(false).await;
+        let why = shown["relay_problem"].as_str().expect("the user sees why");
+        assert!(why.contains("relay"), "round {round}: {why}");
+        let answer = daemon.local("local").await;
+        let answer = { answer }.call("zycode/remote/pair_start", json!({})).await;
+        let error = answer.expect_err("a link that leads to nothing");
+        assert_eq!(error["data"]["reason"], "remote_not_listening", "{error}");
+        relay.set_down(false);
+        daemon.at_the_relay(true).await;
+    }
+    // The room is still the same: the devices find it.
+    assert_eq!(daemon.link().await.relay, before.relay);
+    through_the_relay(&before).await;
+    daemon.server.shutdown().await;
+}
+
+/// The next daemon of this home has the same room, or every device would lose it.
+#[tokio::test]
+async fn the_room_outlives_the_daemon_and_only_the_user_can_read_its_token() {
+    let relay = TestRelay::start().await;
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let mut routes = Vec::new();
+    for _ in 0..2 {
+        let server = DaemonServer::start(DaemonConfig {
+            home: Some(home.clone()),
+            idle_timeout: None,
+            use_mock_engine: true,
+            remote: Some(only_through(&relay)),
+            ..DaemonConfig::default()
+        });
+        let tmp = tempfile::tempdir().unwrap();
+        let server = server.await.expect("start the daemon");
+        let daemon = Daemon { server, tmp };
+        daemon.at_the_relay(true).await;
+        routes.push(daemon.link().await.relay.expect("a relay"));
+        daemon.server.shutdown().await;
+    }
+    assert_eq!(routes[0], routes[1]);
+    let file = relay_token_path(&home);
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert_ne!(
+        text.trim(),
+        routes[0].token.text(),
+        "a device must not get it"
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&file).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+    }
+}
+
+/// With both ways, the link names both, also while one of them does not work.
+#[tokio::test]
+async fn a_link_names_the_port_and_the_relay() {
+    let relay = TestRelay::start().await;
+    let taken = TcpListener::bind(any_port()).await.unwrap();
+    let listen = taken.local_addr().unwrap();
+    let mut config = only_through(&relay);
+    config.listen = Some(listen);
+    config.limits.retry = Duration::from_millis(20);
+    let daemon = Daemon::start_with(Some(config)).await;
+    let shown = daemon.at_the_relay(true).await;
+    assert!(shown["problem"].is_string(), "the port is taken: {shown}");
+    let link = daemon.link().await;
+    assert_eq!(link.addresses, [listen.to_string()]);
+    assert!(link.relay.is_some());
+    relay.set_down(true);
+    daemon.at_the_relay(false).await;
+    drop(taken);
+    let port_works = async {
+        while daemon.remote().await["listen"].is_null() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    tokio::time::timeout(WAIT, port_works)
+        .await
+        .expect("a port");
+    let again = daemon.link().await;
+    assert_eq!((again.addresses, again.relay), (link.addresses, link.relay));
+    daemon.server.shutdown().await;
+}
+
+/// A file that the user has to look at: the daemon says so, and does not write over it.
+#[tokio::test]
+async fn a_damaged_relay_token_is_an_error_and_stays_as_it_is() {
+    let relay = TestRelay::start().await;
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let file = relay_token_path(&home);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, "not a token\n").unwrap();
+    let server = DaemonServer::start(DaemonConfig {
+        home: Some(home),
+        idle_timeout: None,
+        use_mock_engine: true,
+        remote: Some(only_through(&relay)),
+        ..DaemonConfig::default()
+    });
+    let server = server.await.expect("start the daemon");
+    let daemon = Daemon { server, tmp };
+    let named = async {
+        loop {
+            let shown = daemon.remote().await;
+            let why = shown["relay_problem"].as_str().unwrap_or_default();
+            if why.contains("relay.token") {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    tokio::time::timeout(WAIT, named).await.expect("the reason");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "not a token\n");
+    daemon.server.shutdown().await;
+}
+
+/// T12: whoever has the token of a device can knock. The daemon does not even come to the relay for
+/// a device while all places for a handshake are taken, and it works again when one is free.
+#[tokio::test]
+async fn knocks_at_the_relay_take_the_places_of_handshakes_and_no_more() {
+    let relay = TestRelay::start().await;
+    let mut config = only_through(&relay);
+    config.limits.handshakes = 2;
+    let daemon = Daemon::start_with(Some(config)).await;
+    daemon.at_the_relay(true).await;
+    let link = daemon.link().await;
+    let silent = through_the_relay(&link).await;
+    let _silent = through_the_relay(&link).await;
+
+    let route = link.relay.clone().unwrap();
+    let third = tokio::spawn(async move { reach_desk(&route).await.map(drop) });
+    let knocked = async {
+        while relay.waiting() == 0 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    tokio::time::timeout(WAIT, knocked)
+        .await
+        .expect("it knocks");
+
+    // A place is free soon after its device left. The daemon hears the knocks in their order, so
+    // when a later one is served, the daemon had the third one too.
+    drop(silent);
+    let route = link.relay.as_ref().unwrap();
+    let served = async {
+        loop {
+            let knock = tokio::time::timeout(Duration::from_millis(500), reach_desk(route));
+            if let Ok(Ok(stream)) = knock.await {
+                break stream;
+            }
+        }
+    };
+    let _served = tokio::time::timeout(WAIT, served)
+        .await
+        .expect("a free place is used again");
+    let seen = String::from_utf8_lossy(&relay.seen()).into_owned();
+    let came = seen.matches("/v1/desk/").count();
+    assert_eq!(came, 3, "for the two silent devices and the last one");
+    third.abort();
+    daemon.server.shutdown().await;
 }
 
 /// The user's side: `zycode daemon pair`, `devices` and `revoke` with this daemon and a device.
@@ -952,6 +1233,46 @@ fn python() -> Option<String> {
         })
 }
 
+/// The most talkative log that a user can turn on does not have the token of the relay. The user
+/// may send that log to somebody.
+#[tokio::test]
+async fn no_log_of_the_program_has_the_token_of_the_relay() {
+    use std::process::Stdio;
+
+    let relay = TestRelay::start().await;
+    let tmp = tempfile::tempdir().unwrap();
+    let text = format!("[daemon.remote]\nrelay = \"{}\"\n", relay.url());
+    std::fs::write(tmp.path().join("agent.toml"), text).unwrap();
+    let log = tmp.path().join("log");
+    let mut program = tokio::process::Command::new(env!("CARGO_BIN_EXE_zycode-daemon"))
+        .args(["--mock-engine", "--home"])
+        .arg(tmp.path())
+        .env("RUST_LOG", "trace")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(std::fs::File::create(&log).unwrap())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let read = || String::from_utf8_lossy(&std::fs::read(&log).unwrap()).into_owned();
+    tokio::time::timeout(WAIT, async {
+        while !read().contains("connected to the relay") {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("the daemon connects to the relay");
+    let token = std::fs::read_to_string(relay_token_path(tmp.path())).unwrap();
+    let sent = String::from_utf8_lossy(&relay.seen()).into_owned();
+    assert!(sent.contains(token.trim()), "the relay got another token");
+    let said = read();
+    assert!(said.contains("TRACE"), "the log is not the talkative one");
+    for line in said.lines() {
+        assert!(!line.contains(token.trim()), "a secret in the log: {line}");
+    }
+    program.kill().await.unwrap();
+}
+
 /// What the program opens, as the system sees it: only 127.0.0.1, and the address of the file.
 #[cfg(target_os = "linux")]
 #[tokio::test]
@@ -1026,4 +1347,35 @@ async fn the_program_listens_on_this_computer_only_without_a_configuration() {
         );
         program.kill().await.unwrap();
     }
+}
+
+/// What a camera reads in the QR code of `rows`, drawn as the clients draw it.
+fn scan(rows: &[String]) -> String {
+    const SQUARE: usize = 6;
+    const BORDER: usize = 4;
+    let side = (rows.len() + 2 * BORDER) * SQUARE;
+    let mut photo = rqrr::PreparedImage::prepare_from_greyscale(side, side, |x, y| {
+        let at = |pixel: usize| (pixel / SQUARE).checked_sub(BORDER);
+        let row = at(y).and_then(|y| rows.get(y));
+        let dark = row.zip(at(x)).and_then(|(row, x)| row.as_bytes().get(x));
+        if dark == Some(&b'1') { 0 } else { 255 }
+    });
+    let found = photo.detect_grids();
+    assert_eq!(found.len(), 1, "one QR code");
+    found[0].decode().expect("a QR code that can be read").1
+}
+
+/// The phone scans the link and does not type it. The longest one has a relay and several
+/// addresses.
+#[tokio::test]
+async fn the_qr_code_is_the_link() {
+    let desk = Daemon::start().await;
+    let mut local = desk.local("local").await;
+    let made = local.call("zycode/remote/pair_start", json!({})).await;
+    let made: zycode_protocol::PairStartResponse =
+        serde_json::from_value(made.expect("pair_start")).unwrap();
+    assert_eq!(scan(&made.qr), made.link);
+    let shown = format!("{made:?}");
+    assert!(!shown.contains(&made.qr[0]), "a log would hold the secret");
+    desk.server.shutdown().await;
 }

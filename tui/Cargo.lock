@@ -7935,6 +7935,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "qrcodegen"
+version = "1.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4339fc7a1021c9c1621d87f5e3505f2805c8c105420ba2f2a4df86814590c142"
+
+[[package]]
 name = "quick-error"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -12561,12 +12567,14 @@ dependencies = [
 name = "zycode-client"
 version = "1.12.0"
 dependencies = [
+ "base64 0.22.1",
  "libc",
  "serde",
  "serde_json",
  "socket2",
  "thiserror 2.0.18",
  "tokio",
+ "uuid",
  "windows-sys 0.61.2",
  "zycode-pi-protocol",
  "zycode-remote",
@@ -12581,6 +12589,7 @@ dependencies = [
  "gethostname",
  "getrandom 0.3.4",
  "hex",
+ "qrcodegen",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -12799,10 +12808,17 @@ name = "zycode-remote"
 version = "1.12.0"
 dependencies = [
  "base64 0.22.1",
+ "futures-util",
  "getrandom 0.3.4",
  "percent-encoding",
+ "sha2 0.10.9",
  "snow",
+ "socket2",
  "subtle",
  "thiserror 2.0.18",
  "tokio",
+ "tokio-rustls",
+ "tokio-tungstenite 0.28.0",
+ "tracing",
+ "webpki-roots 1.0.3",
 ]

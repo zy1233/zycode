@@ -37,6 +37,8 @@ The two computers can have different systems. **On Windows**, open PowerShell in
 | **WireGuard** | You have a WireGuard network, or you want no account | The address that you give the desk in the tunnel, for example `10.8.0.1` |
 | **Local network** | Both computers are always in the same home network | For example `192.168.1.20`. Your router can change it |
 
+**Without such a network**, a relay in your own Cloudflare account can carry the connection. It is not in a release yet, and nobody has run it at Cloudflare: [`relay/README.md`](../relay/README.md).
+
 The daemon listens on one address. If you connect from home and from other places, use the Tailscale or WireGuard address in both cases.
 
 ### Tailscale
@@ -190,7 +192,9 @@ For WireGuard, the last value is the network of the tunnel, for example `10.8.0.
    zycode daemon pair
    ```
 
-   In the desktop app: **Settings**, **Daemon**, the card **Remote Access**, **Pair a Device**.
+   In the desktop app: **Settings**, **Daemon & Trust**, the card **Remote Access**, **Pair a Device**.
+
+   Both also show the link as a QR code, for a phone. `zypi` cannot read it: use the link.
 
 2. Send the link to the laptop in a safe way, for example with your password manager. **The link is a secret:** who uses it first can run commands on the desk. It works one time, for 10 minutes. A new link replaces the one before it.
 
@@ -272,6 +276,6 @@ First, run `zycode daemon devices` on the desk. If it says `Remote access: on`, 
 - **Two real computers.** The steps for WireGuard and for the local network were tried on Linux, with two separate networks and host names on one machine, a mock model, `ufw` and the systemd service. The tunnel was real, but WireGuard ran as a normal program (`wireguard-go`), not in the kernel.
 - **Tailscale.** The commands and the policy come from its documentation. Nobody has run these steps in a real Tailscale network yet.
 - **macOS and Windows**, on either side, with their firewalls and with `install-service`.
-- **A phone.** The mobile app does not exist yet.
+- **A phone.** There is a first Android app, and no release has it. Nobody has tried it on a real phone: [`apps/zycode-mobile/README.md`](../apps/zycode-mobile/README.md).
 
 The design, with the list of threats, is in [`docs/specs/2026-12-22-phase4-remote-protocol-design.md`](specs/2026-12-22-phase4-remote-protocol-design.md) (in Chinese).
