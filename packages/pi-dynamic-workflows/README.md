@@ -87,15 +87,17 @@ model to call by itself. `pi-rust` has the same tool and command
 (`crates/zycode-acp/src/swarm.rs`).
 
 - The session agent is the coordinator: it gives the goal, a first board of 1 to 12 tasks
-  (`id`, `title`, `prompt`, `depends_on`) and what the verifier must check.
+  (scaling up to `max(12, max_workers)` when `[swarm] max_workers` is above 12; each task has
+  `id`, `title`, `prompt`, `depends_on`), and what the verifier must check.
 - Workers are sub-agents of the same executor as `task`. Up to `workers` (default
   `[swarm] workers`, 3; up to `[swarm] max_workers`, default 6 and configurable up to 32) run at
   the same time, one task each, a new context for each task, all in the same folder (no
   worktrees). A task starts when its `depends_on` are done; a failed task makes the tasks that
   wait for it `skipped`.
 - A worker has the coding tools and `board`: read the board, leave a short note for the other
-  workers, or add a follow-up task (at most 20 tasks on the board). `board` changes only the
-  board in memory, so its calls do not go through the permission check; every other tool call
+  workers, or add a follow-up task (at most 20 tasks on the board, scaling up to
+  `max(20, max_plan_tasks + 8)` when `[swarm] max_workers` is above 12). `board` changes only
+  the board in memory, so its calls do not go through the permission check; every other tool call
   of a worker does, with `origin.kind = "subagent"` and the label `swarm wN: <title>`. With no
   check, `swarm` refuses.
 - When no task can start, the verifier (only `read`, `grep`, `find`, `ls`, `bash`) checks the

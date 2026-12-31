@@ -529,6 +529,9 @@ def test_settings_from_mapping_clamp_and_default() -> None:
     assert (raised.workers, raised.max_workers) == (8, 12)
     clamped = SwarmSettings.from_mapping({"max_workers": 99, "workers": 40})
     assert (clamped.workers, clamped.max_workers) == (32, 32)
+    from pi_dynamic_workflows.task_tool import PROGRESS_MAX_TASKS
+
+    assert clamped.effective_max_board_tasks <= PROGRESS_MAX_TASKS
     lowered = SwarmSettings.from_mapping({"max_workers": 2})
     assert (lowered.workers, lowered.max_workers) == (2, 2)
 

@@ -122,17 +122,6 @@ static TASK_SPEC: Params = Params {
     ],
 };
 
-/// `SwarmParams` of `swarm.py` (the id pattern and the list lengths are checked in `execute`).
-pub static SWARM_PARAMS: Params = Params {
-    name: "SwarmParams",
-    fields: &[
-        Field::required("goal", Kind::Str).length(Some(1), None),
-        Field::required("tasks", Kind::List(&Kind::Model(&TASK_SPEC))),
-        Field::required("verify", Kind::Str).length(Some(1), None),
-        Field::optional("workers", Kind::Int).range(1, MAX_WORKERS as i64),
-    ],
-};
-
 const BOARD_ACTIONS: &[&str] = &["read", "note", "add"];
 
 static BOARD_PARAMS: Params = Params {
@@ -1852,5 +1841,10 @@ mod tests {
         assert!(v.contains(VERIFIER_SCOPE_RULES));
         assert!(w.contains("OneDrive") && w.contains("~/.zycode"));
         assert!(v.contains("never saved as files") && v.contains("OneDrive"));
+        let max_settings = SwarmSettings {
+            max_workers: MAX_WORKERS_LIMIT,
+            ..SwarmSettings::default()
+        };
+        assert!(PROGRESS_MAX_TASKS >= max_settings.effective_max_board_tasks());
     }
 }

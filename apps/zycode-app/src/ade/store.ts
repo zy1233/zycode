@@ -34,6 +34,7 @@ import {
 } from "./i18n";
 import {
   collectSwarmRuns,
+  mergeStableActiveToolCalls,
   sameSwarmRunList,
   type SwarmRunView,
   type SwarmRunViewCache,
@@ -366,78 +367,6 @@ export function createAdeStore() {
     a.worktree_path === b.worktree_path &&
     a.last_stop_reason === b.last_stop_reason;
 
-  const sameToolCallRecord = (a: ToolCallRecord, b: ToolCallRecord): boolean => {
-    if (a === b) return true;
-    if (
-      a.tool_call_id !== b.tool_call_id ||
-      a.status !== b.status ||
-      a.title !== b.title ||
-      a.tool_name !== b.tool_name ||
-      a.exit_code !== b.exit_code ||
-      a.started_at_ms !== b.started_at_ms ||
-      a.finished_at_ms !== b.finished_at_ms ||
-      (a.output ?? "") !== (b.output ?? "") ||
-      (a.subagent_events_dropped ?? 0) !== (b.subagent_events_dropped ?? 0) ||
-      (a.progress_lines?.length ?? 0) !== (b.progress_lines?.length ?? 0) ||
-      (a.diffs?.length ?? 0) !== (b.diffs?.length ?? 0) ||
-      (a.blocks?.length ?? 0) !== (b.blocks?.length ?? 0) ||
-      (a.subagent_events?.length ?? 0) !== (b.subagent_events?.length ?? 0) ||
-      (a.subagent_usage?.length ?? 0) !== (b.subagent_usage?.length ?? 0) ||
-      Boolean(a.mcp_app) !== Boolean(b.mcp_app)
-    ) {
-      return false;
-    }
-    const evA = a.subagent_events ?? [];
-    const evB = b.subagent_events ?? [];
-    if (evA.length > 0) {
-      const lastA = evA[evA.length - 1];
-      const lastB = evB[evB.length - 1];
-      if (
-        lastA.seq !== lastB.seq ||
-        lastA.endSeq !== lastB.endSeq ||
-        lastA.kind !== lastB.kind ||
-        JSON.stringify(lastA) !== JSON.stringify(lastB)
-      ) {
-        return false;
-      }
-    }
-    const plA = a.progress_lines ?? [];
-    const plB = b.progress_lines ?? [];
-    if (plA.length > 0 && plA[plA.length - 1] !== plB[plB.length - 1]) {
-      return false;
-    }
-    if (JSON.stringify(a.progress ?? null) !== JSON.stringify(b.progress ?? null)) {
-      return false;
-    }
-    if (JSON.stringify(a.subagent_usage ?? null) !== JSON.stringify(b.subagent_usage ?? null)) {
-      return false;
-    }
-    if ((a.blocks?.length ?? 0) > 0 && JSON.stringify(a.blocks) !== JSON.stringify(b.blocks)) {
-      return false;
-    }
-    return true;
-  };
-
-  const mergeStableActiveToolCalls = (
-    prior: ToolCallRecord[] | undefined,
-    next: ToolCallRecord[] | undefined,
-  ): ToolCallRecord[] | undefined => {
-    if (!prior || !next || prior.length === 0 || next.length === 0) return next;
-    let allSame = prior.length === next.length;
-    const priorById = new Map<string, ToolCallRecord>();
-    for (const tc of prior) priorById.set(tc.tool_call_id, tc);
-    const merged = next.map((tc, idx) => {
-      const prev = priorById.get(tc.tool_call_id);
-      if (prev && sameToolCallRecord(prev, tc)) {
-        if (allSame && prior[idx] !== prev) allSame = false;
-        return prev;
-      }
-      allSame = false;
-      return tc;
-    });
-    return allSame ? prior : merged;
-  };
-
   const flushSnapshots = () => {
     flushScheduled = false;
     if (pendingSnapshots.size === 0) return;
@@ -496,6 +425,10 @@ export function createAdeStore() {
       flushScheduled = true;
       requestAnimationFrame(flushSnapshots);
     }
+  };
+
+  const ingestSnapshot = (sid: string, snap: SessionStateSnapshot) => {
+    scheduleSnapshot(sid, snap, true);
   };
 
   // A session that another client opened or closed (the chat gateway, say): refresh both
@@ -2510,6 +2443,7 @@ export function createAdeStore() {
     historySessions,
     activeSessionId,
     snapshots,
+    ingestSnapshot,
     loadingEarlier,
     creatingSession,
     loadingSessionId,

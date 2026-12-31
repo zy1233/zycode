@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Swarm concurrency limit is configurable and the default per-run time limit is now 30 minutes (both engines)**: `[swarm] max_workers` in `agent.toml` raises or lowers the worker cap (1 to 32; default 6) and adjusts both `[swarm] workers` validation and the `swarm` tool schema. When `max_workers` is above 12, the initial task limit (`max(12, max_workers)`) and board task limit (`max(20, max_plan_tasks + 8)`) grow with it, and the X14 progress card (`PROGRESS_MAX_TASKS`) now holds up to 40 tasks so large boards stay complete during a run. The default `[swarm] timeout_seconds` for one worker or verifier run increased from 900 to 1800 seconds. **Tests:** `test_swarm_config.py`, `test_swarm.py`, `crates/zycode-acp/src/config.rs`, `crates/zycode-acp/tests/multi_agent.rs`. **Not verified:** a live run with a real model at > 6 workers.
+
+- **Workspace-scope search guidelines and skipping the swarm verifier when zero tasks completed (both engines)**: the system prompt and swarm worker/verifier prompts instruct models to stay inside the current working directory (not scanning `~`, `$HOME`, cloud-synced folders such as OneDrive, `/tmp`, or `~/.zycode`), prefer the built-in `find`/`grep`/`ls`/`read` tools over shell `find`/`grep`, and treat worker results as board-only rather than saved files. When no task on a swarm board reached `done`, `swarm` skips the verifier instead of running a full verifier check on an empty board. **Tests:** `test_system_prompt.py`, `test_swarm.py`, `crates/zycode-acp/src/system_prompt.rs`, `crates/zycode-acp/src/swarm.rs`, `crates/zycode-acp/tests/multi_agent.rs`. **Not verified:** a live run with a real model.
+
+### Fixed
+
+- **Desktop app: eliminated flickering, jumping selection, and dropped clicks during live swarm streaming (`apps/zycode-app`)**: replaced unkeyed `.map()`, ternaries, and remounting IIFEs with keyed `<Each>`, `<If>`, and `computed` across `ChatSwarmPanel`, `SwarmBoard`, `SubagentTranscriptView`, `ChatWorkspace`, `Sidebar`, and `DesktopChrome`; cached unchanged `SwarmRunView` entries and active `ToolCallRecord` references across snapshots with deterministic tie-breaking; and keyed swarm approval banners by `request_id` so resolving one request cannot reuse the focused button for the next. **Tests:** `apps/zycode-app/SwarmBoard.test.tsx`. **Not verified:** a real desktop.
+
 ## [1.12.0] - 2026-12-30
 
 This is a minor release. The close button of the desktop app now hides the window to the system tray. The reply of the agent stays at the end of the chat there. A shell command that hangs no longer takes the rest of a session, and an empty answer of a provider is no longer shown as a finished turn. On OpenRouter, a model that thinks gets its earlier thinking back; this makes requests larger.

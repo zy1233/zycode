@@ -253,12 +253,17 @@ function TaskCard(props: {
               </Text>
             </View>
           </If>
-          <If when={props.task().origin !== "plan"}>
-            <View class="shrink-0 rounded bg-secondary px-1.5 py-0.5">
-              <Text class="text-xs text-muted-foreground">
-                {t(`swarm.origin.${props.task().origin}`)}
-              </Text>
-            </View>
+          <If
+            when={(() => {
+              const o = props.task().origin;
+              return o === "plan" ? null : o;
+            })()}
+          >
+            {(origin) => (
+              <View class="shrink-0 rounded bg-secondary px-1.5 py-0.5">
+                <Text class="text-xs text-muted-foreground">{t(`swarm.origin.${origin()}`)}</Text>
+              </View>
+            )}
           </If>
           <If when={props.getDepRole() === "upstream"}>
             <View
@@ -542,12 +547,19 @@ function SwarmInspectorPanel(props: {
                           </Text>
                         </Button>
                       </If>
-                      <If when={tk().origin !== "plan"}>
-                        <View class="rounded bg-secondary px-2 py-0.5">
-                          <Text class="text-xs text-muted-foreground">
-                            {t(`swarm.origin.${tk().origin}`)}
-                          </Text>
-                        </View>
+                      <If
+                        when={(() => {
+                          const o = tk().origin;
+                          return o === "plan" ? null : o;
+                        })()}
+                      >
+                        {(origin) => (
+                          <View class="rounded bg-secondary px-2 py-0.5">
+                            <Text class="text-xs text-muted-foreground">
+                              {t(`swarm.origin.${origin()}`)}
+                            </Text>
+                          </View>
+                        )}
                       </If>
                       <If when={Boolean(tk().durationText)}>
                         <Text class="font-mono text-xs text-muted-foreground">
@@ -1409,7 +1421,9 @@ export function SwarmBoard(props: { store: AdeStore }) {
                         const pending = store.snapshots()[cur.sessionId]?.pending_approvals ?? [];
                         return matchSwarmApprovals(pending, cur);
                       });
-                      const firstApproval = computed(() => matchedApprovals().relevant[0] ?? null);
+                      const activeBannerApprovals = computed(() =>
+                        matchedApprovals().relevant.slice(0, 1),
+                      );
                       const getApprovalCount = (taskId: string) =>
                         matchedApprovals().byTaskId[taskId]?.length ?? 0;
                       const activeWorkersCount = computed(
@@ -1454,10 +1468,16 @@ export function SwarmBoard(props: { store: AdeStore }) {
 
                       return (
                         <>
-                          {/* Inline Pending Approval Banner for this Swarm's Session */}
-                          <If when={firstApproval()}>
+                          {/* Inline Pending Approval Banner — keyed by request_id so resolving A never reuses focus for B */}
+                          <Each
+                            of={activeBannerApprovals()}
+                            key={(ap: PendingApproval) => ap.request_id}
+                          >
                             {(ap) => {
-                              const isTrust = () => isProjectTrustApproval(ap());
+                              const requestId = ap().request_id;
+                              const sessionId = ap().session_id;
+                              const toolName = ap().tool_name;
+                              const isTrust = isProjectTrustApproval(ap());
                               const apActor = () => ap().origin?.actor ?? null;
                               const apTask = () => ap().origin?.taskId ?? null;
                               return (
@@ -1522,7 +1542,7 @@ export function SwarmBoard(props: { store: AdeStore }) {
                                   <Text class="w-full min-w-0 line-clamp-2 text-xs font-semibold text-foreground">
                                     {t("chat.pendingApproval", {
                                       count: matchedApprovals().relevant.length,
-                                      tool: ap().tool_name,
+                                      tool: toolName,
                                       summary: ap().summary,
                                     })}
                                   </Text>
@@ -1530,35 +1550,31 @@ export function SwarmBoard(props: { store: AdeStore }) {
                                     <Button
                                       testID="swarm-approval-allow-btn"
                                       onPress={() => {
-                                        const cur = ap();
                                         void store.respondApproval(
-                                          cur.session_id,
-                                          cur.request_id,
-                                          cur.tool_name,
-                                          isProjectTrustApproval(cur)
-                                            ? "allow_always"
-                                            : "allow_once",
+                                          sessionId,
+                                          requestId,
+                                          toolName,
+                                          isTrust ? "allow_always" : "allow_once",
                                         );
                                       }}
                                       class="min-h-7 flex-row items-center justify-center gap-1.5 rounded-md bg-primary px-3 py-1 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
                                     >
                                       <AppIcon
-                                        name={isTrust() ? "shield-check" : "check"}
+                                        name={isTrust ? "shield-check" : "check"}
                                         size={12}
                                         class="tint-primary-foreground"
                                       />
                                       <Text class="text-xs font-medium text-primary-foreground">
-                                        {isTrust() ? t("chat.trustRemember") : t("chat.allowOnce")}
+                                        {isTrust ? t("chat.trustRemember") : t("chat.allowOnce")}
                                       </Text>
                                     </Button>
                                     <Button
                                       testID="swarm-approval-reject-btn"
                                       onPress={() => {
-                                        const cur = ap();
                                         void store.respondApproval(
-                                          cur.session_id,
-                                          cur.request_id,
-                                          cur.tool_name,
+                                          sessionId,
+                                          requestId,
+                                          toolName,
                                           "reject",
                                         );
                                       }}
@@ -1570,7 +1586,7 @@ export function SwarmBoard(props: { store: AdeStore }) {
                                         class="tint-destructive-foreground"
                                       />
                                       <Text class="text-xs font-medium text-destructive-foreground">
-                                        {isTrust() ? t("chat.dontTrust") : t("chat.reject")}
+                                        {isTrust ? t("chat.dontTrust") : t("chat.reject")}
                                       </Text>
                                     </Button>
                                     <Button
@@ -1587,7 +1603,7 @@ export function SwarmBoard(props: { store: AdeStore }) {
                                 </View>
                               );
                             }}
-                          </If>
+                          </Each>
 
                           {/* Overview & Goal Card */}
                           <View

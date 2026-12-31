@@ -295,37 +295,59 @@ function Harness() {
 
   if (params.mode === "live-stream-chat" || params.mode === "live-stream-board") {
     const doneRecord = makeCompletedSwarmRecord();
-    let liveRecord = makeLiveSwarmRecord();
-    liveRecord.started_at_ms = Date.now() - 8_000;
+    const baseLive = makeLiveSwarmRecord();
+    baseLive.started_at_ms = Date.now() - 8_000;
+    // Seed an earlier `w1` text_delta followed by a trailing `w2` tool_start so the interval
+    // exercises `apply_subagent_events`-style in-place delta merging on `w1` while `w2` remains
+    // the last event in `subagent_events`, routed through `store.ingestSnapshot` (flushSnapshots).
+    let w1Text = "w1-init";
+    let w2Text = "w2-init";
     let seq = 100;
     let snapSeq = 20;
-    const baseSnap = makeSnapshot(liveRecord, doneRecord);
+    const buildLiveRecord = (): ToolCallRecord => ({
+      ...baseLive,
+      subagent_events: [
+        ...(baseLive.subagent_events ?? []),
+        {
+          seq: 90,
+          endSeq: seq,
+          actor: "w1",
+          taskId: "t1",
+          kind: "text_delta",
+          text: w1Text,
+        },
+        {
+          seq: 95,
+          endSeq: seq,
+          actor: "w2",
+          taskId: "t2",
+          kind: "text_delta",
+          text: w2Text,
+        },
+        {
+          seq: 99,
+          actor: "w2",
+          taskId: "t2",
+          kind: "tool_start",
+          toolCallId: "tc-long-bash",
+          toolName: "bash",
+          summary: "bash cargo test",
+        },
+      ],
+    });
+    const baseSnap = makeSnapshot(buildLiveRecord(), doneRecord);
     store.connected.set(true);
-    store.snapshots.set({ "sess-live": baseSnap });
+    store.ingestSnapshot("sess-live", baseSnap);
 
     setInterval(() => {
       seq += 1;
       snapSeq += 1;
-      const prevEvents = liveRecord.subagent_events ?? [];
-      liveRecord = {
-        ...liveRecord,
-        subagent_events: [
-          ...prevEvents,
-          {
-            seq,
-            actor: "w2",
-            taskId: "t2",
-            kind: "text_delta",
-            text: ` chunk-${seq}`,
-          },
-        ],
-      };
-      store.snapshots.set({
-        "sess-live": {
-          ...baseSnap,
-          snapshot_seq: snapSeq,
-          active_tool_calls: [liveRecord],
-        },
+      w1Text += ` w1-chunk-${seq}`;
+      w2Text += ` chunk-${seq}`;
+      store.ingestSnapshot("sess-live", {
+        ...baseSnap,
+        snapshot_seq: snapSeq,
+        active_tool_calls: [buildLiveRecord()],
       });
     }, 60);
 

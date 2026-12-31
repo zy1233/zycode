@@ -127,7 +127,7 @@ def _cut(text: str) -> tuple[str, dict[str, Any] | None]:
 # again for each new call.
 MAX_PROGRESS_LINES = 20
 #: The most tasks that a ``swarm`` progress card lists (ACP extension X14).
-PROGRESS_MAX_TASKS = 30
+PROGRESS_MAX_TASKS = 40
 #: The most rows of a ``table`` block, and the most characters of one cell (X15).
 BLOCK_MAX_ROWS = 50
 BLOCK_MAX_CELL_CHARS = 80

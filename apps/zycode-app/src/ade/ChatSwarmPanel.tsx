@@ -278,7 +278,7 @@ export function ChatSwarmPanel(props: { store: AdeStore }) {
             const rawApprovals = store.snapshots()[cur.sessionId]?.pending_approvals ?? [];
             return matchSwarmApprovals(rawApprovals, cur);
           });
-          const firstApproval = computed(() => matchedApprovals().relevant[0] ?? null);
+          const activeBannerApprovals = computed(() => matchedApprovals().relevant.slice(0, 1));
           const verifierApCount = computed(() => matchedApprovals().byActor.verifier?.length ?? 0);
 
           const progressSegments = computed(() => {
@@ -411,10 +411,13 @@ export function ChatSwarmPanel(props: { store: AdeStore }) {
                   </View>
                 </If>
 
-                {/* Inline Pending Approval Banner */}
-                <If when={firstApproval()}>
+                {/* Inline Pending Approval Banner — keyed by request_id so resolving A never reuses focus for B */}
+                <Each of={activeBannerApprovals()} key={(ap: PendingApproval) => ap.request_id}>
                   {(ap) => {
-                    const isTrust = () => isProjectTrustApproval(ap());
+                    const requestId = ap().request_id;
+                    const sessionId = ap().session_id;
+                    const toolName = ap().tool_name;
+                    const isTrust = isProjectTrustApproval(ap());
                     const apActor = () => ap().origin?.actor ?? null;
                     const apTask = () => ap().origin?.taskId ?? null;
                     return (
@@ -475,7 +478,7 @@ export function ChatSwarmPanel(props: { store: AdeStore }) {
                         <Text class="w-full min-w-0 line-clamp-2 text-xs font-semibold text-foreground">
                           {t("chat.pendingApproval", {
                             count: matchedApprovals().relevant.length,
-                            tool: ap().tool_name,
+                            tool: toolName,
                             summary: ap().summary,
                           })}
                         </Text>
@@ -483,42 +486,35 @@ export function ChatSwarmPanel(props: { store: AdeStore }) {
                           <Button
                             testID="chat-swarm-approval-allow-btn"
                             onPress={() => {
-                              const cur = ap();
                               void store.respondApproval(
-                                cur.session_id,
-                                cur.request_id,
-                                cur.tool_name,
-                                isProjectTrustApproval(cur) ? "allow_always" : "allow_once",
+                                sessionId,
+                                requestId,
+                                toolName,
+                                isTrust ? "allow_always" : "allow_once",
                               );
                             }}
                             class="min-h-6 rounded bg-primary px-2 py-0.5 hover:opacity-90"
                           >
                             <Text class="text-xs font-medium text-primary-foreground">
-                              {isTrust() ? t("chat.trustRemember") : t("chat.allowOnce")}
+                              {isTrust ? t("chat.trustRemember") : t("chat.allowOnce")}
                             </Text>
                           </Button>
                           <Button
                             testID="chat-swarm-approval-reject-btn"
                             onPress={() => {
-                              const cur = ap();
-                              void store.respondApproval(
-                                cur.session_id,
-                                cur.request_id,
-                                cur.tool_name,
-                                "reject",
-                              );
+                              void store.respondApproval(sessionId, requestId, toolName, "reject");
                             }}
                             class="min-h-6 rounded bg-destructive px-2 py-0.5 hover:opacity-90"
                           >
                             <Text class="text-xs font-medium text-destructive-foreground">
-                              {isTrust() ? t("chat.dontTrust") : t("chat.reject")}
+                              {isTrust ? t("chat.dontTrust") : t("chat.reject")}
                             </Text>
                           </Button>
                         </View>
                       </View>
                     );
                   }}
-                </If>
+                </Each>
 
                 <View class="flex-row items-start justify-between gap-2 min-w-0">
                   <Text class="flex-1 min-w-0 line-clamp-2 text-xs font-semibold text-foreground">
@@ -785,12 +781,19 @@ export function ChatSwarmPanel(props: { store: AdeStore }) {
                                       ↓
                                     </Text>
                                   </If>
-                                  <If when={task().origin !== "plan"}>
-                                    <View class="shrink-0 rounded bg-secondary px-1 py-0.5">
-                                      <Text class="text-xs text-muted-foreground">
-                                        {t(`swarm.origin.${task().origin}`)}
-                                      </Text>
-                                    </View>
+                                  <If
+                                    when={(() => {
+                                      const o = task().origin;
+                                      return o === "plan" ? null : o;
+                                    })()}
+                                  >
+                                    {(origin) => (
+                                      <View class="shrink-0 rounded bg-secondary px-1 py-0.5">
+                                        <Text class="text-xs text-muted-foreground">
+                                          {t(`swarm.origin.${origin()}`)}
+                                        </Text>
+                                      </View>
+                                    )}
                                   </If>
                                 </View>
                                 <If when={Boolean(task().worker && workerTone())}>

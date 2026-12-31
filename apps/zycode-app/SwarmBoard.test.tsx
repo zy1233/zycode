@@ -14,11 +14,13 @@ import {
   formatLiveElapsedMs,
   isSwarmToolCall,
   matchSwarmApprovals,
+  mergeStableActiveToolCalls,
   parseBoardTableBlock,
   parseSwarmActivity,
   parseSwarmActivityFromEvents,
   parseSwarmOutput,
   sameSwarmRunList,
+  sameToolCallRecord,
   type SwarmRunViewCache,
   taskDependencyRole,
 } from "./src/ade/swarmModel";
@@ -1121,6 +1123,107 @@ describe("swarmBoard Tier B (ACP X16) helpers and UI", () => {
     expect(first[1]).toBe(second[1]);
   });
 
+  test("sameToolCallRecord detects earlier merged worker deltas and evicted tool_end outputs", () => {
+    const base: ToolCallRecord = {
+      tool_call_id: "swarm-live",
+      tool_name: "swarm",
+      title: "swarm audit",
+      status: "running",
+      started_at_ms: 100,
+      subagent_events: [
+        { seq: 1, endSeq: 1, actor: "w1", taskId: "t1", kind: "text_delta", text: "Hello" },
+        {
+          seq: 2,
+          actor: "w1",
+          taskId: "t1",
+          kind: "tool_end",
+          toolCallId: "tc-1",
+          toolName: "read",
+          output: "full file content",
+        },
+        {
+          seq: 3,
+          actor: "w2",
+          taskId: "t2",
+          kind: "tool_start",
+          toolCallId: "tc-2",
+          toolName: "bash",
+          summary: "bash cargo test",
+        },
+      ],
+    };
+
+    // Unchanged clone reuses prior reference.
+    const unchanged = JSON.parse(JSON.stringify(base)) as ToolCallRecord;
+    expect(sameToolCallRecord(base, unchanged)).toBe(true);
+    const stableMerged = mergeStableActiveToolCalls([base], [unchanged]);
+    expect(stableMerged?.[0]).toBe(base);
+
+    // Merged w1 text_delta while w2 still holds the trailing tool_start must NOT be treated as equal.
+    const mergedW1 = JSON.parse(JSON.stringify(base)) as ToolCallRecord;
+    mergedW1.subagent_events![0] = {
+      seq: 1,
+      endSeq: 4,
+      actor: "w1",
+      taskId: "t1",
+      kind: "text_delta",
+      text: "Hello world, this is the full answer.",
+    };
+    expect(sameToolCallRecord(base, mergedW1)).toBe(false);
+    const updatedMerged = mergeStableActiveToolCalls([base], [mergedW1]);
+    expect(updatedMerged?.[0]).toBe(mergedW1);
+
+    // Evicted older tool_end output while trailing event is unchanged must NOT be treated as equal.
+    const evictedOutput = JSON.parse(JSON.stringify(base)) as ToolCallRecord;
+    evictedOutput.subagent_events![1] = {
+      seq: 2,
+      actor: "w1",
+      taskId: "t1",
+      kind: "tool_end",
+      toolCallId: "tc-1",
+      toolName: "read",
+      output: "",
+    };
+    expect(sameToolCallRecord(base, evictedOutput)).toBe(false);
+  });
+
+  test("buildSwarmRunView keeps all 32 running tasks as doing when progress carries 32 tasks", () => {
+    const tasks = Array.from({ length: 32 }, (_, idx) => ({
+      id: `t${idx + 1}`,
+      title: `Task ${idx + 1}`,
+      prompt: `Do ${idx + 1}`,
+    }));
+    const tc: ToolCallRecord = {
+      tool_call_id: "swarm-32",
+      tool_name: "swarm",
+      title: "swarm 32",
+      status: "running",
+      started_at_ms: 100,
+      raw_input: { goal: "Run 32 workers", tasks, workers: 32, verify: "ok" },
+      progress: {
+        kind: "swarm",
+        goal: "Run 32 workers",
+        counts: { doing: 32 },
+        tasks: tasks.map((t, idx) => ({
+          id: t.id,
+          title: t.title,
+          status: "doing" as const,
+          worker: `w${idx + 1}`,
+        })),
+      },
+    };
+    const view = buildSwarmRunView({
+      sessionId: "sess-1",
+      sessionLabel: "s",
+      workspaceLabel: "w",
+      isActiveSession: true,
+      record: tc,
+    });
+    expect(view.counts.doing).toBe(32);
+    expect(view.counts.todo).toBe(0);
+    expect(view.tasks.filter((t) => t.status === "doing").length).toBe(32);
+  });
+
   test("ChatSwarmPanel keeps run tabs, worker filters, and transcript disclosures stable during rapid streaming", async () => {
     const app = await open(HARNESS, {
       ...DESKTOP,
@@ -1143,9 +1246,16 @@ describe("swarmBoard Tier B (ACP X16) helpers and UI", () => {
     );
 
     await app.clock!.runFor(350);
-    // Disclosure must still be open and live text deltas must have arrived.
+    // Disclosure must still be open and live merged deltas must have arrived through flushSnapshots.
     expect(app.texts().some((t) => t.includes("Checking expiry skew handling."))).toBe(true);
     expect(app.texts().some((t) => t.includes("chunk-10"))).toBe(true);
+
+    // Earlier w1 text_delta must also stay unfrozen while w2 holds the trailing tool_start.
+    await app.press("id:chat-swarm-transcript-actor-w1");
+    await app.waitUntil(
+      () => app.texts().some((t) => t.includes("w1-chunk-10")),
+      { timeout: 5000 },
+    );
 
     // Switching to another run tab during live updates sticks without jumping back.
     await app.press("id:chat-swarm-run-swarm-done-1");

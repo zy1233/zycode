@@ -1067,6 +1067,131 @@ export function buildSwarmRunView(input: {
 
 export type SwarmRunViewCache = WeakMap<ToolCallRecord, { key: string; view: SwarmRunView }>;
 
+/**
+ * Compares two `ToolCallRecord` snapshots for UI equivalence so unchanged active tool calls keep
+ * their object reference across streaming frames. Inspects every X16 `subagent_events` entry
+ * (not just the last) because `apply_subagent_events` merges `text_delta`/`thought_delta` chunks
+ * into an actor's earlier event and evicts older `tool_end` outputs when the byte budget fills.
+ */
+export function sameToolCallRecord(a: ToolCallRecord, b: ToolCallRecord): boolean {
+  if (a === b) return true;
+  if (
+    a.tool_call_id !== b.tool_call_id ||
+    a.status !== b.status ||
+    a.title !== b.title ||
+    a.tool_name !== b.tool_name ||
+    a.exit_code !== b.exit_code ||
+    a.started_at_ms !== b.started_at_ms ||
+    a.finished_at_ms !== b.finished_at_ms ||
+    (a.output ?? "") !== (b.output ?? "") ||
+    (a.subagent_events_dropped ?? 0) !== (b.subagent_events_dropped ?? 0) ||
+    (a.progress_lines?.length ?? 0) !== (b.progress_lines?.length ?? 0) ||
+    (a.diffs?.length ?? 0) !== (b.diffs?.length ?? 0) ||
+    (a.blocks?.length ?? 0) !== (b.blocks?.length ?? 0) ||
+    (a.subagent_events?.length ?? 0) !== (b.subagent_events?.length ?? 0) ||
+    (a.subagent_usage?.length ?? 0) !== (b.subagent_usage?.length ?? 0) ||
+    Boolean(a.mcp_app) !== Boolean(b.mcp_app)
+  ) {
+    return false;
+  }
+  const evA = a.subagent_events ?? [];
+  const evB = b.subagent_events ?? [];
+  for (let i = 0; i < evA.length; i += 1) {
+    const ea = evA[i];
+    const eb = evB[i];
+    if (
+      ea.seq !== eb.seq ||
+      ea.endSeq !== eb.endSeq ||
+      ea.kind !== eb.kind ||
+      ea.actor !== eb.actor ||
+      (ea.taskId ?? null) !== (eb.taskId ?? null)
+    ) {
+      return false;
+    }
+    if (ea.kind === "text_delta" || ea.kind === "thought_delta") {
+      if (eb.kind !== ea.kind || ea.text.length !== eb.text.length || ea.text !== eb.text) {
+        return false;
+      }
+    } else if (ea.kind === "tool_end") {
+      if (
+        eb.kind !== "tool_end" ||
+        ea.toolCallId !== eb.toolCallId ||
+        Boolean(ea.isError) !== Boolean(eb.isError) ||
+        (ea.output?.length ?? 0) !== (eb.output?.length ?? 0) ||
+        (ea.output ?? "") !== (eb.output ?? "")
+      ) {
+        return false;
+      }
+    } else if (ea.kind === "tool_start") {
+      if (
+        eb.kind !== "tool_start" ||
+        ea.toolCallId !== eb.toolCallId ||
+        ea.toolName !== eb.toolName ||
+        ea.summary !== eb.summary
+      ) {
+        return false;
+      }
+    } else if (ea.kind === "status") {
+      if (
+        eb.kind !== "status" ||
+        ea.state !== eb.state ||
+        (ea.detail ?? null) !== (eb.detail ?? null)
+      ) {
+        return false;
+      }
+    } else if (ea.kind === "usage") {
+      if (
+        eb.kind !== "usage" ||
+        (ea.input ?? 0) !== (eb.input ?? 0) ||
+        (ea.output ?? 0) !== (eb.output ?? 0) ||
+        (ea.totalTokens ?? 0) !== (eb.totalTokens ?? 0) ||
+        (ea.costTotal ?? null) !== (eb.costTotal ?? null)
+      ) {
+        return false;
+      }
+    }
+  }
+  const plA = a.progress_lines ?? [];
+  const plB = b.progress_lines ?? [];
+  for (let i = 0; i < plA.length; i += 1) {
+    if (plA[i] !== plB[i]) return false;
+  }
+  if (JSON.stringify(a.progress ?? null) !== JSON.stringify(b.progress ?? null)) {
+    return false;
+  }
+  if (JSON.stringify(a.subagent_usage ?? null) !== JSON.stringify(b.subagent_usage ?? null)) {
+    return false;
+  }
+  if ((a.blocks?.length ?? 0) > 0 && JSON.stringify(a.blocks) !== JSON.stringify(b.blocks)) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Reuses unchanged `ToolCallRecord` object references from `prior` so downstream caches and
+ * keyed `<Each>` rows do not rebuild untouched runs when unrelated snapshot fields change.
+ */
+export function mergeStableActiveToolCalls(
+  prior: ToolCallRecord[] | undefined,
+  next: ToolCallRecord[] | undefined,
+): ToolCallRecord[] | undefined {
+  if (!prior || !next || prior.length === 0 || next.length === 0) return next;
+  let allSame = prior.length === next.length;
+  const priorById = new Map<string, ToolCallRecord>();
+  for (const tc of prior) priorById.set(tc.tool_call_id, tc);
+  const merged = next.map((tc, idx) => {
+    const prev = priorById.get(tc.tool_call_id);
+    if (prev && sameToolCallRecord(prev, tc)) {
+      if (allSame && prior[idx] !== prev) allSame = false;
+      return prev;
+    }
+    allSame = false;
+    return tc;
+  });
+  return allSame ? prior : merged;
+}
+
 /** True when two swarm run lists contain the exact same cached `SwarmRunView` objects in order. */
 export function sameSwarmRunList(a: SwarmRunView[], b: SwarmRunView[]): boolean {
   if (a === b) return true;

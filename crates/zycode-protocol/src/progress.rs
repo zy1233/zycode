@@ -15,7 +15,7 @@ use serde_json::Value;
 pub const ACP_PROGRESS_META: &str = "pi/progress";
 
 /// The most tasks that a `swarm` progress lists. `more` counts the others.
-pub const PROGRESS_MAX_TASKS: usize = 30;
+pub const PROGRESS_MAX_TASKS: usize = 40;
 
 /// One task of a `swarm` board, as the progress card shows it.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
