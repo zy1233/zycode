@@ -87,25 +87,30 @@ model to call by itself. `pi-rust` has the same tool and command
 (`crates/zycode-acp/src/swarm.rs`).
 
 - The session agent is the coordinator: it gives the goal, a first board of 1 to 12 tasks
-  (`id`, `title`, `prompt`, `depends_on`) and what the verifier must check.
+  (scaling up to `max(12, max_workers)` when `[swarm] max_workers` is above 12; each task has
+  `id`, `title`, `prompt`, `depends_on`), and what the verifier must check.
 - Workers are sub-agents of the same executor as `task`. Up to `workers` (default
-  `[swarm] workers`, 3; at most 6) run at the same time, one task each, a new context for each
-  task, all in the same folder (no worktrees). A task starts when its `depends_on` are done; a
-  failed task makes the tasks that wait for it `skipped`.
+  `[swarm] workers`, 3; up to `[swarm] max_workers`, default 6 and configurable up to 32) run at
+  the same time, one task each, a new context for each task, all in the same folder (no
+  worktrees). A task starts when its `depends_on` are done; a failed task makes the tasks that
+  wait for it `skipped`.
 - A worker has the coding tools and `board`: read the board, leave a short note for the other
-  workers, or add a follow-up task (at most 20 tasks on the board). `board` changes only the
-  board in memory, so its calls do not go through the permission check; every other tool call
+  workers, or add a follow-up task (at most 20 tasks on the board, scaling up to
+  `max(20, max_plan_tasks + 8)` when `[swarm] max_workers` is above 12). `board` changes only
+  the board in memory, so its calls do not go through the permission check; every other tool call
   of a worker does, with `origin.kind = "subagent"` and the label `swarm wN: <title>`. With no
   check, `swarm` refuses.
-- When no task can start, the verifier (only `read`, `grep`, `find`, `ls`, `bash`) checks the
-  work and answers `PASS` or `FAIL` with findings. Each finding becomes a task, up to
-  `[swarm] rounds` (2) times.
+- When no task can start, if at least one task finished (`done`), the verifier (only `read`,
+  `grep`, `find`, `ls`, `bash`) checks the work and answers `PASS` or `FAIL` with findings. Each
+  finding becomes a task, up to `[swarm] rounds` (2) times. If no task reached `done` (all failed
+  or were skipped), the verifier is skipped (`Verifier: NONE`); a worker that timed out or failed
+  after editing files may leave unchecked changes in the folder for the coordinator to inspect.
 - Progress lines name the worker (`w2 bash pytest -q`). A cancel stops every worker.
 - The result is the board, each task's answer and the last verdict, cut to the limits of
   `bash` output. `details` has the tasks, the verdicts and the usage of all the agents (not
   added to the parent message).
 - No annotations, as `task`: `ask` mode and Auto ask before each call.
-- `[swarm] timeout_seconds` (900) limits one worker or verifier run. `[swarm] prefer` was
+- `[swarm] timeout_seconds` (1800) limits one worker or verifier run. `[swarm] prefer` was
   removed: use swarm mode (`/swarm <job>` or `/swarm on`).
 
 ## How a script runs

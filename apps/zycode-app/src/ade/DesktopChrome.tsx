@@ -857,8 +857,8 @@ export function DesktopStatusBar(props: { store: AdeStore }) {
           <Text class="text-xs text-muted-foreground">{homeLabel()}</Text>
         </Button>
 
-        {ws() ? (
-          <>
+        <If when={Boolean(ws())}>
+          <View class="flex-row items-center gap-2">
             <Text class="text-xs text-muted-foreground">·</Text>
             <Button
               testID="statusbar-trust-btn"
@@ -871,20 +871,20 @@ export function DesktopStatusBar(props: { store: AdeStore }) {
               class="flex-row items-center gap-1 rounded bg-transparent px-1.5 py-0.5 hover:bg-sidebar-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
             >
               <AppIcon
-                name={ws()!.trusted ? "shield-check" : "shield-alert"}
+                name={ws()?.trusted ? "shield-check" : "shield-alert"}
                 size={12}
-                class={ws()!.trusted ? "tint-ok" : "tint-warn"}
+                class={ws()?.trusted ? "tint-ok" : "tint-warn"}
               />
               <Text
                 class={
-                  ws()!.trusted ? "text-xs font-medium text-ok" : "text-xs font-medium text-warn"
+                  ws()?.trusted ? "text-xs font-medium text-ok" : "text-xs font-medium text-warn"
                 }
               >
-                {ws()!.trusted ? t("statusbar.trusted") : t("statusbar.untrusted")}
+                {ws()?.trusted ? t("statusbar.trusted") : t("statusbar.untrusted")}
               </Text>
             </Button>
-          </>
-        ) : null}
+          </View>
+        </If>
       </View>
 
       <View class="flex-row flex-wrap items-center gap-2.5">
@@ -905,42 +905,49 @@ export function DesktopStatusBar(props: { store: AdeStore }) {
 
         <Text class="text-xs text-muted-foreground">{modeLabel()}</Text>
 
-        {snap()?.session_meta.context_usage && snap()!.session_meta.context_usage!.size > 0 ? (
+        <If
+          when={Boolean(
+            snap()?.session_meta.context_usage && snap()!.session_meta.context_usage!.size > 0,
+          )}
+        >
           <Text testID="statusbar-context" class="text-xs text-muted-foreground">
-            {t("statusbar.ctxLabel", {
-              pct: Math.round(
-                (snap()!.session_meta.context_usage!.used /
-                  snap()!.session_meta.context_usage!.size) *
-                  100,
-              ),
-            })}
+            {(() => {
+              const usage = snap()?.session_meta.context_usage;
+              if (!usage || usage.size <= 0) return "";
+              return t("statusbar.ctxLabel", {
+                pct: Math.round((usage.used / usage.size) * 100),
+              });
+            })()}
           </Text>
-        ) : null}
+        </If>
 
-        {(() => {
-          const runningSwarms = store.runningSwarmRuns();
-          if (runningSwarms.length === 0) return null;
-          const first = runningSwarms[0];
-          const label =
-            runningSwarms.length === 1 && first.counts.total > 0
-              ? t("statusbar.swarmRunning", {
-                  done: first.counts.done,
-                  total: first.counts.total,
-                })
-              : t("statusbar.swarmRunningCount", { count: runningSwarms.length });
-          return (
-            <Button
-              testID="statusbar-swarm-btn"
-              accessibilityLabel={t("statusbar.swarmA11y")}
-              tooltip={<AppTooltip label={t("statusbar.swarmA11y")} placement="top" />}
-              onPress={() => store.openSwarmBoard(first.sessionId, first.toolCallId)}
-              class="flex-row items-center gap-1 rounded bg-primary px-2 py-0.5 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              <AppIcon name="kanban" size={12} class="tint-primary-foreground" />
-              <Text class="text-xs font-semibold text-primary-foreground">{label}</Text>
-            </Button>
-          );
-        })()}
+        <If when={store.runningSwarmRuns().length > 0}>
+          <Button
+            testID="statusbar-swarm-btn"
+            accessibilityLabel={t("statusbar.swarmA11y")}
+            tooltip={<AppTooltip label={t("statusbar.swarmA11y")} placement="top" />}
+            onPress={() => {
+              const first = store.runningSwarmRuns()[0];
+              if (first) store.openSwarmBoard(first.sessionId, first.toolCallId);
+            }}
+            class="flex-row items-center gap-1 rounded bg-primary px-2 py-0.5 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <AppIcon name="kanban" size={12} class="tint-primary-foreground" />
+            <Text class="text-xs font-semibold text-primary-foreground">
+              {(() => {
+                const runningSwarms = store.runningSwarmRuns();
+                const first = runningSwarms[0];
+                if (!first) return "";
+                return runningSwarms.length === 1 && first.counts.total > 0
+                  ? t("statusbar.swarmRunning", {
+                      done: first.counts.done,
+                      total: first.counts.total,
+                    })
+                  : t("statusbar.swarmRunningCount", { count: runningSwarms.length });
+              })()}
+            </Text>
+          </Button>
+        </If>
 
         <Button
           testID="statusbar-approvals-btn"

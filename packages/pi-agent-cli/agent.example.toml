@@ -259,6 +259,14 @@ paths = ["~/.zycode/skills", ".pi/skills"]
 # thinking = "off"           # "off" (default, fastest) | "inherit" (match session thinking_level)
 # timeout_seconds = 120      # per-question timeout in seconds (5 to 600)
 
+[swarm]
+# Parallel workers and a verifier on one shared task board (`/swarm <job>` or `/swarm on`; both engines).
+# enabled = false            # true: offer the `swarm` tool on every turn; false: only while swarm mode is on
+# max_workers = 6            # maximum parallel workers allowed (1 to 32; default 6)
+# workers = 3                # default parallel workers when omitted by the model (1 to max_workers)
+# rounds = 2                 # verifier fix rounds (0 to 3)
+# timeout_seconds = 1800     # timeout per worker or verifier run, in seconds (above 0)
+
 [memory]
 # Notes for later sessions, and the search in old ones (both engines). Not in the chat gateway,
 # with `-p` or in sub-agents. Design: docs/specs/2026-12-25-memory-and-session-search.md

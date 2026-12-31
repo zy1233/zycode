@@ -32,7 +32,7 @@ use zycode_protocol::{
     ApprovalOrigin, BLOCK_MAX_ROWS, MAX_SUBAGENT_EVENT_TEXT_BYTES, PROGRESS_MAX_TASKS,
     SubagentEvent, SubagentEventKind, truncate_utf8,
 };
-use zycode_safety::pydantic::{Field, Kind, Model as Params};
+use zycode_safety::pydantic::{Field, Kind, Model as Params, validate_fields};
 
 use crate::agents::{AgentDefinition, AgentSource};
 use crate::task::{
@@ -44,6 +44,8 @@ pub const NAME: &str = "swarm";
 pub const SNIPPET: &str = "Run a job with parallel workers and a verifier on a shared task board";
 pub const GUIDELINE: &str = "The `swarm` tool runs a job as a team, and you are its coordinator. Give the goal with every fact the workers need, a board of tasks that workers can do at the same time, and what the verifier must check (for example the test command). Put all the work on one file in one task, so that two workers do not edit the same file, and use `depends_on` for order. Work that is all in one file, or that is tied together, can be one task: the verifier still checks the result. Workers run in parallel in the same folder, each with its own context and the coding tools; they do not see this conversation. The tool returns the board and the verifier's verdict. Then check the result yourself and fix what is left, or call `swarm` again.";
 pub const DESCRIPTION: &str = "Run a job as a team: parallel workers do the tasks of a shared board, then a verifier checks the work. Use it for a job with several parts, such as different files, modules, features or tests. You write the plan. Workers do not see this conversation, so put every fact in the goal and in each task. Returns the board and the verifier's verdict.";
+pub const WORKER_SCOPE_RULES: &str = "Stay within the current working directory. Do not search or scan outside the project (such as ~, $HOME, user profile folders, OneDrive or other cloud-synced folders, /tmp, or ~/.zycode) unless the goal, your task or a tool result names a path there, and prefer the built-in find, grep, read, and ls tools over shell find or grep.";
+pub const VERIFIER_SCOPE_RULES: &str = "Stay within the current working directory. Do not search or scan outside the project (such as ~, $HOME, user profile folders, OneDrive or other cloud-synced folders, /tmp, or ~/.zycode) unless the goal, your task or a tool result names a path there, and prefer the built-in find, grep, read, and ls tools over shell find or grep. Worker outputs and notes exist only on the board above and are never saved as files under ~/.zycode, /tmp, or $HOME; if a task failed, timed out, or was skipped, treat its output as unavailable instead of searching the filesystem for it.";
 
 /// Swarm mode (`pi-dynamic-workflows`, decision S4): `/swarm <job>` turns it on for the session
 /// and sends the model `COMMAND_INSTRUCTION`, a blank line and the job; `/swarm on` turns it on
@@ -94,13 +96,14 @@ pub fn parse_command(args: &str) -> Command<'_> {
 pub const MAX_PLAN_TASKS: usize = 12;
 pub const MAX_BOARD_TASKS: usize = 20;
 pub const MAX_WORKERS: u32 = 6;
+pub const MAX_WORKERS_LIMIT: u32 = 32;
 pub const MAX_ROUNDS: u32 = 3;
 pub const MAX_NOTES: usize = 50;
 pub const MAX_NOTE_CHARS: usize = 500;
 pub const MAX_FINDINGS_PER_ROUND: usize = 6;
 pub const DEFAULT_WORKERS: u32 = 3;
 pub const DEFAULT_ROUNDS: u32 = 2;
-pub const DEFAULT_TIMEOUT_SECONDS: f64 = 900.0;
+pub const DEFAULT_TIMEOUT_SECONDS: f64 = 1800.0;
 const RESULT_LINE_CHARS: usize = 160;
 const VERIFIER_TOOLS: [&str; 5] = ["read", "grep", "find", "ls", "bash"];
 
@@ -116,17 +119,6 @@ static TASK_SPEC: Params = Params {
         Field::required("title", Kind::Str).length(Some(1), Some(120)),
         Field::required("prompt", Kind::Str).length(Some(1), None),
         Field::optional("depends_on", Kind::List(&Kind::Str)),
-    ],
-};
-
-/// `SwarmParams` of `swarm.py` (the id pattern and the list lengths are checked in `execute`).
-pub static SWARM_PARAMS: Params = Params {
-    name: "SwarmParams",
-    fields: &[
-        Field::required("goal", Kind::Str).length(Some(1), None),
-        Field::required("tasks", Kind::List(&Kind::Model(&TASK_SPEC))),
-        Field::required("verify", Kind::Str).length(Some(1), None),
-        Field::optional("workers", Kind::Int).range(1, MAX_WORKERS as i64),
     ],
 };
 
@@ -147,6 +139,7 @@ static BOARD_PARAMS: Params = Params {
 #[derive(Debug, Clone, PartialEq)]
 pub struct SwarmSettings {
     pub workers: u32,
+    pub max_workers: u32,
     pub rounds: u32,
     pub timeout_seconds: f64,
 }
@@ -155,9 +148,26 @@ impl Default for SwarmSettings {
     fn default() -> Self {
         Self {
             workers: DEFAULT_WORKERS,
+            max_workers: MAX_WORKERS,
             rounds: DEFAULT_ROUNDS,
             timeout_seconds: DEFAULT_TIMEOUT_SECONDS,
         }
+    }
+}
+
+impl SwarmSettings {
+    pub fn effective_max_workers(&self) -> u32 {
+        self.max_workers
+            .max(self.workers)
+            .clamp(1, MAX_WORKERS_LIMIT)
+    }
+
+    pub fn effective_max_plan_tasks(&self) -> usize {
+        MAX_PLAN_TASKS.max(self.effective_max_workers() as usize)
+    }
+
+    pub fn effective_max_board_tasks(&self) -> usize {
+        MAX_BOARD_TASKS.max(self.effective_max_plan_tasks() + 8)
     }
 }
 
@@ -198,12 +208,25 @@ struct BoardTask {
 }
 
 /// The shared board of one `swarm` call, in insertion order.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct Board {
     goal: String,
     tasks: Vec<BoardTask>,
     notes: Vec<(String, String)>,
+    max_tasks: usize,
     next_added: usize,
+}
+
+impl Default for Board {
+    fn default() -> Self {
+        Self {
+            goal: String::new(),
+            tasks: Vec::new(),
+            notes: Vec::new(),
+            max_tasks: MAX_BOARD_TASKS,
+            next_added: 0,
+        }
+    }
 }
 
 fn first_line(text: Option<&str>) -> String {
@@ -303,9 +326,10 @@ impl Board {
         origin: &str,
         task_id: Option<String>,
     ) -> Result<String, String> {
-        if self.tasks.len() >= MAX_BOARD_TASKS {
+        if self.tasks.len() >= self.max_tasks {
             return Err(format!(
-                "The board is full ({MAX_BOARD_TASKS} tasks); the task was not added."
+                "The board is full ({} tasks); the task was not added.",
+                self.max_tasks
             ));
         }
         let unknown: Vec<&str> = depends_on
@@ -583,7 +607,7 @@ fn add_usage(total: &mut Map<String, Value>, usage: &Value) {
 
 fn worker_prompt(board: &Board, task: &BoardTask, worker: &str) -> String {
     format!(
-        "You are worker {worker} in a swarm. Several workers work at the same time, in the same folder, on one goal. Do only your task.\n\nGoal:\n{}\n\nYour task ({}): {}\n{}\n\nThe board now:\n{}\n\nUse the `board` tool to read the board again, to leave a short note for the other workers (for example which files you changed or own), or to add a follow-up task that is outside your task. Do not edit a file that a note says another worker owns. End with a short answer: the first line says what you did; then the files you changed and anything left undone.",
+        "You are worker {worker} in a swarm. Several workers work at the same time, in the same folder, on one goal. Do only your task.\n\nGoal:\n{}\n\nYour task ({}): {}\n{}\n\nThe board now:\n{}\n\nUse the `board` tool to read the board again, to leave a short note for the other workers (for example which files you changed or own), or to add a follow-up task that is outside your task. Do not edit a file that a note says another worker owns. {WORKER_SCOPE_RULES} End with a short answer: the first line says what you did; then the files you changed and anything left undone.",
         board.goal,
         task.id,
         task.title,
@@ -594,7 +618,7 @@ fn worker_prompt(board: &Board, task: &BoardTask, worker: &str) -> String {
 
 fn verifier_prompt(board: &Board, verify: &str) -> String {
     format!(
-        "You are the verifier of a swarm. Workers did the tasks on the board below for one goal. Check the work; do not fix it and do not change files.\n\nGoal:\n{}\n\nThe board:\n{}\n\nWhat to check:\n{verify}\n\nAnswer in this format. The first line is only PASS or FAIL. For FAIL, then one line for each problem, starting with '- ', each written as a complete job that a worker who does not see this check can do (file, what is wrong, what is expected).",
+        "You are the verifier of a swarm. Workers did the tasks on the board below for one goal. Check the work; do not fix it and do not change files.\n\nGoal:\n{}\n\nThe board:\n{}\n\nWhat to check:\n{verify}\n\n{VERIFIER_SCOPE_RULES}\n\nAnswer in this format. The first line is only PASS or FAIL. For FAIL, then one line for each problem, starting with '- ', each written as a complete job that a worker who does not see this check can do (file, what is wrong, what is expected).",
         board.goal,
         board.render()
     )
@@ -1287,6 +1311,18 @@ impl SwarmRun {
     async fn run(&self, signal: &CancellationToken) {
         for round in 0..=self.settings.rounds {
             self.run_board(signal).await;
+            let any_done = self
+                .shared
+                .board
+                .lock_ignore_poison()
+                .tasks
+                .iter()
+                .any(|task| task.status == Status::Done);
+            if !any_done {
+                self.shared
+                    .log("verifier skipped (no completed tasks)".to_string());
+                return;
+            }
             let (verdict, findings) = self.verify(round, signal).await;
             if verdict != "FAIL" || findings.is_empty() || round == self.settings.rounds {
                 return;
@@ -1439,6 +1475,8 @@ impl AgentTool for SwarmTool {
         DESCRIPTION
     }
     fn parameters(&self) -> Value {
+        let max_workers = self.settings.effective_max_workers();
+        let max_plan_tasks = self.settings.effective_max_plan_tasks();
         json!({
             "type": "object",
             "properties": {
@@ -1450,8 +1488,8 @@ impl AgentTool for SwarmTool {
                 "tasks": {
                     "type": "array",
                     "minItems": 1,
-                    "maxItems": MAX_PLAN_TASKS,
-                    "description": format!("The first board: 1 to {MAX_PLAN_TASKS} tasks."),
+                    "maxItems": max_plan_tasks,
+                    "description": format!("The first board: 1 to {max_plan_tasks} tasks."),
                     "items": {
                         "type": "object",
                         "properties": {
@@ -1488,15 +1526,23 @@ impl AgentTool for SwarmTool {
                 "workers": {
                     "type": ["integer", "null"],
                     "minimum": 1,
-                    "maximum": MAX_WORKERS,
-                    "description": format!("Workers at the same time (1 to {MAX_WORKERS}). Leave it out for the default."),
+                    "maximum": max_workers,
+                    "description": format!("Workers at the same time (1 to {max_workers}). Leave it out for the default."),
                 },
             },
             "required": ["goal", "tasks", "verify"],
         })
     }
     fn validate_arguments(&self, args: Value) -> Result<Value, String> {
-        SWARM_PARAMS.validate(&args)
+        const TASK_SPEC_KIND: Kind = Kind::Model(&TASK_SPEC);
+        let max_workers = i64::from(self.settings.effective_max_workers());
+        let fields = [
+            Field::required("goal", Kind::Str).length(Some(1), None),
+            Field::required("tasks", Kind::List(&TASK_SPEC_KIND)),
+            Field::required("verify", Kind::Str).length(Some(1), None),
+            Field::optional("workers", Kind::Int).range(1, max_workers),
+        ];
+        validate_fields("SwarmParams", &fields, &args)
     }
     async fn execute(
         &self,
@@ -1505,10 +1551,13 @@ impl AgentTool for SwarmTool {
         signal: CancellationToken,
         on_update: UpdateSink,
     ) -> Result<ToolResult, String> {
+        let max_workers = self.settings.effective_max_workers();
+        let max_plan_tasks = self.settings.effective_max_plan_tasks();
+        let max_board_tasks = self.settings.effective_max_board_tasks();
         let specs = specs_of(&args["tasks"]);
-        if specs.is_empty() || specs.len() > MAX_PLAN_TASKS {
+        if specs.is_empty() || specs.len() > max_plan_tasks {
             return Ok(refusal(format!(
-                "The swarm was not run: the first board must have 1 to {MAX_PLAN_TASKS} tasks."
+                "The swarm was not run: the first board must have 1 to {max_plan_tasks} tasks."
             )));
         }
         if let Some(bad) = specs.iter().find(|s| !ID_RE.is_match(&s.id)) {
@@ -1528,6 +1577,7 @@ impl AgentTool for SwarmTool {
         }
         let mut board = Board {
             goal: args["goal"].as_str().unwrap_or_default().to_string(),
+            max_tasks: max_board_tasks,
             ..Board::default()
         };
         for spec in &specs {
@@ -1547,7 +1597,8 @@ impl AgentTool for SwarmTool {
         let workers = args["workers"]
             .as_u64()
             .and_then(|n| u32::try_from(n).ok())
-            .unwrap_or(self.settings.workers);
+            .unwrap_or(self.settings.workers)
+            .clamp(1, max_workers);
         let run = SwarmRun {
             host: self.host.clone(),
             shared: Arc::new(Shared {
@@ -1773,5 +1824,29 @@ mod tests {
         zycode_protocol::apply_subagent_events(&mut target, &mut usage, &mut dropped, &seen);
         let total_tokens: u64 = usage.iter().map(|u| u.total_tokens).sum();
         assert_eq!(total_tokens, 4 * 125 * 15);
+    }
+
+    #[test]
+    fn worker_and_verifier_prompts_constrain_search_scope() {
+        let mut board = Board {
+            goal: "Audit repo".into(),
+            ..Default::default()
+        };
+        board
+            .add("Check", "Inspect src", vec![], "plan", Some("t1".into()))
+            .unwrap();
+        let w = worker_prompt(&board, &board.tasks[0], "w1");
+        let v = verifier_prompt(&board, "Check findings");
+        assert!(w.contains(WORKER_SCOPE_RULES));
+        assert!(v.contains(VERIFIER_SCOPE_RULES));
+        assert!(w.contains("OneDrive") && w.contains("~/.zycode"));
+        assert!(w.contains("unless the goal, your task or a tool result names a path there"));
+        assert!(v.contains("never saved as files") && v.contains("OneDrive"));
+        assert!(v.contains("unless the goal, your task or a tool result names a path there"));
+        let max_settings = SwarmSettings {
+            max_workers: MAX_WORKERS_LIMIT,
+            ..SwarmSettings::default()
+        };
+        assert!(PROGRESS_MAX_TASKS >= max_settings.effective_max_board_tasks());
     }
 }

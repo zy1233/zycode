@@ -163,12 +163,7 @@ type Problem = (&'static str, String);
 impl Model {
     /// `Model.model_validate(input)`, then `model_dump()`; or `str(ValidationError)`.
     pub fn validate(&self, input: &Value) -> Result<Value, String> {
-        let mut errors = Vec::new();
-        let out = self.validate_at(input, &mut Vec::new(), &mut errors);
-        match out {
-            Some(value) if errors.is_empty() => Ok(value),
-            _ => Err(error_text(self.name, &errors)),
-        }
+        validate_fields(self.name, self.fields, input)
     }
 
     fn validate_at(
@@ -177,48 +172,70 @@ impl Model {
         loc: &mut Vec<Loc>,
         errors: &mut Vec<LineError>,
     ) -> Option<Value> {
-        let Some(object) = input.as_object() else {
-            errors.push(LineError {
-                loc: loc.clone(),
-                kind: "model_type",
-                message: format!(
-                    "Input should be a valid dictionary or instance of {}",
-                    self.name
-                ),
-                input: input.clone(),
-            });
-            return None;
-        };
-        let mut out = Map::new();
-        let mut ok = true;
-        for field in self.fields {
-            loc.push(Loc::Key(field.name));
-            match object.get(field.name) {
-                None => match field.default {
-                    DefaultValue::Required => {
-                        errors.push(LineError {
-                            loc: loc.clone(),
-                            kind: "missing",
-                            message: "Field required".into(),
-                            input: input.clone(),
-                        });
-                        ok = false;
-                    }
-                    default => {
-                        out.insert(field.name.into(), default.value());
-                    }
-                },
-                Some(value) => match field.check(value, loc, errors) {
-                    Some(value) => {
-                        out.insert(field.name.into(), value);
-                    }
-                    None => ok = false,
-                },
-            }
-            loc.pop();
-        }
-        ok.then_some(Value::Object(out))
+        validate_fields_at(self.name, self.fields, input, loc, errors)
     }
+}
+
+/// Validate `input` against a dynamic slice of [`Field`]s using the same pydantic rules as
+/// [`Model::validate`].
+pub fn validate_fields(
+    name: &'static str,
+    fields: &[Field],
+    input: &Value,
+) -> Result<Value, String> {
+    let mut errors = Vec::new();
+    let out = validate_fields_at(name, fields, input, &mut Vec::new(), &mut errors);
+    match out {
+        Some(value) if errors.is_empty() => Ok(value),
+        _ => Err(error_text(name, &errors)),
+    }
+}
+
+fn validate_fields_at(
+    name: &'static str,
+    fields: &[Field],
+    input: &Value,
+    loc: &mut Vec<Loc>,
+    errors: &mut Vec<LineError>,
+) -> Option<Value> {
+    let Some(object) = input.as_object() else {
+        errors.push(LineError {
+            loc: loc.clone(),
+            kind: "model_type",
+            message: format!("Input should be a valid dictionary or instance of {name}"),
+            input: input.clone(),
+        });
+        return None;
+    };
+    let mut out = Map::new();
+    let mut ok = true;
+    for field in fields {
+        loc.push(Loc::Key(field.name));
+        match object.get(field.name) {
+            None => match field.default {
+                DefaultValue::Required => {
+                    errors.push(LineError {
+                        loc: loc.clone(),
+                        kind: "missing",
+                        message: "Field required".into(),
+                        input: input.clone(),
+                    });
+                    ok = false;
+                }
+                default => {
+                    out.insert(field.name.into(), default.value());
+                }
+            },
+            Some(value) => match field.check(value, loc, errors) {
+                Some(value) => {
+                    out.insert(field.name.into(), value);
+                }
+                None => ok = false,
+            },
+        }
+        loc.pop();
+    }
+    ok.then_some(Value::Object(out))
 }
 
 impl Field {

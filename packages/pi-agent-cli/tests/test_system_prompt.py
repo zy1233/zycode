@@ -70,6 +70,22 @@ def test_default_coding_tools_prompt_structure():
     assert f"Current working directory: {_CWD}" in prompt
 
 
+def test_the_prompt_constrains_search_to_workspace():
+    """Do not scan outside cwd (~, OneDrive, /tmp, ~/.zycode) unless explicitly requested."""
+    from pi_agent_cli.system_prompt import WORKSPACE_SCOPE_GUIDELINE
+
+    tools = create_coding_tools(_CWD)
+    prompt = build_coding_agent_harness_system_prompt(
+        cwd=_CWD,
+        tools=tools,
+        active_tool_names=[tool.name for tool in tools],
+    )
+    assert prompt.count(f"- {WORKSPACE_SCOPE_GUIDELINE}") == 1
+    assert "or a tool result or a skill names a path there" in prompt
+    no_tools = build_coding_agent_harness_system_prompt(cwd=_CWD, tools=[], active_tool_names=[])
+    assert WORKSPACE_SCOPE_GUIDELINE not in no_tools
+
+
 def test_the_prompt_asks_to_claim_verified_only_for_commands_that_ran():
     """Zycode rule U4 (user's decision, 2026-12-18): the last guideline, with or without tools."""
     from pi_agent_cli.system_prompt import VERIFIED_CLAIMS_GUIDELINE

@@ -328,9 +328,10 @@ class AdvisorConfig:
 
 DEFAULT_SWARM_WORKERS = 3
 MAX_SWARM_WORKERS = 6
+MAX_SWARM_WORKERS_LIMIT = 32
 DEFAULT_SWARM_ROUNDS = 2
 MAX_SWARM_ROUNDS = 3
-DEFAULT_SWARM_TIMEOUT_SECONDS = 900.0
+DEFAULT_SWARM_TIMEOUT_SECONDS = 1800.0
 
 
 @dataclass(frozen=True)
@@ -338,6 +339,7 @@ class SwarmConfig:
     """The ``[swarm]`` table of ``agent.toml``: the ``swarm`` tool (multi-agent M4, version 1).
 
     Off unless ``enabled``. ``workers`` is the default number of workers at the same time,
+    ``max_workers`` the maximum number of parallel workers allowed (1 to 32, default 6),
     ``rounds`` the verifier's fix rounds, ``timeout_seconds`` the limit of one worker or
     verifier run. ``enabled`` makes the tool available in every turn; without it, the tool is
     there only while the user has swarm mode on (``/swarm <job>`` or ``/swarm on``). The other
@@ -346,6 +348,7 @@ class SwarmConfig:
 
     enabled: bool = False
     workers: int = DEFAULT_SWARM_WORKERS
+    max_workers: int = MAX_SWARM_WORKERS
     rounds: int = DEFAULT_SWARM_ROUNDS
     timeout_seconds: float = DEFAULT_SWARM_TIMEOUT_SECONDS
     notes: tuple[str, ...] = ()
@@ -354,6 +357,7 @@ class SwarmConfig:
         return {
             "enabled": self.enabled,
             "workers": self.workers,
+            "max_workers": self.max_workers,
             "rounds": self.rounds,
             "timeout_seconds": self.timeout_seconds,
         }
@@ -1410,7 +1414,7 @@ def _intelligent_ui_enabled(value: object) -> tuple[bool, tuple[str, ...]]:
     return enabled, tuple(notes)
 
 
-_SWARM_KEYS = frozenset({"enabled", "workers", "rounds", "timeout_seconds"})
+_SWARM_KEYS = frozenset({"enabled", "workers", "max_workers", "rounds", "timeout_seconds"})
 
 
 def _swarm_int(
@@ -1446,7 +1450,11 @@ def _swarm_config(value: object) -> SwarmConfig:
     enabled = raw_enabled is True
     if raw_enabled is not None and not isinstance(raw_enabled, bool):
         notes.append("enabled in [swarm] must be true or false. The swarm uses false.")
-    workers = _swarm_int(value, "workers", DEFAULT_SWARM_WORKERS, 1, MAX_SWARM_WORKERS, notes)
+    max_workers = _swarm_int(
+        value, "max_workers", MAX_SWARM_WORKERS, 1, MAX_SWARM_WORKERS_LIMIT, notes
+    )
+    default_workers = min(DEFAULT_SWARM_WORKERS, max_workers)
+    workers = _swarm_int(value, "workers", default_workers, 1, max_workers, notes)
     rounds = _swarm_int(value, "rounds", DEFAULT_SWARM_ROUNDS, 0, MAX_SWARM_ROUNDS, notes)
     timeout = DEFAULT_SWARM_TIMEOUT_SECONDS
     raw_timeout = value.get("timeout_seconds")
@@ -1465,6 +1473,7 @@ def _swarm_config(value: object) -> SwarmConfig:
     return SwarmConfig(
         enabled=enabled,
         workers=workers,
+        max_workers=max_workers,
         rounds=rounds,
         timeout_seconds=timeout,
         notes=tuple(notes),
