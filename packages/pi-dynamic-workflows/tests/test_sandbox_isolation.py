@@ -438,10 +438,11 @@ class TestTheKernelHoldsWithoutTheHook:
         assert time.monotonic() - started < 40  # Windows checks job CPU time only now and then
 
     async def test_a_script_that_never_stops_is_stopped_at_the_time_limit(self) -> None:
+        # The start of the process counts here too, as for the CPU limit above.
         started = time.monotonic()
 
-        with pytest.raises(SandboxLimitExceeded, match="time limit of 1 s"):
-            await run(SPIN, limits=SandboxLimits(wall_seconds=1.0))
+        with pytest.raises(SandboxLimitExceeded, match="time limit of 5 s"):
+            await run(SPIN, limits=SandboxLimits(wall_seconds=5.0))
 
         assert time.monotonic() - started < 15
 
@@ -457,13 +458,14 @@ class TestTheKernelHoldsWithoutTheHook:
 
         task = asyncio.ensure_future(ticker())
         try:
+            # 5 s and not 1 s: the start of the process counts too, see the tests above.
             with pytest.raises(SandboxLimitExceeded):
-                await run(SPIN, limits=SandboxLimits(wall_seconds=1.0))
+                await run(SPIN, limits=SandboxLimits(wall_seconds=5.0))
         finally:
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
 
-        assert ticks >= 20  # ~50 expected over the second the script spun
+        assert ticks >= 50  # ~250 expected over the 5 s; a host that stalls gets almost none
 
 
 @pytest.mark.skipif(not WINDOWS, reason="Windows job objects")
