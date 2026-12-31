@@ -49,7 +49,7 @@ import { UpdateBanner } from "./src/ade/UpdatePanel";
 
 function HeaderBar(props: { title: string; subtitle?: string }) {
   return (
-    <View class="flex-row items-center justify-between border-b border-border bg-card px-5 py-2.5">
+    <View class="flex-row items-center justify-between border-b border-border/70 bg-background px-5 py-2.5">
       <View class="flex-row items-baseline gap-2.5">
         <Text role="header" accessibilityLevel={1} class="text-sm font-semibold text-foreground">
           {props.title}
@@ -392,7 +392,8 @@ function ZycodeAdeRoot() {
     };
   };
 
-  const showDetailHeader = () => showingWizard() || store.activeTab() !== "chat";
+  const showDetailHeader = () =>
+    showingWizard() || (store.activeTab() !== "chat" && store.activeTab() !== "diff");
 
   return (
     <Window

@@ -153,7 +153,10 @@
     "openCommandPalette": "Abrir paleta de comandos",
     "toggleSidebar": "Alternar barra lateral",
     "collapseSidebar": "Contraer barra lateral",
-    "expandSidebar": "Expandir barra lateral"
+    "expandSidebar": "Expandir barra lateral",
+    "newSession": "Nueva sesión",
+    "openIde": "Abrir en IDE",
+    "openTerminal": "Abrir terminal"
   },
   "statusbar": {
     "daemonStatusA11y": "Estado de conexión del demonio",
@@ -193,7 +196,8 @@
       "appearance": "Apariencia",
       "language": "Idioma",
       "daemon": "Demonio",
-      "sessions": "Sesiones"
+      "sessions": "Sesiones",
+      "mode": "Modo"
     },
     "items": {
       "navChat": "Ir al chat con el agente",
@@ -220,8 +224,14 @@
       "langEs": "Idioma: Español",
       "daemonRefresh": "Actualizar estado del demonio",
       "switchSession": "Cambiar a la sesión %{id} (%{status})",
-      "toggleSwarmPanel": "Alternar panel lateral de Swarm en vivo"
-    }
+      "toggleSwarmPanel": "Alternar panel lateral de Swarm en vivo",
+      "modeAsk": "Modo de permisos: Preguntar (ask)",
+      "modeAuto": "Modo de permisos: Automático (auto)",
+      "modePlan": "Modo de permisos: Plan (plan)",
+      "wsCursor": "Abrir espacio activo en Cursor",
+      "wsZed": "Abrir espacio activo en Zed"
+    },
+    "navHint": "↑↓ Navegar · Intro Ejecutar · Esc Cerrar"
   },
   "sidebar": {
     "daemon": {
@@ -243,7 +253,8 @@
     },
     "search": {
       "placeholder": "Filtrar sesiones y espacios...",
-      "ariaLabel": "Filtrar sesiones e historial"
+      "ariaLabel": "Filtrar sesiones e historial",
+      "clearA11y": "Limpiar filtro"
     },
     "sessions": {
       "heading": "SESIONES",
@@ -252,7 +263,8 @@
       "empty": "No hay sesiones activas.",
       "noMatch": "No hay sesiones coincidentes.",
       "closeA11y": "Cerrar sesión %{label}",
-      "meta": "%{ws}%{wt} · %{status} · %{mode}"
+      "meta": "%{ws}%{wt} · %{status} · %{mode}",
+      "newThread": "Nueva sesión"
     },
     "workspaces": {
       "heading": "ESPACIOS",
@@ -440,7 +452,29 @@
       "kindCode": "Código",
       "kindTools": "%{count} herramientas",
       "kindNotice": "Aviso"
-    }
+    },
+    "modeLabel": "Modo",
+    "modePickerA11y": "Seleccionar modo de permisos",
+    "modelPickerA11y": "Seleccionar modelo",
+    "thinkPickerA11y": "Seleccionar nivel de razonamiento",
+    "configureModels": "Configurar modelos…",
+    "modeCycleHint": "Mayús+Tab para cambiar de modo",
+    "modeAskDesc": "Confirmar ediciones y comandos antes de ejecutar",
+    "modeAutoDesc": "Aprobar automáticamente acciones seguras",
+    "modePlanDesc": "Analizar y redactar un plan antes de editar",
+    "modeAlwaysDesc": "Ejecutar sin confirmación (solo repos confiables)",
+    "dropFilesHint": "Suelta imágenes para adjuntar o archivos para mencionar con @",
+    "diffShortcutA11y": "Revisar cambios del espacio de trabajo",
+    "starterExploreTitle": "Explorar el código",
+    "starterReviewTitle": "Revisar cambios",
+    "starterPlanTitle": "Planificar función",
+    "starterPlanPrompt": "Ayúdame a planificar la arquitectura y los pasos antes de editar código",
+    "starterBtwTitle": "Pregunta rápida",
+    "connectToStart": "Conectar demonio",
+    "approvalPlanBadge": "Plan listo",
+    "approvalTrustBadge": "Confianza de proyecto",
+    "approvalToolBadge": "Permiso requerido",
+    "pasteImageTooLarge": "La imagen pegada es demasiado grande: %{name}"
   },
   "context": {
     "title": "Contexto",
@@ -579,7 +613,15 @@
     "trustRequiredBody": "El espacio sin confianza se bloquea antes de iniciar cualquier subproceso git. Revisa el repositorio antes de confiar.",
     "grantTrustBtn": "Confiar y desbloquear Git",
     "cleanTitle": "✓ El árbol de trabajo está limpio para el ámbito seleccionado.",
-    "cleanBody": "Cambia entre Sin preparar y Preparado arriba o actualiza tras editar archivos."
+    "cleanBody": "Cambia entre Sin preparar y Preparado arriba o actualiza tras editar archivos.",
+    "filesHeading": "Archivos modificados (%{count})",
+    "groupStaged": "En staging (%{count})",
+    "groupModified": "Modificados (%{count})",
+    "groupUntracked": "Sin seguimiento (%{count})",
+    "scopeUnstagedShort": "Sin staging",
+    "scopeStagedShort": "Staging",
+    "layoutSplitShort": "Dividido",
+    "layoutUnifiedShort": "Unificado"
   },
   "approvals": {
     "header": "Centro de aprobaciones HITL — pendientes=%{pending} | resueltas=%{resolved}",

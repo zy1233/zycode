@@ -153,7 +153,10 @@
     "openCommandPalette": "打开命令面板",
     "toggleSidebar": "切换侧边栏",
     "collapseSidebar": "收起侧边栏",
-    "expandSidebar": "展开侧边栏"
+    "expandSidebar": "展开侧边栏",
+    "newSession": "新建会话",
+    "openIde": "在 IDE 中打开",
+    "openTerminal": "打开终端"
   },
   "statusbar": {
     "daemonStatusA11y": "守护进程连接状态",
@@ -193,7 +196,8 @@
       "appearance": "外观",
       "language": "语言",
       "daemon": "守护进程",
-      "sessions": "活跃会话"
+      "sessions": "活跃会话",
+      "mode": "权限模式"
     },
     "items": {
       "navChat": "前往智能体对话",
@@ -220,8 +224,14 @@
       "langKo": "语言：한국어",
       "langFr": "语言：Français",
       "langEs": "语言：Español",
-      "toggleSwarmPanel": "切换实时蜂群侧边栏"
-    }
+      "toggleSwarmPanel": "切换实时蜂群侧边栏",
+      "modeAsk": "权限模式：逐项确认 (ask)",
+      "modeAuto": "权限模式：自动 (auto)",
+      "modePlan": "权限模式：规划模式 (plan)",
+      "wsCursor": "在 Cursor 中打开当前工作区",
+      "wsZed": "在 Zed 中打开当前工作区"
+    },
+    "navHint": "↑↓ 选择 · Enter 执行 · Esc 关闭"
   },
   "sidebar": {
     "daemon": {
@@ -243,7 +253,8 @@
     },
     "search": {
       "placeholder": "筛选会话与工作区...",
-      "ariaLabel": "筛选会话与历史记录"
+      "ariaLabel": "筛选会话与历史记录",
+      "clearA11y": "清除筛选"
     },
     "sessions": {
       "heading": "活跃会话",
@@ -252,7 +263,8 @@
       "empty": "暂无活跃会话。",
       "noMatch": "没有匹配的会话。",
       "closeA11y": "关闭会话 %{label}",
-      "meta": "%{ws}%{wt} · %{status} · %{mode}"
+      "meta": "%{ws}%{wt} · %{status} · %{mode}",
+      "newThread": "新建会话"
     },
     "workspaces": {
       "heading": "工作区",
@@ -440,7 +452,29 @@
       "kindCode": "代码",
       "kindTools": "%{count} 个工具",
       "kindNotice": "提示"
-    }
+    },
+    "modeLabel": "模式",
+    "modePickerA11y": "选择权限模式",
+    "modelPickerA11y": "选择模型",
+    "thinkPickerA11y": "选择思考深度",
+    "configureModels": "配置模型…",
+    "modeCycleHint": "按 Shift+Tab 快速切换模式",
+    "modeAskDesc": "执行修改和命令前逐项确认",
+    "modeAutoDesc": "自动允许安全的工作区操作",
+    "modePlanDesc": "先调研并制定方案，批准后再修改代码",
+    "modeAlwaysDesc": "无需确认直接执行工具（仅限已信任仓库）",
+    "dropFilesHint": "松开以添加图片附件，或以 @ 引用文件",
+    "diffShortcutA11y": "审查工作区变更",
+    "starterExploreTitle": "理解代码库",
+    "starterReviewTitle": "审查代码变更",
+    "starterPlanTitle": "规划功能方案",
+    "starterPlanPrompt": "修改代码前，先帮我梳理架构和实现步骤",
+    "starterBtwTitle": "侧边快速提问",
+    "connectToStart": "连接守护进程",
+    "approvalPlanBadge": "方案待审",
+    "approvalTrustBadge": "项目信任",
+    "approvalToolBadge": "需要权限",
+    "pasteImageTooLarge": "粘贴的图片过大：%{name}"
   },
   "context": {
     "title": "上下文",
@@ -579,7 +613,15 @@
     "trustRequiredBody": "未信任的工作区在启动任何 git 子进程前已被阻止。请在授予信任前检查该仓库。",
     "grantTrustBtn": "信任项目并解锁 Git",
     "cleanTitle": "✓ 所选范围内的工作树没有未提交差异。",
-    "cleanBody": "可在上方切换未暂存与已暂存范围，或在修改文件后刷新。"
+    "cleanBody": "可在上方切换未暂存与已暂存范围，或在修改文件后刷新。",
+    "filesHeading": "变更文件（%{count}）",
+    "groupStaged": "已暂存（%{count}）",
+    "groupModified": "已修改（%{count}）",
+    "groupUntracked": "未跟踪（%{count}）",
+    "scopeUnstagedShort": "未暂存",
+    "scopeStagedShort": "已暂存",
+    "layoutSplitShort": "分栏",
+    "layoutUnifiedShort": "统一"
   },
   "approvals": {
     "header": "人工审批中心 — 待处理=%{pending} | 已处理=%{resolved}",
