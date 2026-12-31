@@ -27,6 +27,15 @@ VERIFIED_CLAIMS_GUIDELINE = (
     "ran the command that shows it in this session, and name what you did not verify"
 )
 
+# Keep file discovery inside the workspace so shell tools (e.g. Git Bash find.exe on Windows)
+# do not scan user home / OneDrive cloud placeholders unless the user explicitly asks.
+WORKSPACE_SCOPE_GUIDELINE = (
+    "Stay within the current working directory when searching files; do not scan outside it "
+    "(such as ~, $HOME, user profile folders, OneDrive or other cloud-synced folders, /tmp, "
+    "or ~/.zycode) unless the user explicitly asks for a path there. Prefer built-in find, "
+    "grep, ls, and read tools over shell find or grep"
+)
+
 
 def _find_repo_root() -> Path:
     env_docs = os.getenv("PI_DOCS_DIR")
@@ -127,6 +136,8 @@ def build_system_prompt(options: BuildSystemPromptOptions) -> str:
     if visible_tools:
         add_guideline(PARALLEL_TOOL_CALLS_GUIDELINE)
     add_guideline("Be concise in your responses")
+    if {"bash", "find", "grep", "ls"} & set(visible_tools):
+        add_guideline(WORKSPACE_SCOPE_GUIDELINE)
     add_guideline("Show file paths clearly when working with files")
     add_guideline(VERIFIED_CLAIMS_GUIDELINE)
 

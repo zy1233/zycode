@@ -742,6 +742,44 @@ async fn swarm_max_workers_config_allows_eight_workers() {
     assert_eq!(workers, ["w1", "w2", "w3", "w4", "w5", "w6", "w7", "w8"]);
 }
 
+/// When every worker task fails, `swarm` skips the verifier instead of running a full verifier
+/// round on an empty board.
+#[tokio::test]
+async fn swarm_skips_verifier_when_every_task_fails() {
+    let err_http =
+        "HTTP/1.1 400 Bad Request\r\ncontent-type: text/plain\r\ncontent-length: 4\r\nconnection: close\r\n\r\nfail"
+            .to_string();
+    let bodies = vec![
+        tool_calls(&[(
+            "swarm",
+            json!({
+                "goal": "Audit",
+                "tasks": [
+                    {"id": "t1", "title": "first", "prompt": "check a"},
+                    {"id": "t2", "title": "second", "prompt": "check b", "depends_on": ["t1"]},
+                ],
+                "verify": "check findings",
+            }),
+        )]),
+        err_http,
+        text_reply("done"),
+    ];
+    let (_client, _home, requests) = run_prompt(bodies, "[swarm]\nenabled = true\n").await;
+    let requests = requests.lock().unwrap().clone();
+    // 1 parent tool call + 1 failed worker (t1; t2 skipped) + 1 final parent turn = 3 requests;
+    // no verifier request is sent.
+    assert_eq!(
+        requests.len(),
+        3,
+        "unexpected verifier request: {requests:?}"
+    );
+    let final_turn = requests[2].to_string();
+    assert!(
+        final_turn.contains("Verifier: NONE (after 0 check(s))."),
+        "{final_turn}"
+    );
+}
+
 /// The reviewer sample of `docs/PDD-KIT.md`, with a gateway id `<provider>/<family>/<model>`:
 /// the definition loads from the home `agents` folder, the sub-agent asks the session's endpoint
 /// for the model after the provider, and it has only the tools that the sample lists.

@@ -23,6 +23,10 @@ const PARALLEL_TOOL_CALLS_GUIDELINE: &str = "You can call more than one tool in 
 /// says "verified" only for what was really run.
 const VERIFIED_CLAIMS_GUIDELINE: &str = "When you report your work, say that something is verified, tested or passing only if you ran the command that shows it in this session, and name what you did not verify";
 
+/// Keep file discovery inside the workspace (`WORKSPACE_SCOPE_GUIDELINE` in `system_prompt.py`)
+/// so shell `find`/`grep` do not scan `$HOME` or cloud-synced OneDrive folders unprompted.
+const WORKSPACE_SCOPE_GUIDELINE: &str = "Stay within the current working directory when searching files; do not scan outside it (such as ~, $HOME, user profile folders, OneDrive or other cloud-synced folders, /tmp, or ~/.zycode) unless the user explicitly asks for a path there. Prefer built-in find, grep, ls, and read tools over shell find or grep";
+
 const CONTEXT_FILENAMES: [&str; 5] = [
     "AGENTS.override.md",
     "AGENTS.md",
@@ -493,6 +497,9 @@ fn build_coding_prompt(cwd: &Path, tools: &[&str], options: &PromptOptions) -> S
         add(PARALLEL_TOOL_CALLS_GUIDELINE);
     }
     add("Be concise in your responses");
+    if has("bash") || has("find") || has("grep") || has("ls") {
+        add(WORKSPACE_SCOPE_GUIDELINE);
+    }
     add("Show file paths clearly when working with files");
     add(VERIFIED_CLAIMS_GUIDELINE);
     let guidelines = guidelines
@@ -925,6 +932,17 @@ mod tests {
         assert!(python.lines().any(|l| l == line));
         let line = format!("- {VERIFIED_CLAIMS_GUIDELINE}");
         assert!(python.lines().any(|l| l == line));
+        let line = format!("- {WORKSPACE_SCOPE_GUIDELINE}");
+        assert!(python.lines().any(|l| l == line));
+    }
+
+    #[test]
+    fn prompt_constrains_search_to_workspace() {
+        let cwd = Path::new("/work");
+        let prompt = build_system_prompt(cwd, &["read", "bash"], &PromptOptions::default());
+        assert_eq!(prompt.matches(WORKSPACE_SCOPE_GUIDELINE).count(), 1);
+        let no_tools = build_system_prompt(cwd, &[], &PromptOptions::default());
+        assert!(!no_tools.contains(WORKSPACE_SCOPE_GUIDELINE));
     }
 
     /// Rule U4: the line comes last, with or without tools.

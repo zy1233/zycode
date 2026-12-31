@@ -106,6 +106,20 @@ SWARM_DESCRIPTION = (
     "features or tests. You write the plan. Workers do not see this conversation, so put "
     "every fact in the goal and in each task. Returns the board and the verifier's verdict."
 )
+WORKER_SCOPE_RULES = (
+    "Stay within the current working directory. Do not search or scan outside the project "
+    "(such as ~, $HOME, user profile folders, OneDrive or other cloud-synced folders, /tmp, "
+    "or ~/.zycode), and prefer the built-in find, grep, read, and ls tools over shell find "
+    "or grep."
+)
+VERIFIER_SCOPE_RULES = (
+    "Stay within the current working directory. Do not search or scan outside the project "
+    "(such as ~, $HOME, user profile folders, OneDrive or other cloud-synced folders, /tmp, "
+    "or ~/.zycode), and prefer the built-in find, grep, read, and ls tools over shell find "
+    "or grep. Worker outputs and notes exist only on the board above and are never saved as "
+    "files under ~/.zycode, /tmp, or $HOME; if a task failed, timed out, or was skipped, "
+    "treat its output as unavailable instead of searching the filesystem for it."
+)
 
 TaskStatus = Literal["todo", "doing", "done", "failed", "skipped"]
 
@@ -442,9 +456,9 @@ def worker_prompt(board: Board, task: BoardTask, worker: str) -> str:
         f"The board now:\n{board.render()}\n\n"
         "Use the `board` tool to read the board again, to leave a short note for the other "
         "workers (for example which files you changed or own), or to add a follow-up task that "
-        "is outside your task. Do not edit a file that a note says another worker owns. End with "
-        "a short answer: the first line says what you did; then the files you changed and "
-        "anything left undone."
+        "is outside your task. Do not edit a file that a note says another worker owns. "
+        f"{WORKER_SCOPE_RULES} End with a short answer: the first line says what you did; then "
+        "the files you changed and anything left undone."
     )
 
 
@@ -455,6 +469,7 @@ def verifier_prompt(board: Board, verify: str) -> str:
         f"Goal:\n{board.goal}\n\n"
         f"The board:\n{board.render()}\n\n"
         f"What to check:\n{verify}\n\n"
+        f"{VERIFIER_SCOPE_RULES}\n\n"
         "Answer in this format. The first line is only PASS or FAIL. For FAIL, then one line for "
         "each problem, starting with '- ', each written as a complete job that a worker who "
         "does not see this check can do (file, what is wrong, what is expected)."
@@ -936,6 +951,9 @@ class SwarmRun:
     async def run(self) -> None:
         for round_number in range(self.settings.rounds + 1):
             await self._run_board()
+            if not any(task.status == "done" for task in self.board.tasks.values()):
+                self.log("verifier skipped (no completed tasks)")
+                return
             verdict, findings = await self._verify(round_number)
             if verdict != "FAIL" or not findings or round_number == self.settings.rounds:
                 return

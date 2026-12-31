@@ -229,6 +229,47 @@ async def test_a_task_waits_for_its_dependency_and_sees_its_result(tmp_path: Pat
     assert "[done] t1" in llm.prompts["verifier"][0] and "[done] t2" in llm.prompts["verifier"][0]
 
 
+async def test_verifier_skipped_when_every_task_failed(tmp_path: Path) -> None:
+    """When zero tasks completed, skip the verifier instead of burning a full verifier run."""
+
+    def script(role: str, prompt: str, turn: int) -> Any:
+        if role == "verifier":
+            raise AssertionError("verifier must not run when no task completed")
+        return RuntimeError("timeout")
+
+    llm = _Llm(script)
+    tool = create_swarm_tool(_executor(llm, tmp_path, _Gate()))
+    result = await tool.execute("tc", _params(("t1", []), ("t2", ["t1"])))
+
+    statuses = {task["id"]: task["status"] for task in result.details["tasks"]}
+    assert statuses == {"t1": "failed", "t2": "skipped"}
+    assert "verifier" not in llm.prompts
+    assert result.details["verdicts"] == []
+    assert "Verifier: NONE (after 0 check(s))." in _text(result)
+
+
+def test_worker_and_verifier_prompts_constrain_search_scope() -> None:
+    """Workers and the verifier must stay inside cwd and never hunt for reports in ~ or OneDrive."""
+    from pi_dynamic_workflows.swarm import (
+        VERIFIER_SCOPE_RULES,
+        WORKER_SCOPE_RULES,
+        Board,
+        BoardTask,
+        verifier_prompt,
+        worker_prompt,
+    )
+
+    task = BoardTask(id="t1", title="Check", prompt="Inspect src", depends_on=[], origin="plan")
+    board = Board(goal="Audit repo", tasks={"t1": task})
+    w_prompt = worker_prompt(board, task, "w1")
+    v_prompt = verifier_prompt(board, "Check findings")
+
+    assert WORKER_SCOPE_RULES in w_prompt
+    assert VERIFIER_SCOPE_RULES in v_prompt
+    assert "OneDrive" in w_prompt and "~/.zycode" in w_prompt
+    assert "never saved as files" in v_prompt and "OneDrive" in v_prompt
+
+
 async def test_a_failed_task_skips_the_tasks_that_wait_for_it(tmp_path: Path) -> None:
     def script(role: str, prompt: str, turn: int) -> Any:
         if role == "t1":
@@ -702,6 +743,8 @@ def test_the_pi_rust_port_has_the_same_texts() -> None:
     if not rust.is_file():
         pytest.skip("no crates folder next to this package")
     text = rust.read_text(encoding="utf-8")
+    from pi_dynamic_workflows.swarm import VERIFIER_SCOPE_RULES, WORKER_SCOPE_RULES
+
     for shared in (
         SWARM_GUIDELINE,
         SWARM_DESCRIPTION,
@@ -711,6 +754,8 @@ def test_the_pi_rust_port_has_the_same_texts() -> None:
         COMMAND_OFF,
         COMMAND_USAGE,
         MODE_GUIDELINE,
+        WORKER_SCOPE_RULES,
+        VERIFIER_SCOPE_RULES,
     ):
         assert shared.replace("\n", "\\n") in text, shared
 
