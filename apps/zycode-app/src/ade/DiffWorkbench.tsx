@@ -1,4 +1,4 @@
-import { effect, Scroll, signal, Text, View } from "nsh";
+import { effect, linkedSignal, Scroll, signal, Text, View } from "nsh";
 import {
   Button,
   type DiffAnnotation,
@@ -48,8 +48,14 @@ interface ReviewNote {
 export function DiffWorkbench(props: { store: AdeStore }) {
   const { store } = props;
   const layout = signal<"split" | "unified">("split");
-  const stats = signal<{ added: number; deleted: number; hunks: number } | null>(null);
-  const currentHunk = signal<number | null>(null);
+  const stats = linkedSignal<{ added: number; deleted: number; hunks: number } | null>(() => {
+    void store.gitDiff();
+    return null;
+  });
+  const currentHunk = linkedSignal<number | null>(() => {
+    void store.gitDiff();
+    return null;
+  });
   const selectedLine = signal<string | null>(null);
   const notes = signal<ReviewNote[]>([]);
   const commitMessage = signal("");
@@ -60,11 +66,21 @@ export function DiffWorkbench(props: { store: AdeStore }) {
   const prBase = signal("");
   const prDraft = signal(false);
   const copiedPath = signal(false);
+  const selectedFile = signal<string | null>(null);
   let diffRef: DiffViewRef | undefined;
 
   const activePath = () => store.activeWorkspacePath();
   const status = () => store.gitStatus();
   const isTrusted = () => Boolean(activePath()) && !store.diffTrustBlocked();
+
+  const jumpToDiffFile = async (filePath: string, stagedScope: boolean) => {
+    selectedFile.set(filePath);
+    if (store.diffStaged() !== stagedScope) {
+      await store.setDiffStaged(stagedScope);
+    }
+    diffRef?.expandFile(filePath);
+    diffRef?.scrollToFile(filePath);
+  };
 
   const statsText = () => {
     const s = stats();
@@ -73,13 +89,6 @@ export function DiffWorkbench(props: { store: AdeStore }) {
     }
     return summarizeUnifiedDiffStats(store.gitDiff());
   };
-
-  effect(() => {
-    if (!store.gitDiff().trim()) {
-      stats.set(null);
-      currentHunk.set(null);
-    }
-  });
 
   effect(() => {
     const isConn = store.connected();
@@ -150,6 +159,8 @@ export function DiffWorkbench(props: { store: AdeStore }) {
             <AppIcon name="git-branch" size={13} class="tint-primary" />
             <Text
               testID="ade-diff-header"
+              role="header"
+              accessibilityLevel={1}
               class="flex-1 min-w-0 line-clamp-1 text-xs font-semibold text-foreground"
             >
               {activePath()
@@ -183,9 +194,7 @@ export function DiffWorkbench(props: { store: AdeStore }) {
               selected={!store.diffStaged()}
               accessibilityLabel={t("diff.scopeUnstaged")}
               tooltip={<AppTooltip label={t("diff.scopeUnstaged")} placement="bottom" />}
-              onPress={() => {
-                if (store.diffStaged()) void store.toggleDiffStaged();
-              }}
+              onPress={() => void store.setDiffStaged(false)}
               class={!store.diffStaged() ? SEGMENT_ITEM_ACTIVE : SEGMENT_ITEM_IDLE}
             >
               <AppIcon
@@ -208,7 +217,7 @@ export function DiffWorkbench(props: { store: AdeStore }) {
               selected={store.diffStaged()}
               accessibilityLabel={t("diff.scopeStaged")}
               tooltip={<AppTooltip label={t("diff.scopeStaged")} placement="bottom" />}
-              onPress={() => void store.toggleDiffStaged()}
+              onPress={() => void store.setDiffStaged(true)}
               class={store.diffStaged() ? SEGMENT_ITEM_ACTIVE : SEGMENT_ITEM_IDLE}
             >
               <AppIcon
@@ -233,9 +242,9 @@ export function DiffWorkbench(props: { store: AdeStore }) {
             <Button
               testID="ade-diff-layout-btn"
               selected={layout() === "split"}
-              accessibilityLabel={t("diff.layoutLabel", { layout: layout() })}
+              accessibilityLabel={t("diff.layoutSplitShort")}
               tooltip={<AppTooltip label={t("diff.layoutSplitShort")} placement="bottom" />}
-              onPress={() => layout.set(layout() === "split" ? "unified" : "split")}
+              onPress={() => layout.set("split")}
               class={layout() === "split" ? SEGMENT_ITEM_ACTIVE : SEGMENT_ITEM_IDLE}
             >
               <AppIcon
@@ -457,21 +466,37 @@ export function DiffWorkbench(props: { store: AdeStore }) {
                           <Text class="px-2 py-0.5 text-[11px] font-semibold text-ok">
                             {t("diff.groupStaged", { count: st().staged.length })}
                           </Text>
-                          {st().staged.map((f) => (
-                            <View class="flex-row items-center justify-between gap-1 rounded-lg px-2 py-1 hover:bg-accent/60">
-                              <Text class="flex-1 min-w-0 line-clamp-1 font-mono text-xs text-ok">
-                                {`[S] ${f}`}
-                              </Text>
-                              <Button
-                                accessibilityLabel={t("diff.unstage")}
-                                tooltip={<AppTooltip label={t("diff.unstage")} />}
-                                onPress={() => void store.unstageFiles([f])}
-                                class={GHOST_ICON_BTN_SM}
+                          {st().staged.map((f) => {
+                            const active = () => selectedFile() === f && store.diffStaged();
+                            return (
+                              <View
+                                class={
+                                  active()
+                                    ? "flex-row items-center justify-between gap-1 rounded-lg bg-accent px-1 py-0.5"
+                                    : "flex-row items-center justify-between gap-1 rounded-lg px-1 py-0.5 hover:bg-accent/60"
+                                }
                               >
-                                <AppIcon name="minus" size={11} class="tint-foreground" />
-                              </Button>
-                            </View>
-                          ))}
+                                <Button
+                                  testID={`ade-diff-file-staged-${f}`}
+                                  selected={active()}
+                                  onPress={() => void jumpToDiffFile(f, true)}
+                                  class="flex-1 min-w-0 rounded-md px-1.5 py-1 items-start active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                                >
+                                  <Text class="w-full min-w-0 line-clamp-1 font-mono text-xs text-ok">
+                                    {`[S] ${f}`}
+                                  </Text>
+                                </Button>
+                                <Button
+                                  accessibilityLabel={t("diff.unstage")}
+                                  tooltip={<AppTooltip label={t("diff.unstage")} />}
+                                  onPress={() => void store.unstageFiles([f])}
+                                  class={GHOST_ICON_BTN_SM}
+                                >
+                                  <AppIcon name="minus" size={11} class="tint-foreground" />
+                                </Button>
+                              </View>
+                            );
+                          })}
                         </View>
                       ) : null}
 
@@ -480,31 +505,47 @@ export function DiffWorkbench(props: { store: AdeStore }) {
                           <Text class="px-2 py-0.5 text-[11px] font-semibold text-warn">
                             {t("diff.groupModified", { count: st().modified.length })}
                           </Text>
-                          {st().modified.map((f) => (
-                            <View class="flex-row items-center justify-between gap-1 rounded-lg px-2 py-1 hover:bg-accent/60">
-                              <Text class="flex-1 min-w-0 line-clamp-1 font-mono text-xs text-warn">
-                                {`[M] ${f}`}
-                              </Text>
-                              <View class="shrink-0 flex-row gap-0.5">
+                          {st().modified.map((f) => {
+                            const active = () => selectedFile() === f && !store.diffStaged();
+                            return (
+                              <View
+                                class={
+                                  active()
+                                    ? "flex-row items-center justify-between gap-1 rounded-lg bg-accent px-1 py-0.5"
+                                    : "flex-row items-center justify-between gap-1 rounded-lg px-1 py-0.5 hover:bg-accent/60"
+                                }
+                              >
                                 <Button
-                                  accessibilityLabel={t("diff.stage")}
-                                  tooltip={<AppTooltip label={t("diff.stage")} />}
-                                  onPress={() => void store.stageFiles([f])}
-                                  class={GHOST_ICON_BTN_SM}
+                                  testID={`ade-diff-file-modified-${f}`}
+                                  selected={active()}
+                                  onPress={() => void jumpToDiffFile(f, false)}
+                                  class="flex-1 min-w-0 rounded-md px-1.5 py-1 items-start active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
                                 >
-                                  <AppIcon name="plus" size={11} class="tint-foreground" />
+                                  <Text class="w-full min-w-0 line-clamp-1 font-mono text-xs text-warn">
+                                    {`[M] ${f}`}
+                                  </Text>
                                 </Button>
-                                <Button
-                                  accessibilityLabel={t("diff.revert")}
-                                  tooltip={<AppTooltip label={t("diff.revert")} />}
-                                  onPress={() => void store.revertFiles([f], false)}
-                                  class={GHOST_ICON_BTN_SM}
-                                >
-                                  <AppIcon name="undo-2" size={11} class="tint-destructive" />
-                                </Button>
+                                <View class="shrink-0 flex-row gap-0.5">
+                                  <Button
+                                    accessibilityLabel={t("diff.stage")}
+                                    tooltip={<AppTooltip label={t("diff.stage")} />}
+                                    onPress={() => void store.stageFiles([f])}
+                                    class={GHOST_ICON_BTN_SM}
+                                  >
+                                    <AppIcon name="plus" size={11} class="tint-foreground" />
+                                  </Button>
+                                  <Button
+                                    accessibilityLabel={t("diff.revert")}
+                                    tooltip={<AppTooltip label={t("diff.revert")} />}
+                                    onPress={() => void store.revertFiles([f], false)}
+                                    class={GHOST_ICON_BTN_SM}
+                                  >
+                                    <AppIcon name="undo-2" size={11} class="tint-destructive" />
+                                  </Button>
+                                </View>
                               </View>
-                            </View>
-                          ))}
+                            );
+                          })}
                         </View>
                       ) : null}
 
@@ -513,21 +554,37 @@ export function DiffWorkbench(props: { store: AdeStore }) {
                           <Text class="px-2 py-0.5 text-[11px] font-semibold text-muted-foreground">
                             {t("diff.groupUntracked", { count: st().untracked.length })}
                           </Text>
-                          {st().untracked.map((f) => (
-                            <View class="flex-row items-center justify-between gap-1 rounded-lg px-2 py-1 hover:bg-accent/60">
-                              <Text class="flex-1 min-w-0 line-clamp-1 font-mono text-xs text-muted-foreground">
-                                {`[?] ${f}`}
-                              </Text>
-                              <Button
-                                accessibilityLabel={t("diff.stage")}
-                                tooltip={<AppTooltip label={t("diff.stage")} />}
-                                onPress={() => void store.stageFiles([f])}
-                                class={GHOST_ICON_BTN_SM}
+                          {st().untracked.map((f) => {
+                            const active = () => selectedFile() === f && !store.diffStaged();
+                            return (
+                              <View
+                                class={
+                                  active()
+                                    ? "flex-row items-center justify-between gap-1 rounded-lg bg-accent px-1 py-0.5"
+                                    : "flex-row items-center justify-between gap-1 rounded-lg px-1 py-0.5 hover:bg-accent/60"
+                                }
                               >
-                                <AppIcon name="plus" size={11} class="tint-foreground" />
-                              </Button>
-                            </View>
-                          ))}
+                                <Button
+                                  testID={`ade-diff-file-untracked-${f}`}
+                                  selected={active()}
+                                  onPress={() => void jumpToDiffFile(f, false)}
+                                  class="flex-1 min-w-0 rounded-md px-1.5 py-1 items-start active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                                >
+                                  <Text class="w-full min-w-0 line-clamp-1 font-mono text-xs text-muted-foreground">
+                                    {`[?] ${f}`}
+                                  </Text>
+                                </Button>
+                                <Button
+                                  accessibilityLabel={t("diff.stage")}
+                                  tooltip={<AppTooltip label={t("diff.stage")} />}
+                                  onPress={() => void store.stageFiles([f])}
+                                  class={GHOST_ICON_BTN_SM}
+                                >
+                                  <AppIcon name="plus" size={11} class="tint-foreground" />
+                                </Button>
+                              </View>
+                            );
+                          })}
                         </View>
                       ) : null}
 

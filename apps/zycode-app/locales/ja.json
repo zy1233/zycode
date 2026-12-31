@@ -154,7 +154,6 @@
     "toggleSidebar": "サイドバーを切り替え",
     "collapseSidebar": "サイドバーを折りたたむ",
     "expandSidebar": "サイドバーを展開",
-    "newSession": "新しいセッション",
     "openIde": "IDE で開く",
     "openTerminal": "ターミナルを開く"
   },
@@ -241,14 +240,12 @@
       "offline": "デーモン未接続",
       "disconnect": "切断",
       "disconnectA11y": "デーモンから切断",
-      "meta": "PID %{pid} · %{count} アクティブセッション",
       "restartIncompatible": "非互換デーモンを再起動",
       "connect": "接続",
       "mockSandbox": "モックサンドボックス",
       "pythonSandbox": "Python サンドボックス"
     },
     "workbench": {
-      "heading": "ワークベンチ",
       "approvalsLabel": "承認（%{count}）"
     },
     "search": {
@@ -382,8 +379,6 @@
     "addImageBtn": "画像",
     "pathBtn": "パス",
     "pathToggleA11y": "画像パス手入力を切り替え",
-    "hintBusy": "ターン実行中 · Enter でキャンセルせずステアリングをキューに追加します。",
-    "hintIdle": "Enter で送信 · Shift+Enter で改行 · /btw でサイド質問",
     "sendStarting": "起動中…",
     "sendSteer": "誘導",
     "send": "送信",
@@ -460,7 +455,7 @@
     "configureModels": "モデルを設定…",
     "modeCycleHint": "Shift+Tab でモードを切替",
     "modeAskDesc": "編集やコマンド実行前に毎回確認",
-    "modeAutoDesc": "安全なワークスペース操作を自動許可",
+    "modeAutoDesc": "ファイル書き込みとコマンド実行を自動判定し、判断に迷う場合は確認",
     "modePlanDesc": "編集前に調査して計画を作成",
     "modeAlwaysDesc": "確認なしでツールを実行（信頼済みリポジトリのみ）",
     "dropFilesHint": "ドロップして画像を添付、または @ でファイルを参照",
@@ -474,7 +469,9 @@
     "approvalPlanBadge": "計画レビュー",
     "approvalTrustBadge": "プロジェクト信頼",
     "approvalToolBadge": "権限の確認",
-    "pasteImageTooLarge": "貼り付けた画像が大きすぎます：%{name}"
+    "pasteImageTooLarge": "貼り付けた画像が大きすぎます：%{name}",
+    "newlineHint": "Enter で送信 · Shift+Enter で改行",
+    "pasteUnsupportedImage": "未対応の画像形式です: %{name}（PNG / JPEG / GIF / WebP のみ）。"
   },
   "context": {
     "title": "コンテキスト",

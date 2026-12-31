@@ -218,11 +218,14 @@ export function ApprovalCenter(props: { store: AdeStore }) {
                       {ap.summary}
                     </Text>
                     {preview ? (
-                      <View class="w-full min-w-0 rounded-xl border border-border/60 bg-muted/60 px-3 py-2 overflow-hidden">
+                      <Scroll
+                        class="max-h-36 w-full min-w-0 rounded-xl border border-border/60 bg-muted/60"
+                        contentClass="px-3 py-2"
+                      >
                         <Text class="w-full min-w-0 font-mono text-xs text-foreground">
                           {preview.kind === "bash" ? `$ ${preview.content}` : preview.content}
                         </Text>
-                      </View>
+                      </Scroll>
                     ) : null}
                     <Scroll
                       class="max-h-56 w-full min-w-0 rounded-xl border border-border/70 bg-background"

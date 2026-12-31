@@ -10,6 +10,7 @@ import {
   type PasteEvent,
   Scroll,
   type ScrollEvent,
+  type ScrollRef,
   signal,
   Text,
   View,
@@ -32,7 +33,7 @@ import {
   contextGridRows,
   type ContextCardView,
 } from "./contextBreakdown";
-import { pathTail, relativeSubpath } from "./historyGroups";
+import { pathTail } from "./historyGroups";
 import { currentLocaleTag, stateLabel, t } from "./i18n";
 import { AppIcon, type IconName } from "./icons";
 import {
@@ -43,7 +44,7 @@ import {
 import { McpAppView } from "./McpAppView";
 import { callsWithPage } from "./mcpApps";
 import { MENU_POPUP_ENDING, MENU_POPUP_STARTING } from "./menuStyles";
-import { clampSelection, stepSelection } from "./paletteNav";
+import { clampSelection, computeScrollIntoViewY, stepSelection } from "./paletteNav";
 import { optionName, planQuestion } from "./planApproval";
 import { QuestionCard } from "./QuestionCard";
 import { OnboardingBanner } from "./SetupWizard";
@@ -55,11 +56,14 @@ import { LivePulseDot } from "./swarmUi";
 import {
   bytesToBase64,
   extractApprovalPreview,
+  formatFileMentionPath,
   formatToolDuration,
   isImageFile,
+  MAX_IMAGE_ATTACHMENT_BYTES,
   nextSafePermissionMode,
   parseFileUriToPath,
   permissionModeIcon,
+  resolveSupportedImageMime,
   shortModelLabel,
   summarizeToolDiffs,
   toolIconName,
@@ -91,7 +95,6 @@ import type {
 const TAIL_FOLLOW_THRESHOLD = 48;
 const MIN_COMPOSER_HEIGHT = 48;
 const MAX_COMPOSER_HEIGHT = 180;
-const MAX_PASTE_IMAGE_BYTES = 16 * 1024 * 1024;
 
 function firstLinePreview(markdown: string, maxLen = 78): string {
   const first = markdown
@@ -729,6 +732,7 @@ export function ChatWorkspace(props: { store: AdeStore }) {
   const { store } = props;
   const draft = signal("");
   const composing = signal(false);
+  const composerFocused = signal(false);
   const composerHeight = signal(MIN_COMPOSER_HEIGHT);
   const fileDragOver = signal(false);
   const btwDraft = signal("");
@@ -746,7 +750,17 @@ export function ChatWorkspace(props: { store: AdeStore }) {
   const modePickerOpen = signal(false);
   const copiedMsgId = signal<string | null>(null);
   const copiedFullMsgId = signal<string | null>(null);
+  const pendingMode = signal<{ sessionId: string; mode: string; token: number } | null>(null);
+  let pendingModeToken = 0;
   let composerRef: InputRef | null = null;
+  let slashScrollRef: ScrollRef | null = null;
+  let slashScrollY = 0;
+  let slashViewportH = 192;
+  const slashRowBounds = new Map<number, { y: number; height: number }>();
+  let fileScrollRef: ScrollRef | null = null;
+  let fileScrollY = 0;
+  let fileViewportH = 192;
+  const fileRowBounds = new Map<number, { y: number; height: number }>();
   let wasInFlight = false;
   const anchorsOpen = linkedSignal<boolean>(() => {
     void store.activeSessionId();
@@ -789,8 +803,28 @@ export function ChatWorkspace(props: { store: AdeStore }) {
   const runningTools = () => snap()?.running_tools ?? [];
   const pendingApprovals = () => snap()?.pending_approvals ?? [];
   const pendingSteers = () => snap()?.pending_steers ?? [];
-  const activeMode = () =>
-    snap()?.session_meta.permission_mode ?? store.configSummary()?.permission ?? "ask";
+  const activeMode = () => {
+    const sid = store.activeSessionId();
+    const pending = pendingMode();
+    if (pending && pending.sessionId === sid) return pending.mode;
+    return store.activePermissionMode();
+  };
+  const applyPermissionMode = (mode: string) => {
+    const sid = store.activeSessionId();
+    if (!sid) return;
+    if (mode === "always-approve") {
+      // Confirmation modal runs inside store.setActivePermissionMode; never optimistically flip.
+      void store.setActivePermissionMode(mode);
+      return;
+    }
+    const token = ++pendingModeToken;
+    pendingMode.set({ sessionId: sid, mode, token });
+    void Promise.resolve(store.setActivePermissionMode(mode)).finally(() => {
+      if (pendingMode()?.token === token) {
+        pendingMode.set(null);
+      }
+    });
+  };
   const activeThinking = () =>
     snap()?.session_meta.thinking_level ?? store.configSummary()?.thinking_level ?? "off";
   const activeModelId = () => {
@@ -1070,7 +1104,23 @@ export function ChatWorkspace(props: { store: AdeStore }) {
     composerRef?.focus();
   };
 
-  // Keyboard navigation for Slash (/) & @file autocomplete (Up/Down/Tab, plus Enter when arrow-navigated).
+  const scrollAutocompleteIndexIntoView = (kind: "slash" | "file", index: number) => {
+    const scrollRef = kind === "slash" ? slashScrollRef : fileScrollRef;
+    if (!scrollRef) return;
+    const bounds = (kind === "slash" ? slashRowBounds : fileRowBounds).get(index);
+    const curY = kind === "slash" ? slashScrollY : fileScrollY;
+    const viewH = kind === "slash" ? slashViewportH : fileViewportH;
+    const rowTop = bounds?.y ?? index * 34;
+    const rowH = bounds?.height ?? 32;
+    const targetY = computeScrollIntoViewY(rowTop, rowH, curY, viewH, 4);
+    if (targetY !== null) {
+      scrollRef.scrollTo({ y: targetY, animated: false });
+      if (kind === "slash") slashScrollY = targetY;
+      else fileScrollY = targetY;
+    }
+  };
+
+  // Keyboard navigation for Slash (/) & @file autocomplete (Up/Down/Tab, only while composer has focus).
   let disposeAutocompleteKeys: (() => void) | null = null;
   effect(() => {
     if (disposeAutocompleteKeys) {
@@ -1084,6 +1134,7 @@ export function ChatWorkspace(props: { store: AdeStore }) {
     const slashLen = slashSuggestions().length;
     const fileLen = fileSuggestions().length;
     const active =
+      composerFocused() &&
       (slashLen > 0 || fileLen > 0) &&
       !composing() &&
       !store.commandPaletteOpen() &&
@@ -1110,17 +1161,25 @@ export function ChatWorkspace(props: { store: AdeStore }) {
           down: () => {
             autocompleteTouched.set(true);
             if (slashSuggestions().length > 0) {
-              slashIndex.set(stepSelection(slashIndex(), 1, slashSuggestions().length));
+              const next = stepSelection(slashIndex(), 1, slashSuggestions().length);
+              slashIndex.set(next);
+              scrollAutocompleteIndexIntoView("slash", next);
             } else if (fileSuggestions().length > 0) {
-              fileIndex.set(stepSelection(fileIndex(), 1, fileSuggestions().length));
+              const next = stepSelection(fileIndex(), 1, fileSuggestions().length);
+              fileIndex.set(next);
+              scrollAutocompleteIndexIntoView("file", next);
             }
           },
           up: () => {
             autocompleteTouched.set(true);
             if (slashSuggestions().length > 0) {
-              slashIndex.set(stepSelection(slashIndex(), -1, slashSuggestions().length));
+              const next = stepSelection(slashIndex(), -1, slashSuggestions().length);
+              slashIndex.set(next);
+              scrollAutocompleteIndexIntoView("slash", next);
             } else if (fileSuggestions().length > 0) {
-              fileIndex.set(stepSelection(fileIndex(), -1, fileSuggestions().length));
+              const next = stepSelection(fileIndex(), -1, fileSuggestions().length);
+              fileIndex.set(next);
+              scrollAutocompleteIndexIntoView("file", next);
             }
           },
           tab: () => acceptCurrent(),
@@ -1143,7 +1202,8 @@ export function ChatWorkspace(props: { store: AdeStore }) {
     disposeAutocompleteKeys = null;
   });
 
-  // Claude Code-style Shift+Tab cycles safe permission modes (`ask` -> `auto` -> `plan` -> `ask`).
+  // Claude Code-style Shift+Tab cycles safe permission modes (`ask` -> `auto` -> `plan` -> `ask`)
+  // strictly while the main chat composer has focus so Shift+Tab still moves focus everywhere else.
   let disposeModeCycleKey: (() => void) | null = null;
   effect(() => {
     if (disposeModeCycleKey) {
@@ -1155,6 +1215,7 @@ export function ChatWorkspace(props: { store: AdeStore }) {
       disposeModeCycleKey = null;
     }
     const canCycle =
+      composerFocused() &&
       hasSnap() &&
       store.activeTab() === "chat" &&
       !store.setupWizardOpen() &&
@@ -1167,7 +1228,7 @@ export function ChatWorkspace(props: { store: AdeStore }) {
         "shift+tab",
         () => {
           const next = nextSafePermissionMode(activeMode());
-          void store.setActivePermissionMode(next);
+          applyPermissionMode(next);
         },
         { when: "always", overFocused: true },
       );
@@ -1205,7 +1266,7 @@ export function ChatWorkspace(props: { store: AdeStore }) {
     attachError.set(null);
     const mentions: string[] = [];
     const errors: string[] = [];
-    const wsPath = store.activeWorkspacePath();
+    const baseCwd = snap()?.session_meta.cwd || store.activeWorkspacePath();
     for (const rawPath of paths) {
       if (!rawPath) continue;
       if (isImageFile(rawPath)) {
@@ -1216,10 +1277,8 @@ export function ChatWorkspace(props: { store: AdeStore }) {
           errors.push(err instanceof Error ? err.message : String(err));
         }
       } else {
-        const rel = wsPath
-          ? (relativeSubpath(rawPath, wsPath, store.normalizePathForCompare) ?? pathTail(rawPath))
-          : pathTail(rawPath);
-        if (rel) mentions.push(`@${rel}`);
+        const mentionPath = formatFileMentionPath(rawPath, baseCwd, store.normalizePathForCompare);
+        if (mentionPath) mentions.push(`@${mentionPath}`);
       }
     }
     if (mentions.length > 0) {
@@ -1234,26 +1293,54 @@ export function ChatWorkspace(props: { store: AdeStore }) {
   };
 
   const handleComposerPaste = (e: PasteEvent) => {
-    if (e.tooLarge && e.tooLarge.length > 0) {
-      attachError.set(t("chat.pasteImageTooLarge", { name: e.tooLarge[0]!.name }));
-    }
-    if (e.files && e.files.length > 0) {
-      void Promise.all(
-        e.files
-          .filter((f) => isImageFile(f.name, f.type))
-          .map(async (f) => {
-            const buf = await f.arrayBuffer();
-            const att: PromptAttachment = {
-              kind: "image",
-              mime_type: f.type || "image/png",
-              data: bytesToBase64(new Uint8Array(buf)),
-              name: f.name || "pasted-image.png",
-            };
-            attachments.update((prev) => [...prev, att]);
-          }),
-      ).catch((err) => {
-        attachError.set(err instanceof Error ? err.message : String(err));
-      });
+    // When the clipboard carries text alongside an image (e.g. copied spreadsheet cells), let the
+    // input insert the text without also attaching a rasterized image duplicate.
+    const hasText = Boolean(e.text && e.text.length > 0);
+    if (!hasText) {
+      const pasteErrors: string[] = [];
+      if (e.tooLarge && e.tooLarge.length > 0) {
+        pasteErrors.push(t("chat.pasteImageTooLarge", { name: e.tooLarge[0]!.name }));
+      }
+      if (e.files && e.files.length > 0) {
+        const validFiles: { file: File; mime: string }[] = [];
+        for (const f of e.files) {
+          const mime = resolveSupportedImageMime(f.name, f.type);
+          if (!mime) {
+            if (f.type?.toLowerCase().startsWith("image/") || /\.(tiff?|bmp|svg|heic|avif)$/i.test(f.name)) {
+              pasteErrors.push(t("chat.pasteUnsupportedImage", { name: f.name || f.type }));
+            }
+            continue;
+          }
+          if (f.size > MAX_IMAGE_ATTACHMENT_BYTES) {
+            pasteErrors.push(t("chat.pasteImageTooLarge", { name: f.name || "image" }));
+            continue;
+          }
+          validFiles.push({ file: f, mime });
+        }
+        if (validFiles.length > 0) {
+          void Promise.all(
+            validFiles.map(async ({ file: f, mime }) => {
+              const buf = await f.arrayBuffer();
+              if (buf.byteLength > MAX_IMAGE_ATTACHMENT_BYTES) {
+                attachError.set(t("chat.pasteImageTooLarge", { name: f.name || "image" }));
+                return;
+              }
+              const att: PromptAttachment = {
+                kind: "image",
+                mime_type: mime,
+                data: bytesToBase64(new Uint8Array(buf)),
+                name: f.name || "pasted-image.png",
+              };
+              attachments.update((prev) => [...prev, att]);
+            }),
+          ).catch((err) => {
+            attachError.set(err instanceof Error ? err.message : String(err));
+          });
+        }
+      }
+      if (pasteErrors.length > 0) {
+        attachError.set(pasteErrors.join("; "));
+      }
     }
     if (e.uris && e.uris.length > 0) {
       const decoded = e.uris
@@ -2110,6 +2197,7 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                     <View class="w-full max-w-3xl self-center flex-row justify-end">
                       <View
                         testID={`chat-msg-${item().id}`}
+                        accessibilityLabel={t("chat.you")}
                         class="max-w-[82%] min-w-0 overflow-hidden rounded-2xl border border-border/55 bg-secondary/80 px-4 py-2.5 gap-1.5"
                       >
                         {item().steered || (item().attachments ?? []).length > 0 ? (
@@ -2157,6 +2245,7 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                     /* Assistant Message: open, borderless editorial prose on calm canvas */
                     <View
                       testID={`chat-msg-${item().id}`}
+                      accessibilityLabel={t("chat.assistant")}
                       class="w-full max-w-3xl self-center min-w-0 overflow-hidden px-1 py-0.5 gap-2"
                     >
                       {Boolean(item().thinking) ? (
@@ -2405,14 +2494,15 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                         />
                       </Scroll>
                     ) : preview ? (
-                      <View
+                      <Scroll
                         testID="chat-approval-preview"
-                        class="w-full min-w-0 rounded-xl border border-border/60 bg-muted/60 px-3 py-2 overflow-hidden"
+                        class="max-h-32 w-full min-w-0 rounded-xl border border-border/60 bg-muted/60"
+                        contentClass="px-3 py-2"
                       >
-                        <Text class="w-full min-w-0 line-clamp-4 font-mono text-xs text-foreground">
+                        <Text class="w-full min-w-0 font-mono text-xs text-foreground">
                           {preview.kind === "bash" ? `$ ${preview.content}` : preview.content}
                         </Text>
-                      </View>
+                      </Scroll>
                     ) : null}
 
                     <View class="flex-row flex-wrap items-center gap-2 pt-0.5">
@@ -2538,7 +2628,21 @@ export function ChatWorkspace(props: { store: AdeStore }) {
               <Text class="px-2.5 py-1 text-[11px] font-semibold text-muted-foreground">
                 {t("chat.slashCommands")}
               </Text>
-              <Scroll class="max-h-48 w-full min-w-0" contentClass="gap-0.5">
+              <Scroll
+                testID="chat-slash-scroll"
+                ref={(node) => {
+                  slashScrollRef = node;
+                }}
+                onScroll={(e) => {
+                  slashScrollY = e.offset.y;
+                  if (e.size.height > 0) slashViewportH = e.size.height;
+                }}
+                onLayout={({ bounds }) => {
+                  if (bounds.size.height > 0) slashViewportH = bounds.size.height;
+                }}
+                class="max-h-48 w-full min-w-0"
+                contentClass="gap-0.5"
+              >
                 {slashSuggestions().map((cmd, idx) => {
                   const highlighted = () =>
                     clampSelection(slashIndex(), slashSuggestions().length) === idx;
@@ -2546,6 +2650,12 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                     <Button
                       testID={`chat-slash-item-${cmd.name}`}
                       selected={highlighted()}
+                      onLayout={({ bounds }) => {
+                        slashRowBounds.set(idx, {
+                          y: bounds.origin.y,
+                          height: bounds.size.height,
+                        });
+                      }}
                       onPress={() => applySlashCommand(cmd.name)}
                       class={
                         highlighted()
@@ -2582,7 +2692,21 @@ export function ChatWorkspace(props: { store: AdeStore }) {
               <Text class="px-2.5 py-1 text-[11px] font-semibold text-muted-foreground">
                 {t("chat.workspaceFiles")}
               </Text>
-              <Scroll class="max-h-48 w-full min-w-0" contentClass="gap-0.5">
+              <Scroll
+                testID="chat-file-scroll"
+                ref={(node) => {
+                  fileScrollRef = node;
+                }}
+                onScroll={(e) => {
+                  fileScrollY = e.offset.y;
+                  if (e.size.height > 0) fileViewportH = e.size.height;
+                }}
+                onLayout={({ bounds }) => {
+                  if (bounds.size.height > 0) fileViewportH = bounds.size.height;
+                }}
+                class="max-h-48 w-full min-w-0"
+                contentClass="gap-0.5"
+              >
                 {fileSuggestions().map((f, idx) => {
                   const highlighted = () =>
                     clampSelection(fileIndex(), fileSuggestions().length) === idx;
@@ -2590,6 +2714,12 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                     <Button
                       testID={`chat-file-item-${f}`}
                       selected={highlighted()}
+                      onLayout={({ bounds }) => {
+                        fileRowBounds.set(idx, {
+                          y: bounds.origin.y,
+                          height: bounds.size.height,
+                        });
+                      }}
                       onPress={() => applyFileSuggestion(f)}
                       class={
                         highlighted()
@@ -2615,6 +2745,7 @@ export function ChatWorkspace(props: { store: AdeStore }) {
 
           {/* Floating Elevated IME-Safe Composer Dock with Drag & Drop + Inline Pickers */}
           <View
+            testID="chat-composer-dropzone"
             onFileDragEnter={() => fileDragOver.set(true)}
             onFileDragLeave={() => fileDragOver.set(false)}
             onFileDrop={(e) => {
@@ -2703,7 +2834,7 @@ export function ChatWorkspace(props: { store: AdeStore }) {
               accessibilityLabel={t("chat.composerA11y")}
               multiline
               submitBehavior="submit"
-              pasteMaxSize={MAX_PASTE_IMAGE_BYTES}
+              pasteMaxSize={MAX_IMAGE_ATTACHMENT_BYTES}
               value={draft()}
               placeholder={
                 store.creatingSession()
@@ -2712,6 +2843,8 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                     ? t("chat.composerBusy")
                     : t("chat.composerIdle")
               }
+              onFocus={() => composerFocused.set(true)}
+              onBlur={() => composerFocused.set(false)}
               onChange={({ value }) => handleDraftChange(value)}
               onCompositionChange={({ composing: c }) => composing.set(c)}
               onPaste={handleComposerPaste}
@@ -2968,7 +3101,7 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                             disabled={opt.disabled}
                             onPress={() => {
                               modePickerOpen.set(false);
-                              void store.setActivePermissionMode(opt.id);
+                              applyPermissionMode(opt.id);
                             }}
                             class={
                               active()
@@ -3070,6 +3203,11 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                 </Button>
               </View>
             </View>
+          </View>
+          <View class="w-full max-w-3xl self-center flex-row items-center justify-end px-2">
+            <Text testID="chat-composer-newline-hint" class="text-[11px] text-muted-foreground/80">
+              {t("chat.newlineHint")}
+            </Text>
           </View>
         </View>
       </ResizablePanel>

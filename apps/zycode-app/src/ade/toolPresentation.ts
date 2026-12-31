@@ -69,8 +69,45 @@ function splitNonEmptyTail(text: string): string[] {
 }
 
 /**
- * Counts added and deleted lines across a tool call's `FileDiff[]`, trimming common
- * leading and trailing lines so small edits inside large files report focused deltas.
+ * Computes Myers O((N+M)D) shortest edit distance between two line arrays.
+ * Returns null if the edit distance exceeds `maxD` so gigantic rewrites stay fast.
+ */
+function myersEditDistance(
+  a: readonly string[],
+  b: readonly string[],
+  maxD = 2000,
+): number | null {
+  const n = a.length;
+  const m = b.length;
+  const max = Math.min(n + m, maxD);
+  const offset = max;
+  const v = new Int32Array(2 * max + 1);
+  for (let d = 0; d <= max; d += 1) {
+    for (let k = -d; k <= d; k += 2) {
+      let x: number;
+      if (k === -d || (k !== d && v[k - 1 + offset]! < v[k + 1 + offset]!)) {
+        x = v[k + 1 + offset]!;
+      } else {
+        x = v[k - 1 + offset]! + 1;
+      }
+      let y = x - k;
+      while (x < n && y < m && a[x] === b[y]) {
+        x += 1;
+        y += 1;
+      }
+      v[k + offset] = x;
+      if (x === n && y === m) {
+        return d;
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * Counts added and deleted lines across a tool call's `FileDiff[]` using a real line-level
+ * Myers diff (after trimming common leading/trailing lines) so multi-hunk edits report
+ * accurate `+N -M` deltas.
  */
 export function summarizeToolDiffs(diffs?: readonly FileDiff[] | null): ToolDiffSummary | null {
   if (!diffs || diffs.length === 0) return null;
@@ -92,8 +129,21 @@ export function summarizeToolDiffs(diffs?: readonly FileDiff[] | null): ToolDiff
     ) {
       suffix += 1;
     }
-    deleted += Math.max(0, oldLines.length - prefix - suffix);
-    added += Math.max(0, newLines.length - prefix - suffix);
+    const oldMid = oldLines.slice(prefix, oldLines.length - suffix);
+    const newMid = newLines.slice(prefix, newLines.length - suffix);
+    if (oldMid.length === 0 || newMid.length === 0) {
+      deleted += oldMid.length;
+      added += newMid.length;
+      continue;
+    }
+    const dist = myersEditDistance(oldMid, newMid);
+    if (dist !== null) {
+      deleted += Math.max(0, Math.round((dist + oldMid.length - newMid.length) / 2));
+      added += Math.max(0, Math.round((dist + newMid.length - oldMid.length) / 2));
+    } else {
+      deleted += oldMid.length;
+      added += newMid.length;
+    }
   }
   return { files: diffs.length, added, deleted };
 }
@@ -223,15 +273,77 @@ export function parseFileUriToPath(uri: string): string | null {
   }
 }
 
-const IMAGE_EXTENSIONS = new Set([".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"]);
+/** Matches the 10 MiB limit enforced by the Rust image picker (`client_bridge.rs`). */
+export const MAX_IMAGE_ATTACHMENT_BYTES = 10 * 1024 * 1024;
 
-/** Returns true when a filename/path or MIME type represents a supported image attachment. */
-export function isImageFile(pathOrName: string, mimeType?: string): boolean {
-  if (mimeType && mimeType.toLowerCase().startsWith("image/")) return true;
+const SUPPORTED_IMAGE_MIME_BY_EXT: Record<string, string> = {
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".gif": "image/gif",
+  ".webp": "image/webp",
+};
+
+const SUPPORTED_IMAGE_MIMES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
+
+/**
+ * Resolves a supported image MIME type (`image/png`, `image/jpeg`, `image/gif`, `image/webp`)
+ * from either an explicit MIME type or filename extension, matching the native file picker.
+ * Returns `null` for unsupported formats such as TIFF, BMP, SVG, or non-image files.
+ */
+export function resolveSupportedImageMime(
+  pathOrName: string,
+  mimeType?: string | null,
+): string | null {
+  const rawMime = (mimeType ?? "").trim().toLowerCase().split(";")[0]?.trim() ?? "";
+  if (rawMime) {
+    const normalized = rawMime === "image/jpg" ? "image/jpeg" : rawMime;
+    if (SUPPORTED_IMAGE_MIMES.has(normalized)) return normalized;
+    // Explicit MIME type was supplied and is not one of the supported raster image formats.
+    if (rawMime !== "application/octet-stream") return null;
+  }
   const lower = pathOrName.trim().toLowerCase();
   const dot = lower.lastIndexOf(".");
-  if (dot < 0) return false;
-  return IMAGE_EXTENSIONS.has(lower.slice(dot));
+  if (dot < 0) return null;
+  return SUPPORTED_IMAGE_MIME_BY_EXT[lower.slice(dot)] ?? null;
+}
+
+/** Returns true when a filename/path or MIME type represents a supported image attachment. */
+export function isImageFile(pathOrName: string, mimeType?: string | null): boolean {
+  return resolveSupportedImageMime(pathOrName, mimeType) !== null;
+}
+
+/**
+ * Formats a dropped or pasted local file path for `@` mention insertion relative to the active
+ * session's `cwd`. Files strictly inside `baseCwd` become forward-slash relative paths; files
+ * outside `baseCwd` (or when `baseCwd` is unknown) stay as their exact absolute path so they
+ * never silently alias an unrelated file inside the workspace.
+ */
+export function formatFileMentionPath(
+  filePath: string,
+  baseCwd: string | null | undefined,
+  normalizePath: (p: string) => string,
+): string {
+  const cleanFile = filePath.trim().replace(/[\\/]+$/, "");
+  if (!cleanFile) return "";
+  const rawBase = (baseCwd ?? "").trim();
+  if (!rawBase) return cleanFile;
+
+  const normFile = normalizePath(cleanFile);
+  const normBase = normalizePath(rawBase);
+  if (!normFile || !normBase) return cleanFile;
+  if (normFile === normBase) return cleanFile;
+
+  if (normFile.startsWith(`${normBase}/`) || normFile.startsWith(`${normBase}\\`)) {
+    const normRest = normFile.slice(normBase.length).replace(/^[\\/]+/, "");
+    if (!normRest) return cleanFile;
+    const rawRel =
+      normRest.length <= cleanFile.length
+        ? cleanFile.slice(cleanFile.length - normRest.length)
+        : normRest;
+    return rawRel.replace(/\\/g, "/");
+  }
+  return cleanFile;
 }
 
 /** Encodes raw bytes to standard base64 without relying on Node Buffer. */

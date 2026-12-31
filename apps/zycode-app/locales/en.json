@@ -154,7 +154,6 @@
     "toggleSidebar": "Toggle sidebar",
     "collapseSidebar": "Collapse sidebar",
     "expandSidebar": "Expand sidebar",
-    "newSession": "New Session",
     "openIde": "Open in IDE",
     "openTerminal": "Open Terminal"
   },
@@ -241,14 +240,12 @@
       "offline": "Daemon Offline",
       "disconnect": "Disconnect",
       "disconnectA11y": "Disconnect from daemon",
-      "meta": "PID %{pid} · %{count} active session(s)",
       "restartIncompatible": "Restart Incompatible Daemon",
       "connect": "Connect",
       "mockSandbox": "Mock Sandbox",
       "pythonSandbox": "Python Sandbox"
     },
     "workbench": {
-      "heading": "WORKBENCH",
       "approvalsLabel": "Approvals (%{count})"
     },
     "search": {
@@ -382,8 +379,6 @@
     "addImageBtn": "Image",
     "pathBtn": "Path",
     "pathToggleA11y": "Toggle manual image path input",
-    "hintBusy": "Turn active · Enter queues a mid-turn steer without cancelling.",
-    "hintIdle": "Enter to send · Shift+Enter for newline · /btw for side Q&A",
     "sendStarting": "Starting...",
     "sendSteer": "Steer",
     "send": "Send",
@@ -460,7 +455,7 @@
     "configureModels": "Configure models...",
     "modeCycleHint": "Shift+Tab to switch mode",
     "modeAskDesc": "Confirm edits and commands before running",
-    "modeAutoDesc": "Auto-approve safe workspace actions",
+    "modeAutoDesc": "Auto-review file writes and commands; asks when unsure",
     "modePlanDesc": "Inspect and draft a plan before editing",
     "modeAlwaysDesc": "Run tools without confirmation (trusted repos only)",
     "dropFilesHint": "Drop images to attach or files to mention with @",
@@ -474,7 +469,9 @@
     "approvalPlanBadge": "Plan Ready",
     "approvalTrustBadge": "Project Trust",
     "approvalToolBadge": "Permission Required",
-    "pasteImageTooLarge": "Pasted image is too large: %{name}"
+    "pasteImageTooLarge": "Pasted image is too large: %{name}",
+    "newlineHint": "Enter to send · Shift+Enter for newline",
+    "pasteUnsupportedImage": "Unsupported image format: %{name} (PNG, JPEG, GIF, or WebP only)."
   },
   "context": {
     "title": "Context",

@@ -20,26 +20,65 @@ export interface PaletteSectionGroup<T> {
   entries: { item: T; flatIndex: number }[];
 }
 
+export interface GroupedPalette<T> {
+  groups: PaletteSectionGroup<T>[];
+  orderedItems: T[];
+}
+
 /**
- * Groups flat palette items by their `section` label while preserving order of first appearance
- * and annotating each entry with its flat keyboard-navigation index.
+ * Groups palette items by `section` (preserving first-seen section order and ranked item order
+ * within each section), then assigns `flatIndex` sequentially in exact screen order so keyboard
+ * Up/Down navigation and Enter submission always match what is displayed.
  */
 export function groupPaletteItems<T extends { section: string }>(
   items: readonly T[],
-): PaletteSectionGroup<T>[] {
-  const groups: PaletteSectionGroup<T>[] = [];
-  const bySection = new Map<string, PaletteSectionGroup<T>>();
-  for (let i = 0; i < items.length; i += 1) {
-    const item = items[i]!;
-    let group = bySection.get(item.section);
-    if (!group) {
-      group = { section: item.section, entries: [] };
-      bySection.set(item.section, group);
-      groups.push(group);
+): GroupedPalette<T> {
+  const buckets = new Map<string, T[]>();
+  const sections: string[] = [];
+  for (const item of items) {
+    let bucket = buckets.get(item.section);
+    if (!bucket) {
+      bucket = [];
+      buckets.set(item.section, bucket);
+      sections.push(item.section);
     }
-    group.entries.push({ item, flatIndex: i });
+    bucket.push(item);
   }
-  return groups;
+  const orderedItems: T[] = [];
+  const groups: PaletteSectionGroup<T>[] = [];
+  for (const section of sections) {
+    const bucket = buckets.get(section)!;
+    const entries: { item: T; flatIndex: number }[] = [];
+    for (const item of bucket) {
+      const flatIndex = orderedItems.length;
+      orderedItems.push(item);
+      entries.push({ item, flatIndex });
+    }
+    groups.push({ section, entries });
+  }
+  return { groups, orderedItems };
+}
+
+/**
+ * Returns the target vertical scroll offset needed to bring `[itemTop, itemTop + itemHeight]`
+ * inside `[scrollY, scrollY + viewportHeight]`, or `null` if it is already visible.
+ */
+export function computeScrollIntoViewY(
+  itemTop: number,
+  itemHeight: number,
+  scrollY: number,
+  viewportHeight: number,
+  padding = 6,
+): number | null {
+  if (viewportHeight <= 0 || itemHeight <= 0) return null;
+  const itemBottom = itemTop + itemHeight;
+  if (itemTop < scrollY + padding) {
+    return Math.max(0, itemTop - padding);
+  }
+  if (itemBottom > scrollY + viewportHeight - padding) {
+    return Math.max(0, itemBottom - viewportHeight + padding);
+  }
+  return null;
 }
 
 /** Scores a palette match (lower is better; -1 means no match) for responsive prefix-first search. */

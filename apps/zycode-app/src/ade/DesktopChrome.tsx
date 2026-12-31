@@ -1,12 +1,14 @@
 import {
   appInfo,
   cleanup,
+  computed,
   effect,
   type JSX,
   keymap,
+  linkedSignal,
   platform,
   Scroll,
-  signal,
+  type ScrollRef,
   Text,
   View,
 } from "nsh";
@@ -36,6 +38,7 @@ import {
 } from "./menuStyles";
 import {
   clampSelection,
+  computeScrollIntoViewY,
   groupPaletteItems,
   scorePaletteMatch,
   stepSelection,
@@ -843,7 +846,7 @@ export function DesktopStatusBar(props: { store: AdeStore }) {
   };
 
   const modeLabel = () => {
-    const m = snap()?.session_meta.permission_mode ?? cfg()?.permission ?? "ask";
+    const m = store.activePermissionMode();
     const th = snap()?.session_meta.thinking_level ?? cfg()?.thinking_level ?? "off";
     return t("statusbar.modeLabel", { mode: stateLabel("mode", m), thinking: th });
   };
@@ -956,9 +959,10 @@ export function DesktopStatusBar(props: { store: AdeStore }) {
           accessibilityLabel={t("chat.modePickerA11y")}
           tooltip={<AppTooltip label={t("chat.modeCycleHint")} shortcut="shift+tab" placement="top" />}
           onPress={() => {
-            const cur = snap()?.session_meta.permission_mode;
-            if (cur) {
-              void store.setActivePermissionMode(nextSafePermissionMode(cur));
+            if (snap()) {
+              void store.setActivePermissionMode(
+                nextSafePermissionMode(store.activePermissionMode()),
+              );
             }
           }}
           class="flex-row items-center gap-1 rounded-md bg-transparent px-1.5 py-0.5 hover:bg-sidebar-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
@@ -1072,30 +1076,92 @@ interface PaletteItem {
   run: () => void;
 }
 
+interface PaletteSessionEntry {
+  sessionId: string;
+  title: string;
+  wsTail: string;
+  status: string;
+}
+
+type PaletteRow =
+  | { kind: "header"; key: string; section: string; isFirst: boolean }
+  | { kind: "item"; key: string; item: PaletteItem; flatIndex: number };
+
 export function CommandPalette(props: { store: AdeStore; actions: DesktopActions }) {
   const { store, actions } = props;
-  const query = signal("");
-  const selectedIndex = signal(0);
+  const query = linkedSignal<string>(() => {
+    void store.commandPaletteOpen();
+    return "";
+  });
+  const selectedIndex = linkedSignal<number>(() => {
+    void store.commandPaletteOpen();
+    void query();
+    return 0;
+  });
+
+  let paletteScrollRef: ScrollRef | null = null;
+  let paletteScrollY = 0;
+  let paletteViewportH = 320;
+  const rowBounds = new Map<number, { y: number; height: number }>();
+
+  const resetScrollTop = () => {
+    paletteScrollY = 0;
+    paletteScrollRef?.scrollTo({ y: 0, animated: false });
+  };
+
+  const scrollPaletteIndexIntoView = (index: number) => {
+    if (!paletteScrollRef) return;
+    const bounds = rowBounds.get(index);
+    const rowTop = bounds?.y ?? index * 38;
+    const rowH = bounds?.height ?? 34;
+    const targetY = computeScrollIntoViewY(rowTop, rowH, paletteScrollY, paletteViewportH, 6);
+    if (targetY !== null) {
+      paletteScrollRef.scrollTo({ y: targetY, animated: false });
+      paletteScrollY = targetY;
+    }
+  };
 
   const close = () => {
     query.set("");
     selectedIndex.set(0);
+    resetScrollTop();
     store.commandPaletteComposing.set(false);
     store.commandPaletteOpen.set(false);
   };
 
-  effect(() => {
-    if (!store.commandPaletteOpen()) {
-      query.set("");
-      selectedIndex.set(0);
-      store.commandPaletteComposing.set(false);
-    }
-  });
-
-  const items = (): PaletteItem[] => {
+  // Serialize only stable session header fields so streaming assistant deltas in `store.snapshots()`
+  // do not rebuild CommandPalette rows on every token.
+  const hasActiveSession = computed(() => Boolean(store.activeSessionId() && store.activeSnapshot()));
+  const pendingApprovalCount = computed(() => store.allPendingApprovals().length);
+  const sessionEntriesKey = computed(() => {
     const snapshots = store.snapshots();
     const history = store.historySessions();
-    const hasSession = Boolean(store.activeSnapshot());
+    const entries: PaletteSessionEntry[] = store.sessions().map((s) => {
+      const snap = snapshots[s.session_id];
+      const firstUser = snap?.committed_messages.find((m) => m.role === "user")?.text.trim() ?? "";
+      const histTitle = history.find((h) => h.session_id === s.session_id)?.title ?? "";
+      const title =
+        firstUser ||
+        histTitle ||
+        t("palette.items.switchSession", {
+          id: s.session_id.slice(0, 12),
+          status: s.status,
+        });
+      return {
+        sessionId: s.session_id,
+        title,
+        wsTail: pathTail(s.worktree_path || s.workspace_root || s.cwd),
+        status: s.status,
+      };
+    });
+    return JSON.stringify(entries);
+  });
+  const sessionEntries = computed<PaletteSessionEntry[]>(
+    () => JSON.parse(sessionEntriesKey()) as PaletteSessionEntry[],
+  );
+
+  const rankedItems = computed<PaletteItem[]>(() => {
+    const hasSession = hasActiveSession();
 
     const base: PaletteItem[] = [
       {
@@ -1130,7 +1196,7 @@ export function CommandPalette(props: { store: AdeStore; actions: DesktopActions
       },
       {
         id: "nav-approvals",
-        label: t("palette.items.navApprovals", { count: store.allPendingApprovals().length }),
+        label: t("palette.items.navApprovals", { count: pendingApprovalCount() }),
         section: t("palette.sections.navigation"),
         icon: "shield-check",
         shortcut: "mod+4",
@@ -1343,30 +1409,17 @@ export function CommandPalette(props: { store: AdeStore; actions: DesktopActions
         icon: "refresh-cw",
         run: () => void store.refreshDaemonStatus(),
       },
-      ...store.sessions().map((s) => {
-        const snap = snapshots[s.session_id];
-        const firstUser = snap?.committed_messages.find((m) => m.role === "user")?.text.trim();
-        const histTitle = history.find((h) => h.session_id === s.session_id)?.title;
-        const title =
-          firstUser ||
-          histTitle ||
-          t("palette.items.switchSession", {
-            id: s.session_id.slice(0, 12),
-            status: s.status,
-          });
-        const wsTail = pathTail(s.worktree_path || s.workspace_root || s.cwd);
-        return {
-          id: `switch-session-${s.session_id}`,
-          label: title,
-          subtitle: `${wsTail} · ${stateLabel("session", s.status)}`,
-          section: t("palette.sections.sessions"),
-          icon: "message-square" as IconName,
-          run: () => {
-            void store.selectSession(s.session_id);
-            store.activeTab.set("chat");
-          },
-        };
-      }),
+      ...sessionEntries().map((s) => ({
+        id: `switch-session-${s.sessionId}`,
+        label: s.title,
+        subtitle: `${s.wsTail} · ${stateLabel("session", s.status)}`,
+        section: t("palette.sections.sessions"),
+        icon: "message-square" as IconName,
+        run: () => {
+          void store.selectSession(s.sessionId);
+          store.activeTab.set("chat");
+        },
+      })),
     ];
 
     const q = query().trim();
@@ -1379,7 +1432,29 @@ export function CommandPalette(props: { store: AdeStore; actions: DesktopActions
       .filter((entry) => entry.score >= 0)
       .sort((a, b) => a.score - b.score)
       .map((entry) => entry.it);
-  };
+  });
+
+  const groupedPalette = computed<{ orderedItems: PaletteItem[]; rows: PaletteRow[] }>(() => {
+    const { groups, orderedItems } = groupPaletteItems(rankedItems());
+    const rows: PaletteRow[] = [];
+    groups.forEach((group, gIdx) => {
+      rows.push({
+        kind: "header",
+        key: `hdr:${group.section}`,
+        section: group.section,
+        isFirst: gIdx === 0,
+      });
+      for (const entry of group.entries) {
+        rows.push({
+          kind: "item",
+          key: `item:${entry.item.id}`,
+          item: entry.item,
+          flatIndex: entry.flatIndex,
+        });
+      }
+    });
+    return { orderedItems, rows };
+  });
 
   const execute = (item: PaletteItem) => {
     close();
@@ -1402,12 +1477,20 @@ export function CommandPalette(props: { store: AdeStore; actions: DesktopActions
       const bound = keymap.bind(
         {
           down: () => {
-            const count = items().length;
-            if (count > 0) selectedIndex.set(stepSelection(selectedIndex(), 1, count));
+            const count = groupedPalette().orderedItems.length;
+            if (count > 0) {
+              const next = stepSelection(selectedIndex(), 1, count);
+              selectedIndex.set(next);
+              scrollPaletteIndexIntoView(next);
+            }
           },
           up: () => {
-            const count = items().length;
-            if (count > 0) selectedIndex.set(stepSelection(selectedIndex(), -1, count));
+            const count = groupedPalette().orderedItems.length;
+            if (count > 0) {
+              const next = stepSelection(selectedIndex(), -1, count);
+              selectedIndex.set(next);
+              scrollPaletteIndexIntoView(next);
+            }
           },
         },
         { when: "always", overFocused: true, repeat: true },
@@ -1455,10 +1538,12 @@ export function CommandPalette(props: { store: AdeStore; actions: DesktopActions
             onChange={({ value }) => {
               query.set(value);
               selectedIndex.set(0);
+              rowBounds.clear();
+              resetScrollTop();
             }}
             onCompositionChange={({ composing }) => store.commandPaletteComposing.set(composing)}
             onSubmit={() => {
-              const list = items();
+              const list = groupedPalette().orderedItems;
               const picked = list[clampSelection(selectedIndex(), list.length)];
               if (picked) execute(picked);
             }}
@@ -1475,70 +1560,102 @@ export function CommandPalette(props: { store: AdeStore; actions: DesktopActions
           </Button>
         </View>
 
-        {/* Grouped Command List */}
-        <Scroll class="max-h-80 p-2" contentClass="gap-2">
-          {(() => {
-            const list = items();
-            if (list.length === 0) {
+        {/* Grouped Command List (keyed Each for zero flicker & direct scroll-into-view coords) */}
+        <Scroll
+          testID="command-palette-scroll"
+          ref={(node) => {
+            paletteScrollRef = node;
+          }}
+          onScroll={(e) => {
+            paletteScrollY = e.offset.y;
+            if (e.size.height > 0) paletteViewportH = e.size.height;
+          }}
+          onLayout={({ bounds }) => {
+            if (bounds.size.height > 0) paletteViewportH = bounds.size.height;
+          }}
+          class="max-h-80 p-2"
+          contentClass="gap-0.5"
+        >
+          <If when={groupedPalette().rows.length === 0}>
+            <Text class="px-3 py-6 text-center text-xs text-muted-foreground">
+              {t("palette.empty")}
+            </Text>
+          </If>
+          <Each of={groupedPalette().rows} key={(row: PaletteRow) => row.key}>
+            {(row) => {
+              const isHeader = () => row().kind === "header";
               return (
-                <Text class="px-3 py-6 text-center text-xs text-muted-foreground">
-                  {t("palette.empty")}
-                </Text>
-              );
-            }
-            const activeIdx = clampSelection(selectedIndex(), list.length);
-            const groups = groupPaletteItems(list);
-            return groups.map((group) => (
-              <View class="gap-0.5 min-w-0">
-                <Text
-                  testID={`cmd-section-${group.section}`}
-                  class="px-2.5 pt-1 pb-0.5 text-[11px] font-semibold text-muted-foreground"
-                >
-                  {group.section}
-                </Text>
-                {group.entries.map(({ item, flatIndex }) => {
-                  const highlighted = activeIdx === flatIndex;
-                  return (
-                    <Button
-                      testID={`cmd-item-${item.id}`}
-                      selected={highlighted}
-                      onPress={() => execute(item)}
+                <>
+                  <If when={isHeader()}>
+                    <Text
+                      testID={`cmd-section-${row().kind === "header" ? (row() as Extract<PaletteRow, { kind: "header" }>).section : ""}`}
                       class={
-                        highlighted
-                          ? "flex-row items-center justify-between gap-2.5 rounded-lg bg-accent px-2.5 py-2 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
-                          : "flex-row items-center justify-between gap-2.5 rounded-lg bg-transparent px-2.5 py-2 hover:bg-accent/70 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                        row().kind === "header" &&
+                        (row() as Extract<PaletteRow, { kind: "header" }>).isFirst
+                          ? "px-2.5 pt-1 pb-0.5 text-[11px] font-semibold text-muted-foreground"
+                          : "px-2.5 pt-2.5 pb-0.5 text-[11px] font-semibold text-muted-foreground"
                       }
                     >
-                      <View class="flex-1 min-w-0 flex-row items-center gap-2.5">
-                        <AppIcon
-                          name={item.icon}
-                          size={13}
-                          class={highlighted ? "tint-foreground" : "tint-muted-foreground"}
-                        />
-                        <View class="flex-1 min-w-0 flex-row items-center gap-2">
-                          <Text class="min-w-0 line-clamp-1 text-xs font-medium text-popover-foreground">
-                            {item.label}
-                          </Text>
-                          {item.subtitle ? (
-                            <Text class="shrink-0 line-clamp-1 text-[11px] text-muted-foreground">
-                              {item.subtitle}
+                      {row().kind === "header"
+                        ? (row() as Extract<PaletteRow, { kind: "header" }>).section
+                        : ""}
+                    </Text>
+                  </If>
+                  <If when={!isHeader()}>
+                    {() => {
+                      const entry = () => row() as Extract<PaletteRow, { kind: "item" }>;
+                      const highlighted = () =>
+                        clampSelection(selectedIndex(), groupedPalette().orderedItems.length) ===
+                        entry().flatIndex;
+                      return (
+                        <Button
+                          testID={`cmd-item-${entry().item.id}`}
+                          selected={highlighted()}
+                          onLayout={({ bounds }) => {
+                            rowBounds.set(entry().flatIndex, {
+                              y: bounds.origin.y,
+                              height: bounds.size.height,
+                            });
+                          }}
+                          onPress={() => execute(entry().item)}
+                          class={
+                            highlighted()
+                              ? "flex-row items-center justify-between gap-2.5 rounded-lg bg-accent px-2.5 py-2 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                              : "flex-row items-center justify-between gap-2.5 rounded-lg bg-transparent px-2.5 py-2 hover:bg-accent/70 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                          }
+                        >
+                          <View class="flex-1 min-w-0 flex-row items-center gap-2.5">
+                            <AppIcon
+                              name={entry().item.icon}
+                              size={13}
+                              class={highlighted() ? "tint-foreground" : "tint-muted-foreground"}
+                            />
+                            <View class="flex-1 min-w-0 flex-row items-center gap-2">
+                              <Text class="min-w-0 line-clamp-1 text-xs font-medium text-popover-foreground">
+                                {entry().item.label}
+                              </Text>
+                              {entry().item.subtitle ? (
+                                <Text class="shrink-0 line-clamp-1 text-[11px] text-muted-foreground">
+                                  {entry().item.subtitle}
+                                </Text>
+                              ) : null}
+                            </View>
+                          </View>
+                          {entry().item.shortcut ? (
+                            <Text class={KBD_PILL_CLASS}>
+                              {formatShortcut(entry().item.shortcut) ?? entry().item.shortcut}
                             </Text>
+                          ) : highlighted() ? (
+                            <AppIcon name="corner-down-left" size={11} class="tint-muted-foreground" />
                           ) : null}
-                        </View>
-                      </View>
-                      {item.shortcut ? (
-                        <Text class={KBD_PILL_CLASS}>
-                          {formatShortcut(item.shortcut) ?? item.shortcut}
-                        </Text>
-                      ) : highlighted ? (
-                        <AppIcon name="corner-down-left" size={11} class="tint-muted-foreground" />
-                      ) : null}
-                    </Button>
-                  );
-                })}
-              </View>
-            ));
-          })()}
+                        </Button>
+                      );
+                    }}
+                  </If>
+                </>
+              );
+            }}
+          </Each>
         </Scroll>
 
         {/* Subtle Keyboard Legend Footer */}

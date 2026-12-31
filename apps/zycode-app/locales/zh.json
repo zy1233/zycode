@@ -154,7 +154,6 @@
     "toggleSidebar": "切换侧边栏",
     "collapseSidebar": "收起侧边栏",
     "expandSidebar": "展开侧边栏",
-    "newSession": "新建会话",
     "openIde": "在 IDE 中打开",
     "openTerminal": "打开终端"
   },
@@ -241,14 +240,12 @@
       "offline": "守护进程离线",
       "disconnect": "断开连接",
       "disconnectA11y": "断开守护进程连接",
-      "meta": "PID %{pid} · %{count} 个活跃会话",
       "restartIncompatible": "重启不兼容的守护进程",
       "connect": "连接",
       "mockSandbox": "模拟沙盒",
       "pythonSandbox": "Python 沙盒"
     },
     "workbench": {
-      "heading": "工作台",
       "approvalsLabel": "审批（%{count}）"
     },
     "search": {
@@ -382,8 +379,6 @@
     "addImageBtn": "图片",
     "pathBtn": "路径",
     "pathToggleA11y": "切换手动输入图片路径",
-    "hintBusy": "回合进行中 · Enter 将排队发送引导，不会中断任务。",
-    "hintIdle": "Enter 发送 · Shift+Enter 换行 · /btw 侧边提问",
     "sendStarting": "启动中…",
     "sendSteer": "引导",
     "send": "发送",
@@ -460,7 +455,7 @@
     "configureModels": "配置模型…",
     "modeCycleHint": "按 Shift+Tab 快速切换模式",
     "modeAskDesc": "执行修改和命令前逐项确认",
-    "modeAutoDesc": "自动允许安全的工作区操作",
+    "modeAutoDesc": "自动评估文件写入与命令执行，不确定时询问确认",
     "modePlanDesc": "先调研并制定方案，批准后再修改代码",
     "modeAlwaysDesc": "无需确认直接执行工具（仅限已信任仓库）",
     "dropFilesHint": "松开以添加图片附件，或以 @ 引用文件",
@@ -474,7 +469,9 @@
     "approvalPlanBadge": "方案待审",
     "approvalTrustBadge": "项目信任",
     "approvalToolBadge": "需要权限",
-    "pasteImageTooLarge": "粘贴的图片过大：%{name}"
+    "pasteImageTooLarge": "粘贴的图片过大：%{name}",
+    "newlineHint": "Enter 发送 · Shift+Enter 换行",
+    "pasteUnsupportedImage": "不支持的图片格式：%{name}（仅支持 PNG、JPEG、GIF 或 WebP）。"
   },
   "context": {
     "title": "上下文",

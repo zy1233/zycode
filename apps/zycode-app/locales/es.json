@@ -154,7 +154,6 @@
     "toggleSidebar": "Alternar barra lateral",
     "collapseSidebar": "Contraer barra lateral",
     "expandSidebar": "Expandir barra lateral",
-    "newSession": "Nueva sesión",
     "openIde": "Abrir en IDE",
     "openTerminal": "Abrir terminal"
   },
@@ -241,14 +240,12 @@
       "offline": "Demonio desconectado",
       "disconnect": "Desconectar",
       "disconnectA11y": "Desconectar del demonio",
-      "meta": "PID %{pid} · %{count} sesión/es activa(s)",
       "restartIncompatible": "Reiniciar demonio incompatible",
       "connect": "Conectar",
       "mockSandbox": "Entorno simulado",
       "pythonSandbox": "Entorno Python"
     },
     "workbench": {
-      "heading": "HERRAMIENTAS",
       "approvalsLabel": "Aprobaciones (%{count})"
     },
     "search": {
@@ -382,8 +379,6 @@
     "addImageBtn": "Imagen",
     "pathBtn": "Ruta",
     "pathToggleA11y": "Alternar entrada manual de ruta de imagen",
-    "hintBusy": "Turno activo · Enter encola una orientación sin cancelar.",
-    "hintIdle": "Enter para enviar · Mayús+Enter nueva línea · /btw pregunta paralela",
     "sendStarting": "Iniciando…",
     "sendSteer": "Orientar",
     "send": "Enviar",
@@ -460,7 +455,7 @@
     "configureModels": "Configurar modelos…",
     "modeCycleHint": "Mayús+Tab para cambiar de modo",
     "modeAskDesc": "Confirmar ediciones y comandos antes de ejecutar",
-    "modeAutoDesc": "Aprobar automáticamente acciones seguras",
+    "modeAutoDesc": "Evaluar automáticamente escrituras y comandos; preguntar ante la duda",
     "modePlanDesc": "Analizar y redactar un plan antes de editar",
     "modeAlwaysDesc": "Ejecutar sin confirmación (solo repos confiables)",
     "dropFilesHint": "Suelta imágenes para adjuntar o archivos para mencionar con @",
@@ -474,7 +469,9 @@
     "approvalPlanBadge": "Plan listo",
     "approvalTrustBadge": "Confianza de proyecto",
     "approvalToolBadge": "Permiso requerido",
-    "pasteImageTooLarge": "La imagen pegada es demasiado grande: %{name}"
+    "pasteImageTooLarge": "La imagen pegada es demasiado grande: %{name}",
+    "newlineHint": "Enter para enviar · Mayús+Enter para nueva línea",
+    "pasteUnsupportedImage": "Formato de imagen no admitido: %{name} (solo PNG, JPEG, GIF o WebP)."
   },
   "context": {
     "title": "Contexto",

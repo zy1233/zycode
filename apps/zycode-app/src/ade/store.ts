@@ -743,10 +743,27 @@ export function createAdeStore() {
     }
   };
 
+  let gitRefreshToken = 0;
+
+  const clearGitState = () => {
+    gitRefreshToken += 1;
+    batch(() => {
+      diffTrustBlocked.set(false);
+      gitStatus.set(null);
+      gitDiff.set("");
+      worktrees.set([]);
+      diffError.set(null);
+    });
+  };
+
   const refreshGitState = async (pathOverride?: string) => {
     const target = pathOverride ?? activeWorkspacePath();
-    if (!connected() || !target) return;
+    if (!connected() || !target) {
+      if (!target) clearGitState();
+      return;
+    }
 
+    const token = ++gitRefreshToken;
     diffError.set(null);
     try {
       const statusRaw = await native.workspaceGitStatus(target);
@@ -754,6 +771,7 @@ export function createAdeStore() {
       const diffText = await native.workspaceGitDiff(target, diffStaged());
       const wtRaw = await native.workspaceWorktreeList(target);
       const wtList = JSON.parse(wtRaw) as WorktreeInfo[];
+      if (token !== gitRefreshToken) return;
       batch(() => {
         diffTrustBlocked.set(false);
         gitStatus.set(parsedStatus);
@@ -761,19 +779,21 @@ export function createAdeStore() {
         worktrees.set(wtList);
       });
     } catch (err) {
+      if (token !== gitRefreshToken) return;
       if (isUntrustedError(err)) {
         batch(() => {
           diffTrustBlocked.set(true);
           gitStatus.set(null);
           gitDiff.set("");
           worktrees.set([]);
-          diffError.set(
-            t("store.untrustedGitGuard"),
-          );
+          diffError.set(t("store.untrustedGitGuard"));
         });
       } else {
         batch(() => {
           diffTrustBlocked.set(false);
+          gitStatus.set(null);
+          gitDiff.set("");
+          worktrees.set([]);
           diffError.set(errorMessage(err));
         });
       }
@@ -933,6 +953,9 @@ export function createAdeStore() {
       const raw = await native.workspaceRegister(trimmed);
       const rec = JSON.parse(raw) as WorkspaceRecord;
       await refreshWorkspaces();
+      if (normalizePathForCompare(activeWorkspacePath()) !== normalizePathForCompare(rec.path)) {
+        clearGitState();
+      }
       activeWorkspacePath.set(rec.path);
       pushLog(`registered workspace ${rec.path} (trusted=${rec.trusted})`);
       await Promise.all([refreshGitState(rec.path), refreshSkills(rec.path)]);
@@ -949,13 +972,10 @@ export function createAdeStore() {
       if (normalizePathForCompare(activeWorkspacePath()) === normalizePathForCompare(path)) {
         const remaining = workspaces();
         const nextPath = remaining[0]?.path ?? "";
+        clearGitState();
         activeWorkspacePath.set(nextPath);
         if (nextPath) {
           await refreshGitState(nextPath);
-        } else {
-          gitStatus.set(null);
-          gitDiff.set("");
-          worktrees.set([]);
         }
       }
     } catch (err) {
@@ -964,6 +984,9 @@ export function createAdeStore() {
   };
 
   const selectWorkspace = async (path: string) => {
+    if (normalizePathForCompare(activeWorkspacePath()) !== normalizePathForCompare(path)) {
+      clearGitState();
+    }
     activeWorkspacePath.set(path);
     await Promise.all([refreshGitState(path), refreshSkills(path)]);
   };
@@ -983,9 +1006,14 @@ export function createAdeStore() {
     }
   };
 
-  const toggleDiffStaged = async () => {
-    diffStaged.update((v) => !v);
+  const setDiffStaged = async (staged: boolean) => {
+    if (diffStaged() === staged) return;
+    diffStaged.set(staged);
     await refreshGitState();
+  };
+
+  const toggleDiffStaged = async () => {
+    await setDiffStaged(!diffStaged());
   };
 
   const stageFiles = async (paths: string[]) => {
@@ -1189,6 +1217,7 @@ export function createAdeStore() {
     const matched = findRegisteredWorkspaceForPath(path);
     if (!matched) return;
     if (normalizePathForCompare(activeWorkspacePath()) !== normalizePathForCompare(matched.path)) {
+      clearGitState();
       activeWorkspacePath.set(matched.path);
       void Promise.all([refreshGitState(matched.path), refreshSkills(matched.path)]);
     }
@@ -2180,10 +2209,24 @@ export function createAdeStore() {
     }
   };
 
+  const pendingPermissionMode = signal<{
+    sessionId: string;
+    mode: string;
+    token: number;
+  } | null>(null);
+  let permissionModeToken = 0;
+
+  const activePermissionMode = computed<string>(() => {
+    const sid = activeSessionId();
+    const pending = pendingPermissionMode();
+    if (pending && pending.sessionId === sid) return pending.mode;
+    return activeSnapshot()?.session_meta.permission_mode ?? configSummary()?.permission ?? "ask";
+  });
+
   const setActivePermissionMode = async (mode: string) => {
     const sid = activeSessionId();
     if (!connected() || !sid) return;
-    if (activeSnapshot()?.session_meta.permission_mode === mode) return;
+    if (activePermissionMode() === mode && !pendingPermissionMode()) return;
     if (mode === "always-approve") {
       if (!activeSessionWorkspaceTrusted()) {
         const msg = t("store.alwaysApproveUntrusted");
@@ -2209,16 +2252,25 @@ export function createAdeStore() {
         return;
       }
     }
+    const token = ++permissionModeToken;
+    pendingPermissionMode.set({ sessionId: sid, mode, token });
     sessionError.set(null);
     try {
       const applied = await native.setPermissionMode(sid, mode);
+      if (permissionModeToken !== token) return;
       await reattachSession(sid);
       await refreshSessions();
+      if (permissionModeToken === token) {
+        pendingPermissionMode.set(null);
+      }
       pushLog(`permission mode -> ${applied}`);
     } catch (err) {
-      const msg = errorMessage(err);
-      sessionError.set(msg);
-      pushLog(`set_permission_mode error: ${msg}`);
+      if (permissionModeToken === token) {
+        pendingPermissionMode.set(null);
+        const msg = errorMessage(err);
+        sessionError.set(msg);
+        pushLog(`set_permission_mode error: ${msg}`);
+      }
     }
   };
 
@@ -2514,6 +2566,7 @@ export function createAdeStore() {
     migrateLegacyHome,
     saveInitialConfig,
     saveComputerUseConfig,
+    activePermissionMode,
     setActivePermissionMode,
     setActiveThinkingLevel,
     setActiveModel,
@@ -2522,6 +2575,7 @@ export function createAdeStore() {
     selectWorkspace,
     setWorkspaceTrust,
     refreshGitState,
+    setDiffStaged,
     toggleDiffStaged,
     stageFiles,
     unstageFiles,
