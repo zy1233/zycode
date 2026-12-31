@@ -17,14 +17,13 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from gateway_support import SECRET, T, make_config
+from gateway_support import SECRET, T, make_config, tool_agent_command
 
 lark = pytest.importorskip("lark_oapi")
 
 from lark_oapi.api.im.v1 import P2ImMessageReceiveV1  # noqa: E402
 from lark_oapi.event.callback.model.p2_card_action_trigger import P2CardActionTrigger  # noqa: E402
 
-from conftest import tool_agent_command  # noqa: E402
 from pi_chat_gateway.config import PlatformConfig  # noqa: E402
 from pi_chat_gateway.gateway import Gateway  # noqa: E402
 from pi_chat_gateway.platforms.base import ActionReply, Chat, ImageRef  # noqa: E402

@@ -121,12 +121,19 @@ jobs:
       - name: Install packages (dev)
         shell: bash
         run: pip install -e ".[dev]" -e "./packages/pi-agent-harness" -e "./packages/pi-agent-cli" -e "./packages/pi-web-access" -e "./packages/pi-goal-x" -e "./packages/pi-dynamic-workflows" -e "./packages/pi-mcp" -e "./packages/pi-codemode" -e "./packages/pi-computer-use" -e "./packages/pi-chat-gateway[feishu,slack,wecom]"
-      - name: Tests of the sandbox, the terminal login, the providers, the session lock, the service, the chat gateway
+      - name: Tests of the sandbox, the file and command tools, the terminal login, the providers, the session lock, the service, the chat gateway
         shell: bash
         run: >-
           python -m pytest -v -p no:cacheprovider
           packages/pi-dynamic-workflows/tests
           pi_agent_core/tests/test_frozen_providers.py
+          pi_agent_core/tests/test_coding_tools_bash.py
+          pi_agent_core/tests/test_coding_tools_common.py
+          pi_agent_core/tests/test_coding_tools_edit.py
+          pi_agent_core/tests/test_coding_tools_factory.py
+          pi_agent_core/tests/test_coding_tools_fs.py
+          pi_agent_core/tests/test_coding_tools_search.py
+          pi_agent_core/tests/test_edit_properties.py
           packages/pi-agent-cli/tests/test_acp_auth_methods.py
           packages/pi-agent-cli/tests/test_setup_command.py
           packages/pi-agent-harness/tests/test_session_single_writer.py

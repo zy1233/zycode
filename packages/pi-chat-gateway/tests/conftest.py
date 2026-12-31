@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import importlib.util
 import os
-import sys
 from pathlib import Path
 
 import pytest
@@ -22,9 +21,6 @@ _NEEDED = ("pi_chat_gateway", "pi_agent_cli")
 _MISSING = [name for name in _NEEDED if importlib.util.find_spec(name) is None]
 
 collect_ignore_glob = ["test_*.py"] if _MISSING else []
-
-REPO_ROOT = Path(__file__).resolve().parents[3]
-TOOL_AGENT = REPO_ROOT / "packages" / "pi-agent-cli" / "tests" / "_tool_agent.py"
 
 
 def pytest_report_header(config: pytest.Config) -> str | None:
@@ -101,13 +97,3 @@ def project(tmp_path: Path) -> Path:
     path = tmp_path / "project"
     path.mkdir()
     return path
-
-
-def mock_agent_command() -> tuple[str, ...]:
-    return (sys.executable, "-m", "pi_agent_cli")
-
-
-def tool_agent_command() -> tuple[str, ...]:
-    if not TOOL_AGENT.is_file():
-        pytest.skip("needs the monorepo checkout (packages/pi-agent-cli/tests/_tool_agent.py)")
-    return (sys.executable, str(TOOL_AGENT))
