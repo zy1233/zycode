@@ -1065,10 +1065,25 @@ export function buildSwarmRunView(input: {
   };
 }
 
+export type SwarmRunViewCache = WeakMap<ToolCallRecord, { key: string; view: SwarmRunView }>;
+
+/** True when two swarm run lists contain the exact same cached `SwarmRunView` objects in order. */
+export function sameSwarmRunList(a: SwarmRunView[], b: SwarmRunView[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
 /**
  * Collects all swarm runs across every attached session snapshot (active + committed + older
  * paged history), deduplicating by `${sessionId}:${tool_call_id}` with active records winning,
  * sorted with running runs first and newest runs first.
+ *
+ * When `cache` is provided, unchanged `ToolCallRecord` references reuse their previous
+ * `SwarmRunView` object so high-frequency streaming deltas avoid rebuilding untouched runs.
  */
 export function collectSwarmRuns(
   snapshots: Record<string, SessionStateSnapshot>,
@@ -1076,6 +1091,7 @@ export function collectSwarmRuns(
   sessions: SessionMeta[],
   historySessions: PersistedSessionSummary[],
   activeSessionId: string,
+  cache?: SwarmRunViewCache,
 ): SwarmRunView[] {
   const historyTitleById = new Map<string, string>();
   for (const h of historySessions) {
@@ -1087,6 +1103,38 @@ export function collectSwarmRuns(
   }
 
   const byKey = new Map<string, SwarmRunView>();
+
+  const getOrBuild = (
+    sid: string,
+    sessionLabel: string,
+    workspaceLabel: string,
+    isActiveSession: boolean,
+    tc: ToolCallRecord,
+  ): SwarmRunView => {
+    if (cache) {
+      const cacheKey = `${sid}\0${sessionLabel}\0${workspaceLabel}\0${isActiveSession ? "1" : "0"}`;
+      const hit = cache.get(tc);
+      if (hit && hit.key === cacheKey) {
+        return hit.view;
+      }
+      const view = buildSwarmRunView({
+        sessionId: sid,
+        sessionLabel,
+        workspaceLabel,
+        isActiveSession,
+        record: tc,
+      });
+      cache.set(tc, { key: cacheKey, view });
+      return view;
+    }
+    return buildSwarmRunView({
+      sessionId: sid,
+      sessionLabel,
+      workspaceLabel,
+      isActiveSession,
+      record: tc,
+    });
+  };
 
   for (const [sid, snap] of Object.entries(snapshots)) {
     const meta = sessionMetaById.get(sid) ?? snap.session_meta;
@@ -1102,26 +1150,14 @@ export function collectSwarmRuns(
     for (const msg of allMsgs) {
       for (const tc of msg.tool_calls ?? []) {
         if (!isSwarmToolCall(tc)) continue;
-        const view = buildSwarmRunView({
-          sessionId: sid,
-          sessionLabel,
-          workspaceLabel,
-          isActiveSession,
-          record: tc,
-        });
+        const view = getOrBuild(sid, sessionLabel, workspaceLabel, isActiveSession, tc);
         byKey.set(view.id, view);
       }
     }
 
     for (const tc of snap.active_tool_calls ?? []) {
       if (!isSwarmToolCall(tc)) continue;
-      const view = buildSwarmRunView({
-        sessionId: sid,
-        sessionLabel,
-        workspaceLabel,
-        isActiveSession,
-        record: tc,
-      });
+      const view = getOrBuild(sid, sessionLabel, workspaceLabel, isActiveSession, tc);
       byKey.set(view.id, view);
     }
   }
@@ -1132,13 +1168,14 @@ export function collectSwarmRuns(
     const bRunning = b.status === "running" ? 1 : 0;
     if (aRunning !== bRunning) return bRunning - aRunning;
     if (aRunning === 1) {
-      return b.startedAtMs - a.startedAtMs;
+      if (b.startedAtMs !== a.startedAtMs) return b.startedAtMs - a.startedAtMs;
+      return a.id.localeCompare(b.id);
     }
     const aTime = a.finishedAtMs ?? a.startedAtMs;
     const bTime = b.finishedAtMs ?? b.startedAtMs;
     if (aTime !== bTime) return bTime - aTime;
     if (a.isActiveSession !== b.isActiveSession) return a.isActiveSession ? -1 : 1;
-    return 0;
+    return a.id.localeCompare(b.id);
   });
 
   return runs;

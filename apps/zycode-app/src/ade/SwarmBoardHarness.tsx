@@ -280,10 +280,68 @@ function makeAdvancedSwarmRecord(): ToolCallRecord {
 
 function Harness() {
   const params = host.params as {
-    mode?: "board" | "chat-link" | "narrow" | "launcher-refresh" | "chat-split" | "live-clock";
+    mode?:
+      | "board"
+      | "chat-link"
+      | "narrow"
+      | "launcher-refresh"
+      | "chat-split"
+      | "live-clock"
+      | "live-stream-chat"
+      | "live-stream-board";
   };
   const store = createAdeStore();
   store.activeSessionId.set("sess-live");
+
+  if (params.mode === "live-stream-chat" || params.mode === "live-stream-board") {
+    const doneRecord = makeCompletedSwarmRecord();
+    let liveRecord = makeLiveSwarmRecord();
+    liveRecord.started_at_ms = Date.now() - 8_000;
+    let seq = 100;
+    let snapSeq = 20;
+    const baseSnap = makeSnapshot(liveRecord, doneRecord);
+    store.connected.set(true);
+    store.snapshots.set({ "sess-live": baseSnap });
+
+    setInterval(() => {
+      seq += 1;
+      snapSeq += 1;
+      const prevEvents = liveRecord.subagent_events ?? [];
+      liveRecord = {
+        ...liveRecord,
+        subagent_events: [
+          ...prevEvents,
+          {
+            seq,
+            actor: "w2",
+            taskId: "t2",
+            kind: "text_delta",
+            text: ` chunk-${seq}`,
+          },
+        ],
+      };
+      store.snapshots.set({
+        "sess-live": {
+          ...baseSnap,
+          snapshot_seq: snapSeq,
+          active_tool_calls: [liveRecord],
+        },
+      });
+    }, 60);
+
+    if (params.mode === "live-stream-chat") {
+      return (
+        <View class="flex-1 bg-background overflow-hidden">
+          <ChatWorkspace store={store} />
+        </View>
+      );
+    }
+    return (
+      <View class="flex-1 bg-background overflow-hidden">
+        <SwarmBoard store={store} />
+      </View>
+    );
+  }
 
   if (params.mode === "chat-split") {
     const live = makeLiveSwarmRecord();

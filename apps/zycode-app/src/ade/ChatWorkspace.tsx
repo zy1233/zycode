@@ -52,8 +52,10 @@ import { progressRows, progressSummary } from "./toolProgress";
 import type {
   CommittedMessage,
   FileDiff,
+  ModelChoice,
   PendingApproval,
   PromptAttachment,
+  RunningTool,
   ToolCallRecord,
 } from "./types";
 
@@ -382,44 +384,46 @@ function ThinkingDisclosure(props: {
 }
 
 export function ToolCallCard(props: {
-  tc: ToolCallRecord;
+  tc: ToolCallRecord | (() => ToolCallRecord);
   persisted?: boolean;
   onOpenSwarmBoard?: (toolCallId: string) => void;
   onOpenSwarmSidePanel?: (toolCallId: string) => void;
 }) {
   const expanded = signal(false);
-  const { tc } = props;
+  const tc = () => (typeof props.tc === "function" ? props.tc() : props.tc);
+  const initialId = tc().tool_call_id;
   // X14: the card of a sub-agent tool (`task`, `swarm`), when the agent sent one.
   // X15: the result blocks of the call show in place of the card.
-  const blocks = knownBlocks(tc.blocks);
-  const progress = blocks.length > 0 ? null : (tc.progress ?? null);
-  const fullLabel = tc.tool_name ? `${tc.tool_name}: ${tc.title}` : tc.title;
-  const singleLineLabel = fullLabel.replace(/\s+/g, " ").trim();
-  const isDone = tc.status === "completed";
-  const isFailed = tc.status === "failed";
-  const icon = isDone ? "✓" : isFailed ? "✕" : "◌";
-  const inputDetail = formatToolInputDetail(tc, fullLabel);
-  const hasDetails =
-    Boolean(inputDetail) ||
-    Boolean(tc.output?.trim()) ||
-    Boolean(tc.diffs && tc.diffs.length > 0);
-  const cardId = props.persisted
-    ? `persisted-tool-${tc.tool_call_id}`
-    : `chat-tool-${tc.tool_call_id}`;
+  const blocks = () => knownBlocks(tc().blocks);
+  const progress = () => (blocks().length > 0 ? null : (tc().progress ?? null));
+  const fullLabel = () => {
+    const cur = tc();
+    return cur.tool_name ? `${cur.tool_name}: ${cur.title}` : cur.title;
+  };
+  const singleLineLabel = () => fullLabel().replace(/\s+/g, " ").trim();
+  const isDone = () => tc().status === "completed";
+  const isFailed = () => tc().status === "failed";
+  const icon = () => (isDone() ? "✓" : isFailed() ? "✕" : "◌");
+  const inputDetail = () => formatToolInputDetail(tc(), fullLabel());
+  const hasDetails = () =>
+    Boolean(inputDetail()) ||
+    Boolean(tc().output?.trim()) ||
+    Boolean(tc().diffs && tc().diffs!.length > 0);
+  const cardId = props.persisted ? `persisted-tool-${initialId}` : `chat-tool-${initialId}`;
   const titleId = props.persisted
-    ? `persisted-tool-title-${tc.tool_call_id}`
-    : `chat-tool-title-${tc.tool_call_id}`;
+    ? `persisted-tool-title-${initialId}`
+    : `chat-tool-title-${initialId}`;
   const toggleId = props.persisted
-    ? `persisted-tool-toggle-${tc.tool_call_id}`
-    : `chat-tool-toggle-${tc.tool_call_id}`;
+    ? `persisted-tool-toggle-${initialId}`
+    : `chat-tool-toggle-${initialId}`;
 
   return (
     <View
       testID={cardId}
       class={
-        isFailed
+        isFailed()
           ? "w-full min-w-0 overflow-hidden rounded-lg border border-destructive/40 bg-background/70 px-3 py-2 gap-1.5"
-          : isDone
+          : isDone()
             ? "w-full min-w-0 overflow-hidden rounded-lg border border-ok/30 bg-background/70 px-3 py-2 gap-1.5"
             : "w-full min-w-0 overflow-hidden rounded-lg border border-border bg-card px-3.5 py-2.5 gap-1.5"
       }
@@ -428,14 +432,14 @@ export function ToolCallCard(props: {
         <View class="flex-1 min-w-0 flex-row items-start gap-2">
           <Text
             class={
-              isFailed
+              isFailed()
                 ? "shrink-0 text-xs font-semibold text-destructive"
-                : isDone
+                : isDone()
                   ? "shrink-0 text-xs font-semibold text-ok"
                   : "shrink-0 text-xs font-semibold text-warn"
             }
           >
-            {icon}
+            {icon()}
           </Text>
           <View class="flex-1 min-w-0 gap-0.5">
             <Text
@@ -446,48 +450,48 @@ export function ToolCallCard(props: {
                   : "w-full min-w-0 line-clamp-2 text-xs font-semibold text-foreground"
               }
             >
-              {t("chat.toolLabel", { label: singleLineLabel })}
+              {t("chat.toolLabel", { label: singleLineLabel() })}
             </Text>
             <View class="flex-row flex-wrap items-center gap-2">
-              <Text class="shrink-0 text-xs text-muted-foreground">{`(${stateLabel("tool", tc.status)})`}</Text>
-              {typeof tc.exit_code === "number" ? (
+              <Text class="shrink-0 text-xs text-muted-foreground">{`(${stateLabel("tool", tc().status)})`}</Text>
+              <If when={typeof tc().exit_code === "number"}>
                 <Text
                   class={
-                    tc.exit_code === 0
+                    tc().exit_code === 0
                       ? "shrink-0 text-xs text-ok"
                       : "shrink-0 text-xs font-semibold text-destructive"
                   }
                 >
-                  {t("chat.toolExit", { code: tc.exit_code })}
+                  {t("chat.toolExit", { code: tc().exit_code ?? 0 })}
                 </Text>
-              ) : null}
+              </If>
             </View>
           </View>
         </View>
         <View class="shrink-0 flex-row items-center gap-1.5">
-          {isSwarmToolCall(tc) && props.onOpenSwarmSidePanel ? (
+          <If when={isSwarmToolCall(tc()) && Boolean(props.onOpenSwarmSidePanel)}>
             <Button
               testID={`${cardId}-open-side`}
               accessibilityLabel={t("chat.openSwarmSide")}
               tooltip={<AppTooltip label={t("chat.openSwarmSide")} />}
-              onPress={() => props.onOpenSwarmSidePanel?.(tc.tool_call_id)}
+              onPress={() => props.onOpenSwarmSidePanel?.(tc().tool_call_id)}
               class="shrink-0 min-h-6 min-w-6 items-center justify-center rounded border border-border bg-card px-1.5 py-0.5 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
             >
               <AppIcon name="columns-2" size={12} class="tint-foreground" />
             </Button>
-          ) : null}
-          {isSwarmToolCall(tc) && props.onOpenSwarmBoard ? (
+          </If>
+          <If when={isSwarmToolCall(tc()) && Boolean(props.onOpenSwarmBoard)}>
             <Button
               testID={`${cardId}-open-board`}
               accessibilityLabel={t("chat.openSwarmBoard")}
               tooltip={<AppTooltip label={t("chat.openSwarmBoard")} />}
-              onPress={() => props.onOpenSwarmBoard?.(tc.tool_call_id)}
+              onPress={() => props.onOpenSwarmBoard?.(tc().tool_call_id)}
               class="shrink-0 min-h-6 min-w-6 items-center justify-center rounded border border-primary/40 bg-card px-1.5 py-0.5 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
             >
               <AppIcon name="kanban" size={12} class="tint-primary" />
             </Button>
-          ) : null}
-          {hasDetails ? (
+          </If>
+          <If when={hasDetails()}>
             <Button
               testID={toggleId}
               accessibilityLabel={expanded() ? t("chat.toolHide") : t("chat.toolInspect")}
@@ -503,13 +507,13 @@ export function ToolCallCard(props: {
                 class="tint-muted-foreground"
               />
             </Button>
-          ) : null}
+          </If>
         </View>
       </View>
 
-      {blocks.length > 0 ? (
+      <If when={blocks().length > 0}>
         <View testID={`${cardId}-blocks`} class="w-full min-w-0 pl-4 gap-1 overflow-hidden">
-          {blocks.map((block) => (
+          {blocks().map((block) => (
             <View class="w-full min-w-0 gap-0.5 overflow-hidden">
               {block.title ? (
                 <Text class="w-full min-w-0 text-xs font-medium text-foreground">{block.title}</Text>
@@ -536,70 +540,86 @@ export function ToolCallCard(props: {
             </View>
           ))}
         </View>
-      ) : null}
+      </If>
 
-      {progress ? (
-        <View testID={`${cardId}-progress`} class="w-full min-w-0 pl-4 gap-0.5 overflow-hidden">
-          <Text class="w-full min-w-0 text-xs font-medium text-foreground">
-            {progressSummary(progress)}
-          </Text>
-          {progressRows(progress).map((row) => (
-            <Text class="w-full min-w-0 line-clamp-1 text-xs text-muted-foreground">{row}</Text>
-          ))}
-          {progress.kind === "task" && progress.last ? (
-            <Text class="w-full min-w-0 line-clamp-1 text-xs text-muted-foreground">
-              {`▸ ${progress.last}`}
-            </Text>
-          ) : null}
-        </View>
-      ) : null}
+      <If when={progress()}>
+        {(prog) => {
+          const taskLast = () => {
+            const p = prog();
+            return p.kind === "task" ? (p.last ?? "") : "";
+          };
+          return (
+            <View testID={`${cardId}-progress`} class="w-full min-w-0 pl-4 gap-0.5 overflow-hidden">
+              <Text class="w-full min-w-0 text-xs font-medium text-foreground">
+                {progressSummary(prog())}
+              </Text>
+              {progressRows(prog()).map((row) => (
+                <Text class="w-full min-w-0 line-clamp-1 text-xs text-muted-foreground">{row}</Text>
+              ))}
+              <If when={Boolean(taskLast())}>
+                <Text class="w-full min-w-0 line-clamp-1 text-xs text-muted-foreground">
+                  {`▸ ${taskLast()}`}
+                </Text>
+              </If>
+            </View>
+          );
+        }}
+      </If>
 
       {/* The result blocks already say what the call found: no copy of the end of its text. */}
-      {blocks.length === 0 && tc.progress_lines && tc.progress_lines.length > 0 && progress?.kind !== "task" ? (
+      <If
+        when={
+          blocks().length === 0 &&
+          (tc().progress_lines?.length ?? 0) > 0 &&
+          progress()?.kind !== "task"
+        }
+      >
         <View class="w-full min-w-0 pl-4 gap-0.5 overflow-hidden">
-          {tc.progress_lines.slice(progress ? -2 : -4).map((line) => (
+          {(tc().progress_lines ?? []).slice(progress() ? -2 : -4).map((line) => (
             <Text class="w-full min-w-0 line-clamp-2 text-xs text-muted-foreground">{line}</Text>
           ))}
         </View>
-      ) : null}
+      </If>
 
-      {expanded() ? (
+      <If when={expanded()}>
         <View class="w-full min-w-0 overflow-hidden gap-2 border-t border-border/60 pt-1.5">
-          {inputDetail ? (
+          <If when={inputDetail()}>
+            {(detail) => (
+              <View class="w-full min-w-0 gap-1 overflow-hidden">
+                <Text class="text-xs font-medium text-muted-foreground">
+                  {t("chat.toolInputLabel")}
+                </Text>
+                <TextView
+                  markdown={fencedCodeMarkdown(detail().lang, detail().content)}
+                  selectable
+                  typography="compact"
+                  class="w-full min-w-0 text-foreground"
+                />
+              </View>
+            )}
+          </If>
+          <If when={Boolean(tc().output?.trim())}>
             <View class="w-full min-w-0 gap-1 overflow-hidden">
-              <Text class="text-xs font-medium text-muted-foreground">
-                {t("chat.toolInputLabel")}
-              </Text>
-              <TextView
-                markdown={fencedCodeMarkdown(inputDetail.lang, inputDetail.content)}
-                selectable
-                typography="compact"
-                class="w-full min-w-0 text-foreground"
-              />
-            </View>
-          ) : null}
-          {tc.output?.trim() ? (
-            <View class="w-full min-w-0 gap-1 overflow-hidden">
-              {inputDetail ? (
+              <If when={Boolean(inputDetail())}>
                 <Text class="text-xs font-medium text-muted-foreground">
                   {t("chat.toolOutputLabel")}
                 </Text>
-              ) : null}
+              </If>
               <TextView
-                markdown={fencedCodeMarkdown("text", tc.output)}
+                markdown={fencedCodeMarkdown("text", tc().output ?? "")}
                 selectable
                 typography="compact"
                 class="w-full min-w-0 text-foreground"
               />
             </View>
-          ) : null}
-          {(tc.diffs ?? []).map((d) => (
+          </If>
+          {(tc().diffs ?? []).map((d) => (
             <View class="w-full min-w-0 gap-1 overflow-hidden">
-              {inputDetail ? (
+              <If when={Boolean(inputDetail())}>
                 <Text class="text-xs font-medium text-muted-foreground">
                   {t("chat.toolDiffLabel")}
                 </Text>
-              ) : null}
+              </If>
               <TextView
                 markdown={fencedCodeMarkdown("diff", formatFileDiffPatch(d))}
                 selectable
@@ -609,11 +629,19 @@ export function ToolCallCard(props: {
             </View>
           ))}
         </View>
-      ) : blocks.length === 0 && !tc.progress_lines?.length && tc.output?.trim() ? (
+      </If>
+      <If
+        when={
+          !expanded() &&
+          blocks().length === 0 &&
+          !(tc().progress_lines?.length ?? 0) &&
+          Boolean(tc().output?.trim())
+        }
+      >
         <Text class="w-full min-w-0 line-clamp-2 pl-4 text-xs text-muted-foreground">
-          {tc.output.trim()}
+          {tc().output?.trim() ?? ""}
         </Text>
-      ) : null}
+      </If>
     </View>
   );
 }
@@ -668,7 +696,10 @@ export function ChatWorkspace(props: { store: AdeStore }) {
   const snap = () => store.activeSnapshot();
   const hasSnap = computed(() => snap() !== null);
   const status = () => snap()?.session_meta.status ?? "idle";
-  const isBusy = () => status() === "busy";
+  const isBusy = computed(() => status() === "busy");
+  const isCancelledIdle = computed(
+    () => snap()?.session_meta.last_stop_reason === "cancelled" && !isBusy(),
+  );
   const committed = (): CommittedMessage[] => store.activeCommittedMessages();
   const inFlight = () => snap()?.in_flight_assistant ?? null;
   const hasInFlight = computed(() => inFlight() !== null);
@@ -683,20 +714,17 @@ export function ChatWorkspace(props: { store: AdeStore }) {
   const pendingApprovals = () => snap()?.pending_approvals ?? [];
   const pendingSteers = () => snap()?.pending_steers ?? [];
 
-  const sessionModelsKey = computed(() =>
-    (snap()?.session_meta.models ?? []).map((m) => `${m.id}:${m.name ?? ""}`).join("\0"),
-  );
-  const sessionModels = computed(() => {
-    void sessionModelsKey();
-    return snap()?.session_meta.models ?? [];
-  });
+  // Derive from serialized keys only (without reading `snap()` inside the outer `computed`) so
+  // streaming deltas do not invalidate `sessionModels` / `sessionThinkingLevels` and remount the
+  // model and thinking selector buttons on every frame.
+  const sessionModelsKey = computed(() => JSON.stringify(snap()?.session_meta.models ?? []));
+  const sessionModels = computed<ModelChoice[]>(() => JSON.parse(sessionModelsKey()) as ModelChoice[]);
   const sessionThinkingLevelsKey = computed(() =>
-    (snap()?.session_meta.thinking_levels ?? []).join("\0"),
+    JSON.stringify(snap()?.session_meta.thinking_levels ?? []),
   );
-  const sessionThinkingLevels = computed(() => {
-    void sessionThinkingLevelsKey();
-    return snap()?.session_meta.thinking_levels ?? [];
-  });
+  const sessionThinkingLevels = computed<string[]>(
+    () => JSON.parse(sessionThinkingLevelsKey()) as string[],
+  );
 
   const anchors = computed(() => extractChatAnchors(committed()));
   const hasMilestones = computed(() => anchors().some((a) => a.isMilestone));
@@ -1076,7 +1104,7 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                 >
                   {sessionHeading()}
                 </Text>
-                {snap()?.session_meta.last_stop_reason === "cancelled" && !isBusy() ? (
+                <If when={isCancelledIdle()}>
                   <View
                     testID="chat-cancelled-chip"
                     class="shrink-0 rounded-md border border-border bg-muted px-2 py-0.5"
@@ -1085,7 +1113,7 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                       {t("chat.cancelled")}
                     </Text>
                   </View>
-                ) : null}
+                </If>
               </View>
               <Text
                 testID="chat-session-status"
@@ -1102,7 +1130,7 @@ export function ChatWorkspace(props: { store: AdeStore }) {
             </View>
 
             <View class="shrink-0 flex-row flex-wrap items-center gap-2">
-              {hasSnap() ? (
+              <If when={hasSnap()}>
                 <View
                   testID="chat-context-btn"
                   role="button"
@@ -1116,8 +1144,8 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                     {contextMeterText()}
                   </Text>
                 </View>
-              ) : null}
-              {hasSnap() && !isBusy() ? (
+              </If>
+              <If when={hasSnap() && !isBusy()}>
                 <Button
                   testID="chat-compact-btn"
                   accessibilityLabel={t("chat.compactA11y")}
@@ -1127,8 +1155,8 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                 >
                   <AppIcon name="minimize-2" size={13} class="tint-foreground" />
                 </Button>
-              ) : null}
-              {isBusy() ? (
+              </If>
+              <If when={isBusy()}>
                 <Button
                   testID="chat-cancel-btn"
                   accessibilityLabel={t("chat.cancelA11y")}
@@ -1144,7 +1172,7 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                 >
                   <AppIcon name="square" size={12} class="tint-destructive-foreground" />
                 </Button>
-              ) : null}
+              </If>
               <Button
                 testID="chat-swarm-toggle-btn"
                 selected={store.chatSwarmPanelOpen()}
@@ -1168,25 +1196,24 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                   size={13}
                   class={headerSwarmRun() ? "tint-primary" : "tint-foreground"}
                 />
-                {(() => {
-                  const run = headerSwarmRun();
-                  if (!run) return null;
-                  return (
-                    <View class="flex-row items-center gap-1">
-                      <LivePulseDot
-                        running={() => true}
-                        activeClass="text-xs font-semibold text-primary"
-                        idleClass="text-xs font-semibold text-primary"
-                        glyph="●"
-                      />
-                      <Text class="font-mono text-xs font-semibold text-primary">
-                        {`${run.counts.done}/${run.counts.total}`}
-                      </Text>
-                    </View>
-                  );
-                })()}
+                <If when={headerSwarmRun() !== null}>
+                  <View class="flex-row items-center gap-1">
+                    <LivePulseDot
+                      running={() => true}
+                      activeClass="text-xs font-semibold text-primary"
+                      idleClass="text-xs font-semibold text-primary"
+                      glyph="●"
+                    />
+                    <Text class="font-mono text-xs font-semibold text-primary">
+                      {(() => {
+                        const run = headerSwarmRun();
+                        return run ? `${run.counts.done}/${run.counts.total}` : "";
+                      })()}
+                    </Text>
+                  </View>
+                </If>
               </Button>
-              {anchors().length > 0 ? (
+              <If when={anchors().length > 0}>
                 <Popover
                   open={anchorsOpen()}
                   onOpenChange={({ open }) => anchorsOpen.set(open)}
@@ -1247,7 +1274,7 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                         </Button>
                       </View>
                     </View>
-                    {hasMilestones() ? (
+                    <If when={hasMilestones()}>
                       <View class="flex-row items-center gap-1 px-1">
                         <Button
                           testID="chat-anchors-filter-all"
@@ -1292,59 +1319,60 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                           </Text>
                         </Button>
                       </View>
-                    ) : null}
+                    </If>
                     <Scroll
                       testID="chat-anchors-list"
                       class="max-h-72 w-full min-w-0"
                       contentClass="gap-1 pr-2"
                     >
-                      {filteredAnchors().length === 0 ? (
+                      <If when={filteredAnchors().length === 0}>
                         <Text class="px-2 py-3 text-xs text-muted-foreground">
                           {t("chat.anchors.empty")}
                         </Text>
-                      ) : (
-                        filteredAnchors().map((a) => {
-                          const isActive = () => activeAnchorId() === a.id;
+                      </If>
+                      <Each of={filteredAnchors()} key={(a: ChatAnchor) => a.id}>
+                        {(a) => {
+                          const isActive = () => activeAnchorId() === a().id;
                           return (
                             <Button
-                              testID={`chat-anchor-item-${a.id}`}
+                              testID={`chat-anchor-item-${a().id}`}
                               selected={isActive()}
-                              onPress={() => jumpToAnchor(a)}
+                              onPress={() => jumpToAnchor(a())}
                               class={
                                 isActive()
-                                  ? `w-full min-w-0 flex-row items-center gap-2 rounded-md border border-primary/50 bg-accent py-1.5 pr-2 ${a.isMilestone ? "pl-3" : "px-2"}`
-                                  : `w-full min-w-0 flex-row items-center gap-2 rounded-md border border-transparent py-1.5 pr-2 hover:bg-accent ${a.isMilestone ? "pl-3" : "px-2"}`
+                                  ? `w-full min-w-0 flex-row items-center gap-2 rounded-md border border-primary/50 bg-accent py-1.5 pr-2 ${a().isMilestone ? "pl-3" : "px-2"}`
+                                  : `w-full min-w-0 flex-row items-center gap-2 rounded-md border border-transparent py-1.5 pr-2 hover:bg-accent ${a().isMilestone ? "pl-3" : "px-2"}`
                               }
                             >
                               <Text
                                 class={
-                                  a.kind === "error"
+                                  a().kind === "error"
                                     ? "shrink-0 font-mono text-xs font-semibold text-destructive"
-                                    : a.kind === "swarm"
+                                    : a().kind === "swarm"
                                       ? "shrink-0 font-mono text-xs font-semibold text-primary"
-                                      : a.kind === "diff"
+                                      : a().kind === "diff"
                                         ? "shrink-0 font-mono text-xs font-semibold text-ok"
                                         : "shrink-0 font-mono text-xs text-muted-foreground"
                                 }
                               >
-                                {anchorKindLabel(a)}
+                                {anchorKindLabel(a())}
                               </Text>
                               <Text class="flex-1 min-w-0 line-clamp-1 text-xs text-popover-foreground">
-                                {anchorPreviewText(a)}
+                                {anchorPreviewText(a())}
                               </Text>
-                              {a.steered ? (
+                              <If when={Boolean(a().steered)}>
                                 <Text class="shrink-0 text-xs font-medium text-primary">
                                   {t("chat.steered")}
                                 </Text>
-                              ) : null}
+                              </If>
                             </Button>
                           );
-                        })
-                      )}
+                        }}
+                      </Each>
                     </Scroll>
                   </View>
                 </Popover>
-              ) : null}
+              </If>
               <Button
                 testID="btw-toggle-btn"
                 selected={store.btwOpen()}
@@ -1373,63 +1401,69 @@ export function ChatWorkspace(props: { store: AdeStore }) {
           </View>
 
           {/* Session Model / Thinking / Permission Controls */}
-          {hasSnap() ? (
+          <If when={hasSnap()}>
             <View class="flex-row flex-wrap items-center gap-3 pl-4">
-              {sessionModels().length > 0 ? (
+              <If when={sessionModels().length > 0}>
                 <View class="flex-row flex-wrap items-center gap-1">
                   <Text class="text-xs text-muted-foreground">{t("chat.modelLabel")}</Text>
-                  {sessionModels().map((m) => {
-                    const active = () => snap()?.session_meta.model === m.id;
-                    return (
-                      <Button
-                        testID={`chat-model-${m.id}`}
-                        selected={active()}
-                        onPress={() => void store.setActiveModel(m.id)}
-                        class={
-                          active()
-                            ? "min-h-6 justify-center rounded bg-primary px-2 py-0.5"
-                            : "min-h-6 justify-center rounded border border-border bg-background px-2 py-0.5 hover:bg-accent"
-                        }
-                      >
-                        <Text
+                  <Each of={sessionModels()} key={(m: ModelChoice) => m.id}>
+                    {(m) => {
+                      const modelId = m().id;
+                      const active = () => snap()?.session_meta.model === modelId;
+                      return (
+                        <Button
+                          testID={`chat-model-${modelId}`}
+                          selected={active()}
+                          onPress={() => void store.setActiveModel(modelId)}
                           class={
                             active()
-                              ? "text-xs font-medium text-primary-foreground"
-                              : "text-xs text-foreground"
+                              ? "min-h-6 justify-center rounded bg-primary px-2 py-0.5"
+                              : "min-h-6 justify-center rounded border border-border bg-background px-2 py-0.5 hover:bg-accent"
                           }
                         >
-                          {m.name || m.id}
-                        </Text>
-                      </Button>
-                    );
-                  })}
+                          <Text
+                            class={
+                              active()
+                                ? "text-xs font-medium text-primary-foreground"
+                                : "text-xs text-foreground"
+                            }
+                          >
+                            {m().name || modelId}
+                          </Text>
+                        </Button>
+                      );
+                    }}
+                  </Each>
                 </View>
-              ) : null}
+              </If>
 
-              {sessionThinkingLevels().length > 0 ? (
+              <If when={sessionThinkingLevels().length > 0}>
                 <View class="flex-row flex-wrap items-center gap-1">
                   <Text class="text-xs text-muted-foreground">{t("chat.thinkLabel")}</Text>
-                  {sessionThinkingLevels().map((lvl) => {
-                    const active = () => snap()?.session_meta.thinking_level === lvl;
-                    return (
-                      <Button
-                        testID={`chat-think-${lvl}`}
-                        selected={active()}
-                        onPress={() => void store.setActiveThinkingLevel(lvl)}
-                        class={
-                          active()
-                            ? "min-h-6 justify-center rounded bg-secondary px-2 py-0.5 border border-primary/50"
-                            : "min-h-6 justify-center rounded border border-border bg-background px-2 py-0.5 hover:bg-accent"
-                        }
-                      >
-                        <Text class="text-xs text-foreground">{lvl}</Text>
-                      </Button>
-                    );
-                  })}
+                  <Each of={sessionThinkingLevels()} key={(lvl: string) => lvl}>
+                    {(lvl) => {
+                      const level = lvl();
+                      const active = () => snap()?.session_meta.thinking_level === level;
+                      return (
+                        <Button
+                          testID={`chat-think-${level}`}
+                          selected={active()}
+                          onPress={() => void store.setActiveThinkingLevel(level)}
+                          class={
+                            active()
+                              ? "min-h-6 justify-center rounded bg-secondary px-2 py-0.5 border border-primary/50"
+                              : "min-h-6 justify-center rounded border border-border bg-background px-2 py-0.5 hover:bg-accent"
+                          }
+                        >
+                          <Text class="text-xs text-foreground">{level}</Text>
+                        </Button>
+                      );
+                    }}
+                  </Each>
                 </View>
-              ) : null}
+              </If>
             </View>
-          ) : null}
+          </If>
         </View>
 
         {/* Detailed usage card (`/context`, ACP X13) of the active session */}
@@ -1688,9 +1722,12 @@ export function ChatWorkspace(props: { store: AdeStore }) {
           }
           footer={
             <View class="w-full max-w-3xl self-center gap-3 pt-1 min-w-0">
-              {/* Live tool executions (U2: immediate running -> completed transition mid-turn) */}
-              {activeToolCalls().length > 0
-                ? activeToolCalls().map((tc) => (
+              {/* Live tool executions (U2: immediate running -> completed transition mid-turn).
+                  Keyed `<Each>` keeps running cards mounted across streaming deltas so their
+                  expand/open-board buttons stay clickable. */}
+              <If when={activeToolCalls().length > 0}>
+                <Each of={activeToolCalls()} key={(tc: ToolCallRecord) => tc.tool_call_id}>
+                  {(tc) => (
                     <ToolCallCard
                       tc={tc}
                       onOpenSwarmBoard={(toolCallId) =>
@@ -1700,28 +1737,36 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                         store.openChatSwarmPanel(store.activeSessionId(), toolCallId)
                       }
                     />
-                  ))
-                : runningTools().map((tool) => (
+                  )}
+                </Each>
+              </If>
+              <If when={activeToolCalls().length === 0 && runningTools().length > 0}>
+                <Each of={runningTools()} key={(tool: RunningTool) => tool.tool_call_id}>
+                  {(tool) => (
                     <View
-                      testID={`chat-tool-${tool.tool_call_id}`}
+                      testID={`chat-tool-${tool().tool_call_id}`}
                       class="w-full min-w-0 overflow-hidden rounded-lg border border-border bg-card px-3.5 py-2.5 gap-1.5"
                     >
                       <View class="w-full min-w-0 flex-row items-start gap-2">
                         <Text class="shrink-0 text-xs font-semibold text-warn">◌</Text>
                         <Text class="flex-1 min-w-0 line-clamp-2 text-xs font-semibold text-foreground">
-                          {t("chat.toolLabel", { label: tool.name.replace(/\s+/g, " ").trim() })}
+                          {t("chat.toolLabel", {
+                            label: tool().name.replace(/\s+/g, " ").trim(),
+                          })}
                         </Text>
                         <Text class="shrink-0 text-xs text-muted-foreground">
-                          {`(${stateLabel("tool", tool.status)})`}
+                          {`(${stateLabel("tool", tool().status)})`}
                         </Text>
                       </View>
-                      {tool.output_tail ? (
+                      <If when={Boolean(tool().output_tail)}>
                         <Text class="w-full min-w-0 line-clamp-2 text-xs text-muted-foreground">
-                          {tool.output_tail}
+                          {tool().output_tail}
                         </Text>
-                      ) : null}
+                      </If>
                     </View>
-                  ))}
+                  )}
+                </Each>
+              </If>
 
               {/* The live reply (thinking and text) stays under the tool calls, so the end of the timeline
                   always shows what the agent says now. */}
@@ -1971,7 +2016,7 @@ export function ChatWorkspace(props: { store: AdeStore }) {
           }}
         </List>
 
-          {anchors().length >= 2 ? (
+          <If when={anchors().length >= 2}>
             <View
               style={{ pointerEvents: "box-none" }}
               class="absolute inset-y-4 right-3.5 justify-center items-end"
@@ -1981,23 +2026,25 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                 accessibilityLabel={t("chat.anchors.railA11y")}
                 class="rounded-full border border-border/80 bg-popover/90 px-1 py-1.5 gap-1 shadow-sm items-center"
               >
-                {railAnchors().map((a) => {
-                  const isActive = () => activeAnchorId() === a.id;
-                  return (
-                    <Button
-                      testID={`chat-anchor-tick-${a.id}`}
-                      selected={isActive()}
-                      accessibilityLabel={anchorSummaryLabel(a)}
-                      tooltip={
-                        <AppTooltip label={anchorSummaryLabel(a)} placement="left" delay={150} />
-                      }
-                      onPress={() => jumpToAnchor(a)}
-                      class="h-3 w-4 items-center justify-center rounded-full hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
-                    >
-                      <View class={anchorTickBarClass(a, isActive())} />
-                    </Button>
-                  );
-                })}
+                <Each of={railAnchors()} key={(a: ChatAnchor) => a.id}>
+                  {(a) => {
+                    const isActive = () => activeAnchorId() === a().id;
+                    return (
+                      <Button
+                        testID={`chat-anchor-tick-${a().id}`}
+                        selected={isActive()}
+                        accessibilityLabel={anchorSummaryLabel(a())}
+                        tooltip={
+                          <AppTooltip label={anchorSummaryLabel(a())} placement="left" delay={150} />
+                        }
+                        onPress={() => jumpToAnchor(a())}
+                        class="h-3 w-4 items-center justify-center rounded-full hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+                      >
+                        <View class={anchorTickBarClass(a(), isActive())} />
+                      </Button>
+                    );
+                  }}
+                </Each>
                 <View class="my-0.5 h-px w-2.5 bg-border" />
                 <Button
                   testID="chat-anchor-rail-outline-btn"
@@ -2010,9 +2057,9 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                 </Button>
               </View>
             </View>
-          ) : null}
+          </If>
 
-          {isScrolledUp() ? (
+          <If when={isScrolledUp()}>
             <Button
               testID="chat-scroll-bottom-btn"
               accessibilityLabel={t("chat.anchors.jumpLatest")}
@@ -2022,7 +2069,7 @@ export function ChatWorkspace(props: { store: AdeStore }) {
             >
               <AppIcon name="arrow-down" size={13} class="tint-foreground" />
             </Button>
-          ) : null}
+          </If>
         </View>
 
         {/* Elevated IME-Safe Composer Card */}

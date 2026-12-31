@@ -32,7 +32,12 @@ import {
   type LocalePref,
   t,
 } from "./i18n";
-import { collectSwarmRuns, type SwarmRunView } from "./swarmModel";
+import {
+  collectSwarmRuns,
+  sameSwarmRunList,
+  type SwarmRunView,
+  type SwarmRunViewCache,
+} from "./swarmModel";
 import type {
   AdeTab,
   AgentConfigDocument,
@@ -77,6 +82,7 @@ import type {
   SkillsListResponse,
   SteerResponse,
   SubagentEvent,
+  ToolCallRecord,
   WorkspaceCreatePrResponse,
   WorkspaceRecord,
   WorktreeInfo,
@@ -360,6 +366,78 @@ export function createAdeStore() {
     a.worktree_path === b.worktree_path &&
     a.last_stop_reason === b.last_stop_reason;
 
+  const sameToolCallRecord = (a: ToolCallRecord, b: ToolCallRecord): boolean => {
+    if (a === b) return true;
+    if (
+      a.tool_call_id !== b.tool_call_id ||
+      a.status !== b.status ||
+      a.title !== b.title ||
+      a.tool_name !== b.tool_name ||
+      a.exit_code !== b.exit_code ||
+      a.started_at_ms !== b.started_at_ms ||
+      a.finished_at_ms !== b.finished_at_ms ||
+      (a.output ?? "") !== (b.output ?? "") ||
+      (a.subagent_events_dropped ?? 0) !== (b.subagent_events_dropped ?? 0) ||
+      (a.progress_lines?.length ?? 0) !== (b.progress_lines?.length ?? 0) ||
+      (a.diffs?.length ?? 0) !== (b.diffs?.length ?? 0) ||
+      (a.blocks?.length ?? 0) !== (b.blocks?.length ?? 0) ||
+      (a.subagent_events?.length ?? 0) !== (b.subagent_events?.length ?? 0) ||
+      (a.subagent_usage?.length ?? 0) !== (b.subagent_usage?.length ?? 0) ||
+      Boolean(a.mcp_app) !== Boolean(b.mcp_app)
+    ) {
+      return false;
+    }
+    const evA = a.subagent_events ?? [];
+    const evB = b.subagent_events ?? [];
+    if (evA.length > 0) {
+      const lastA = evA[evA.length - 1];
+      const lastB = evB[evB.length - 1];
+      if (
+        lastA.seq !== lastB.seq ||
+        lastA.endSeq !== lastB.endSeq ||
+        lastA.kind !== lastB.kind ||
+        JSON.stringify(lastA) !== JSON.stringify(lastB)
+      ) {
+        return false;
+      }
+    }
+    const plA = a.progress_lines ?? [];
+    const plB = b.progress_lines ?? [];
+    if (plA.length > 0 && plA[plA.length - 1] !== plB[plB.length - 1]) {
+      return false;
+    }
+    if (JSON.stringify(a.progress ?? null) !== JSON.stringify(b.progress ?? null)) {
+      return false;
+    }
+    if (JSON.stringify(a.subagent_usage ?? null) !== JSON.stringify(b.subagent_usage ?? null)) {
+      return false;
+    }
+    if ((a.blocks?.length ?? 0) > 0 && JSON.stringify(a.blocks) !== JSON.stringify(b.blocks)) {
+      return false;
+    }
+    return true;
+  };
+
+  const mergeStableActiveToolCalls = (
+    prior: ToolCallRecord[] | undefined,
+    next: ToolCallRecord[] | undefined,
+  ): ToolCallRecord[] | undefined => {
+    if (!prior || !next || prior.length === 0 || next.length === 0) return next;
+    let allSame = prior.length === next.length;
+    const priorById = new Map<string, ToolCallRecord>();
+    for (const tc of prior) priorById.set(tc.tool_call_id, tc);
+    const merged = next.map((tc, idx) => {
+      const prev = priorById.get(tc.tool_call_id);
+      if (prev && sameToolCallRecord(prev, tc)) {
+        if (allSame && prior[idx] !== prev) allSame = false;
+        return prev;
+      }
+      allSame = false;
+      return tc;
+    });
+    return allSame ? prior : merged;
+  };
+
   const flushSnapshots = () => {
     flushScheduled = false;
     if (pendingSnapshots.size === 0) return;
@@ -370,10 +448,28 @@ export function createAdeStore() {
         const next = { ...prev };
         for (const [sid, snap] of entries) {
           const prior = prev[sid];
+          if (!prior) {
+            next[sid] = snap;
+            continue;
+          }
+          const committedMsgs = sameCommittedMessages(
+            prior.committed_messages,
+            snap.committed_messages,
+          )
+            ? prior.committed_messages
+            : snap.committed_messages;
+          const activeTcs = mergeStableActiveToolCalls(
+            prior.active_tool_calls,
+            snap.active_tool_calls,
+          );
           next[sid] =
-            prior && sameCommittedMessages(prior.committed_messages, snap.committed_messages)
-              ? { ...snap, committed_messages: prior.committed_messages }
-              : snap;
+            committedMsgs === snap.committed_messages && activeTcs === snap.active_tool_calls
+              ? snap
+              : {
+                  ...snap,
+                  committed_messages: committedMsgs,
+                  active_tool_calls: activeTcs,
+                };
         }
         return next;
       });
@@ -1896,23 +1992,43 @@ export function createAdeStore() {
   const pendingApprovalCountForSession = (sessionId: string): number =>
     snapshots()[sessionId]?.pending_approvals.length ?? 0;
 
-  const allSwarmRuns = computed<SwarmRunView[]>(() =>
-    collectSwarmRuns(
+  const swarmRunViewCache: SwarmRunViewCache = new WeakMap();
+  let prevAllSwarmRuns: SwarmRunView[] = [];
+  const allSwarmRuns = computed<SwarmRunView[]>(() => {
+    const next = collectSwarmRuns(
       snapshots(),
       olderMessages(),
       sessions(),
       historySessions(),
       activeSessionId(),
-    ),
-  );
+      swarmRunViewCache,
+    );
+    if (sameSwarmRunList(prevAllSwarmRuns, next)) {
+      return prevAllSwarmRuns;
+    }
+    prevAllSwarmRuns = next;
+    return next;
+  });
 
-  const runningSwarmRuns = computed<SwarmRunView[]>(() =>
-    allSwarmRuns().filter((r) => r.status === "running"),
-  );
+  let prevRunningSwarmRuns: SwarmRunView[] = [];
+  const runningSwarmRuns = computed<SwarmRunView[]>(() => {
+    const next = allSwarmRuns().filter((r) => r.status === "running");
+    if (sameSwarmRunList(prevRunningSwarmRuns, next)) {
+      return prevRunningSwarmRuns;
+    }
+    prevRunningSwarmRuns = next;
+    return next;
+  });
 
+  let prevActiveSessionSwarmRuns: SwarmRunView[] = [];
   const activeSessionSwarmRuns = computed<SwarmRunView[]>(() => {
     const sid = activeSessionId();
-    return sid ? allSwarmRuns().filter((r) => r.sessionId === sid) : [];
+    const next = sid ? allSwarmRuns().filter((r) => r.sessionId === sid) : [];
+    if (sameSwarmRunList(prevActiveSessionSwarmRuns, next)) {
+      return prevActiveSessionSwarmRuns;
+    }
+    prevActiveSessionSwarmRuns = next;
+    return next;
   });
 
   const openSwarmBoard = (sessionId?: string, toolCallId?: string) => {

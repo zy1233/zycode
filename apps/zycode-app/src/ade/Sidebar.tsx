@@ -1,4 +1,4 @@
-import { appInfo, Scroll, signal, Storage, Text, View } from "nsh";
+import { appInfo, computed, Scroll, signal, Storage, Text, View } from "nsh";
 import { Button, Collapsible } from "nsh/base";
 import { ThemedInput } from "./ThemedInput";
 import { groupHistoryByWorkspace, pathTail, relativeSubpath } from "./historyGroups";
@@ -6,7 +6,7 @@ import { stateLabel, t } from "./i18n";
 import { AppIcon, type IconName } from "./icons";
 import type { AdeStore } from "./store";
 import { AppTooltip } from "./tooltip";
-import type { AdeTab } from "./types";
+import type { AdeTab, SessionMeta } from "./types";
 
 const COLLAPSED_HISTORY_KEY = "zycode.historyCollapsedGroups";
 
@@ -55,6 +55,27 @@ export function Sidebar(props: { store: AdeStore; onNavigate?: () => void }) {
     collapsedHistoryGroups.set(next);
     void Storage.setItem(COLLAPSED_HISTORY_KEY, JSON.stringify(Object.keys(next))).catch(() => {});
   };
+
+  const filteredSessions = computed<SessionMeta[]>(() => {
+    const q = searchQuery().trim();
+    const list = store.sessions();
+    if (!q) return list;
+    const snapshots = store.snapshots();
+    const history = store.historySessions();
+    return list.filter((sess) => {
+      const snap = snapshots[sess.session_id];
+      const firstUser = snap?.committed_messages.find((m) => m.role === "user")?.text;
+      const histTitle = history.find((h) => h.session_id === sess.session_id)?.title;
+      return matchesQuery([
+        sess.session_id,
+        sess.cwd,
+        sess.workspace_root,
+        sess.worktree_path,
+        firstUser,
+        histTitle,
+      ]);
+    });
+  });
 
   const selectTab = (tab: AdeTab) => {
     store.setupWizardOpen.set(false);
@@ -259,13 +280,14 @@ export function Sidebar(props: { store: AdeStore; onNavigate?: () => void }) {
                     {tabLabel(item.id)}
                   </Text>
                 </View>
-                {item.id === "approvals" && pendingCount() > 0 ? (
+                <If when={item.id === "approvals" && pendingCount() > 0}>
                   <View class="shrink-0 rounded-full bg-destructive px-1.5 py-0.5">
                     <Text class="text-xs font-semibold text-destructive-foreground">
                       {`${pendingCount()}`}
                     </Text>
                   </View>
-                ) : item.id === "swarm" && runningSwarms().length > 0 ? (
+                </If>
+                <If when={item.id === "swarm" && runningSwarms().length > 0}>
                   <View
                     testID="nav-ade-swarm-badge"
                     class="shrink-0 rounded-full bg-primary px-1.5 py-0.5"
@@ -274,13 +296,14 @@ export function Sidebar(props: { store: AdeStore; onNavigate?: () => void }) {
                       {(() => {
                         const list = runningSwarms();
                         const first = list[0];
+                        if (!first) return "";
                         return list.length === 1 && first.counts.total > 0
                           ? `${first.counts.done}/${first.counts.total}`
                           : `${list.length}`;
                       })()}
                     </Text>
                   </View>
-                ) : null}
+                </If>
               </Button>
             );
           })}
@@ -329,48 +352,33 @@ export function Sidebar(props: { store: AdeStore; onNavigate?: () => void }) {
             </Button>
           </View>
 
-          {(() => {
-            const filtered = store.sessions().filter((sess) => {
-              const snap = store.snapshots()[sess.session_id];
-              const firstUser = snap?.committed_messages.find((m) => m.role === "user")?.text;
-              const histTitle = store
-                .historySessions()
-                .find((h) => h.session_id === sess.session_id)?.title;
-              return matchesQuery([
-                sess.session_id,
-                sess.cwd,
-                sess.workspace_root,
-                sess.worktree_path,
-                firstUser,
-                histTitle,
-              ]);
-            });
-            if (filtered.length === 0) {
-              return (
-                <Text class="px-2 text-xs text-muted-foreground">
-                  {store.sessions().length > 0
-                    ? t("sidebar.sessions.noMatch")
-                    : t("sidebar.sessions.empty")}
-                </Text>
-              );
-            }
-            return filtered.map((sess) => {
-              const selected = () => store.activeSessionId() === sess.session_id;
-              const snap = () => store.snapshots()[sess.session_id];
+          <If when={filteredSessions().length === 0}>
+            <Text class="px-2 text-xs text-muted-foreground">
+              {store.sessions().length > 0
+                ? t("sidebar.sessions.noMatch")
+                : t("sidebar.sessions.empty")}
+            </Text>
+          </If>
+          <Each of={filteredSessions()} key={(sess: SessionMeta) => sess.session_id}>
+            {(sess) => {
+              const sessionId = sess().session_id;
+              const selected = () => store.activeSessionId() === sessionId;
+              const snap = () => store.snapshots()[sessionId];
               const firstUser = () =>
                 snap()?.committed_messages.find((m) => m.role === "user")?.text;
               const histTitle = () =>
-                store.historySessions().find((h) => h.session_id === sess.session_id)?.title;
-              const label = () => firstUser()?.trim() || histTitle() || sess.session_id.slice(0, 18);
-              const pendingHere = () => store.pendingApprovalCountForSession(sess.session_id);
-              const wsLabel = () => pathTail(sess.worktree_path || sess.workspace_root || sess.cwd);
+                store.historySessions().find((h) => h.session_id === sessionId)?.title;
+              const label = () => firstUser()?.trim() || histTitle() || sessionId.slice(0, 18);
+              const pendingHere = () => store.pendingApprovalCountForSession(sessionId);
+              const wsLabel = () =>
+                pathTail(sess().worktree_path || sess().workspace_root || sess().cwd);
               return (
                 <View class="flex-row items-center gap-1 min-w-0">
                   <Button
-                    testID={`session-item-${sess.session_id}`}
+                    testID={`session-item-${sessionId}`}
                     selected={selected()}
                     onPress={() => {
-                      void store.selectSession(sess.session_id);
+                      void store.selectSession(sessionId);
                       selectTab("chat");
                     }}
                     class={
@@ -382,14 +390,14 @@ export function Sidebar(props: { store: AdeStore; onNavigate?: () => void }) {
                     <View class="w-full min-w-0 flex-row items-center gap-1.5">
                       <Text
                         class={
-                          sess.status === "busy"
+                          sess().status === "busy"
                             ? "shrink-0 text-xs font-semibold text-primary"
                             : selected()
                               ? "shrink-0 text-xs font-semibold text-primary"
                               : "shrink-0 text-xs text-ok"
                         }
                       >
-                        {sess.status === "busy" ? "●" : selected() ? "●" : "○"}
+                        {sess().status === "busy" ? "●" : selected() ? "●" : "○"}
                       </Text>
                       <Text
                         class={
@@ -400,34 +408,34 @@ export function Sidebar(props: { store: AdeStore; onNavigate?: () => void }) {
                       >
                         {label()}
                       </Text>
-                      {pendingHere() > 0 ? (
+                      <If when={pendingHere() > 0}>
                         <Text class="shrink-0 text-xs font-semibold text-destructive">
                           {`⚠ ${pendingHere()}`}
                         </Text>
-                      ) : null}
+                      </If>
                     </View>
                     <Text class="w-full min-w-0 line-clamp-1 pl-3.5 text-xs text-muted-foreground">
                       {t("sidebar.sessions.meta", {
                         ws: wsLabel(),
-                        wt: sess.worktree_path ? " [wt]" : "",
-                        status: stateLabel("session", sess.status),
-                        mode: stateLabel("mode", sess.permission_mode),
+                        wt: sess().worktree_path ? " [wt]" : "",
+                        status: stateLabel("session", sess().status),
+                        mode: stateLabel("mode", sess().permission_mode),
                       })}
                     </Text>
                   </Button>
                   <Button
-                    testID={`session-close-${sess.session_id}`}
+                    testID={`session-close-${sessionId}`}
                     accessibilityLabel={t("sidebar.sessions.closeA11y", { label: label() })}
                     tooltip={<AppTooltip label={t("sidebar.sessions.closeA11y", { label: label() })} />}
-                    onPress={() => void store.closeSession(sess.session_id)}
+                    onPress={() => void store.closeSession(sessionId)}
                     class="shrink-0 min-h-6 min-w-6 items-center justify-center rounded px-1 py-0.5 bg-transparent hover:bg-sidebar-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
                   >
                     <AppIcon name="x" size={12} class="tint-muted-foreground" />
                   </Button>
                 </View>
               );
-            });
-          })()}
+            }}
+          </Each>
         </View>
 
         {/* Workspaces & Worktrees (positioned above History Sessions) */}

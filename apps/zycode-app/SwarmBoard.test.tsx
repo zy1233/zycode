@@ -18,6 +18,8 @@ import {
   parseSwarmActivity,
   parseSwarmActivityFromEvents,
   parseSwarmOutput,
+  sameSwarmRunList,
+  type SwarmRunViewCache,
   taskDependencyRole,
 } from "./src/ade/swarmModel";
 import type { PendingApproval, SessionStateSnapshot, ToolCallRecord } from "./src/ade/types";
@@ -1071,5 +1073,107 @@ describe("swarmBoard Tier B (ACP X16) helpers and UI", () => {
       () => app.texts().some((t) => t.includes("Created auth type definitions.")),
       { timeout: 5000 },
     );
+  });
+
+  test("collectSwarmRuns reuses cached views and sorts equal-timestamp runs deterministically", () => {
+    const tcA: ToolCallRecord = {
+      tool_call_id: "swarm-a",
+      tool_name: "swarm",
+      title: "swarm A",
+      status: "completed",
+      started_at_ms: 100,
+      finished_at_ms: 500,
+    };
+    const tcB: ToolCallRecord = {
+      tool_call_id: "swarm-b",
+      tool_name: "swarm",
+      title: "swarm B",
+      status: "completed",
+      started_at_ms: 100,
+      finished_at_ms: 500,
+    };
+    const snap: SessionStateSnapshot = {
+      snapshot_seq: 1,
+      daemon_epoch: "e1",
+      committed_messages: [
+        { id: "m1", role: "assistant", text: "", timestamp_ms: 500, tool_calls: [tcB, tcA] },
+      ],
+      in_flight_assistant: null,
+      running_tools: [],
+      active_tool_calls: [],
+      pending_approvals: [],
+      pending_steers: [],
+      session_meta: {
+        session_id: "sess-1",
+        cwd: "/work/repo",
+        status: "idle",
+        engine: "rust",
+        thinking_level: "off",
+        permission_mode: "ask",
+      },
+    };
+    const cache: SwarmRunViewCache = new WeakMap();
+    const first = collectSwarmRuns({ "sess-1": snap }, {}, [], [], "sess-1", cache);
+    const second = collectSwarmRuns({ "sess-1": snap }, {}, [], [], "sess-1", cache);
+    expect(first.map((r) => r.toolCallId)).toEqual(["swarm-a", "swarm-b"]);
+    expect(sameSwarmRunList(first, second)).toBe(true);
+    expect(first[0]).toBe(second[0]);
+    expect(first[1]).toBe(second[1]);
+  });
+
+  test("ChatSwarmPanel keeps run tabs, worker filters, and transcript disclosures stable during rapid streaming", async () => {
+    const app = await open(HARNESS, {
+      ...DESKTOP,
+      host: { params: { mode: "live-stream-chat" } },
+      clock: {},
+    });
+    await app.waitFor("id:chat-swarm-toggle-btn");
+    await app.press("id:chat-swarm-toggle-btn");
+    await app.waitFor("id:chat-swarm-panel");
+
+    // Expand a thought block in Transcript tab and verify it stays open while live deltas stream in.
+    await app.press("id:chat-swarm-tab-transcript");
+    await app.waitFor("id:chat-swarm-transcript");
+    await app.press("id:chat-swarm-transcript-actor-w2");
+    await app.waitFor("id:chat-swarm-transcript-thought-t-7");
+    await app.press("id:chat-swarm-transcript-thought-t-7");
+    await app.waitUntil(
+      () => app.texts().some((t) => t.includes("Checking expiry skew handling.")),
+      { timeout: 5000 },
+    );
+
+    await app.clock!.runFor(350);
+    // Disclosure must still be open and live text deltas must have arrived.
+    expect(app.texts().some((t) => t.includes("Checking expiry skew handling."))).toBe(true);
+    expect(app.texts().some((t) => t.includes("chunk-10"))).toBe(true);
+
+    // Switching to another run tab during live updates sticks without jumping back.
+    await app.press("id:chat-swarm-run-swarm-done-1");
+    await app.waitUntil(
+      () => app.texts().some((t) => t.includes("Refactor parser module")),
+      { timeout: 5000 },
+    );
+    await app.clock!.runFor(300);
+    expect(app.texts().some((t) => t.includes("Refactor parser module"))).toBe(true);
+  });
+
+  test("SwarmBoard inspector preserves expanded transcript disclosures during rapid streaming", async () => {
+    const app = await open(HARNESS, {
+      ...DESKTOP,
+      host: { params: { mode: "live-stream-board" } },
+      clock: {},
+    });
+    await app.waitFor("id:swarm-board-root");
+    await app.press("id:swarm-worker-w2");
+    await app.waitFor("id:swarm-worker-inspector");
+    await app.press("id:swarm-worker-transcript-thought-t-7");
+    await app.waitUntil(
+      () => app.texts().some((t) => t.includes("Checking expiry skew handling.")),
+      { timeout: 5000 },
+    );
+
+    await app.clock!.runFor(350);
+    expect(app.texts().some((t) => t.includes("Checking expiry skew handling."))).toBe(true);
+    expect(app.texts().some((t) => t.includes("chunk-10"))).toBe(true);
   });
 });

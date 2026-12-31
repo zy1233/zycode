@@ -31,8 +31,9 @@ def test_defaults_swarm_off_task_on(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     assert config.swarm.to_dict() == {
         "enabled": False,
         "workers": 3,
+        "max_workers": 6,
         "rounds": 2,
-        "timeout_seconds": 900.0,
+        "timeout_seconds": 1800.0,
     }
     assert config.task.enabled is True
 
@@ -46,11 +47,47 @@ def test_a_full_swarm_table(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
     assert config.swarm.to_dict() == {
         "enabled": True,
         "workers": 5,
+        "max_workers": 6,
         "rounds": 0,
         "timeout_seconds": 60.0,
     }
     assert config.swarm.notes == ()
     assert config.task.enabled is False
+
+
+def test_max_workers_raises_and_lowers_worker_ceiling(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    raised = _load(tmp_path, monkeypatch, "\n[swarm]\nmax_workers = 12\nworkers = 8\n")
+    assert raised.swarm.to_dict() == {
+        "enabled": False,
+        "workers": 8,
+        "max_workers": 12,
+        "rounds": 2,
+        "timeout_seconds": 1800.0,
+    }
+    assert raised.swarm.notes == ()
+
+    # Lowering max_workers below the default 3 caps the default workers without a note.
+    lowered = _load(tmp_path, monkeypatch, "\n[swarm]\nmax_workers = 2\n")
+    assert lowered.swarm.max_workers == 2
+    assert lowered.swarm.workers == 2
+    assert lowered.swarm.notes == ()
+
+    # Explicit workers above max_workers falls back to min(3, max_workers) with a note.
+    too_many = _load(tmp_path, monkeypatch, "\n[swarm]\nmax_workers = 2\nworkers = 5\n")
+    assert too_many.swarm.max_workers == 2
+    assert too_many.swarm.workers == 2
+    assert too_many.swarm.notes == (
+        "workers in [swarm] must be a whole number from 1 to 2. The swarm uses 2.",
+    )
+
+    # max_workers above the hard safety cap (32) falls back to 6 with a note.
+    bad_max = _load(tmp_path, monkeypatch, "\n[swarm]\nmax_workers = 99\n")
+    assert bad_max.swarm.max_workers == 6
+    assert bad_max.swarm.notes == (
+        "max_workers in [swarm] must be a whole number from 1 to 32. The swarm uses 6.",
+    )
 
 
 def test_bad_values_keep_defaults_with_notes(
@@ -64,10 +101,15 @@ def test_bad_values_keep_defaults_with_notes(
     assert config.swarm.to_dict() == {
         "enabled": False,
         "workers": 3,
+        "max_workers": 6,
         "rounds": 2,
-        "timeout_seconds": 900.0,
+        "timeout_seconds": 1800.0,
     }
     assert len(config.swarm.notes) == 5
+    assert (
+        "timeout_seconds in [swarm] must be a number above 0. The swarm uses 1800."
+        in config.swarm.notes
+    )
     assert config.task.enabled is True
     assert len(config.task.notes) == 2
     # Notes reach the user with the other configuration notes.

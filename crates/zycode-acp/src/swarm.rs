@@ -32,7 +32,7 @@ use zycode_protocol::{
     ApprovalOrigin, BLOCK_MAX_ROWS, MAX_SUBAGENT_EVENT_TEXT_BYTES, PROGRESS_MAX_TASKS,
     SubagentEvent, SubagentEventKind, truncate_utf8,
 };
-use zycode_safety::pydantic::{Field, Kind, Model as Params};
+use zycode_safety::pydantic::{Field, Kind, Model as Params, validate_fields};
 
 use crate::agents::{AgentDefinition, AgentSource};
 use crate::task::{
@@ -94,13 +94,14 @@ pub fn parse_command(args: &str) -> Command<'_> {
 pub const MAX_PLAN_TASKS: usize = 12;
 pub const MAX_BOARD_TASKS: usize = 20;
 pub const MAX_WORKERS: u32 = 6;
+pub const MAX_WORKERS_LIMIT: u32 = 32;
 pub const MAX_ROUNDS: u32 = 3;
 pub const MAX_NOTES: usize = 50;
 pub const MAX_NOTE_CHARS: usize = 500;
 pub const MAX_FINDINGS_PER_ROUND: usize = 6;
 pub const DEFAULT_WORKERS: u32 = 3;
 pub const DEFAULT_ROUNDS: u32 = 2;
-pub const DEFAULT_TIMEOUT_SECONDS: f64 = 900.0;
+pub const DEFAULT_TIMEOUT_SECONDS: f64 = 1800.0;
 const RESULT_LINE_CHARS: usize = 160;
 const VERIFIER_TOOLS: [&str; 5] = ["read", "grep", "find", "ls", "bash"];
 
@@ -147,6 +148,7 @@ static BOARD_PARAMS: Params = Params {
 #[derive(Debug, Clone, PartialEq)]
 pub struct SwarmSettings {
     pub workers: u32,
+    pub max_workers: u32,
     pub rounds: u32,
     pub timeout_seconds: f64,
 }
@@ -155,9 +157,26 @@ impl Default for SwarmSettings {
     fn default() -> Self {
         Self {
             workers: DEFAULT_WORKERS,
+            max_workers: MAX_WORKERS,
             rounds: DEFAULT_ROUNDS,
             timeout_seconds: DEFAULT_TIMEOUT_SECONDS,
         }
+    }
+}
+
+impl SwarmSettings {
+    pub fn effective_max_workers(&self) -> u32 {
+        self.max_workers
+            .max(self.workers)
+            .clamp(1, MAX_WORKERS_LIMIT)
+    }
+
+    pub fn effective_max_plan_tasks(&self) -> usize {
+        MAX_PLAN_TASKS.max(self.effective_max_workers() as usize)
+    }
+
+    pub fn effective_max_board_tasks(&self) -> usize {
+        MAX_BOARD_TASKS.max(self.effective_max_plan_tasks() + 8)
     }
 }
 
@@ -198,12 +217,25 @@ struct BoardTask {
 }
 
 /// The shared board of one `swarm` call, in insertion order.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct Board {
     goal: String,
     tasks: Vec<BoardTask>,
     notes: Vec<(String, String)>,
+    max_tasks: usize,
     next_added: usize,
+}
+
+impl Default for Board {
+    fn default() -> Self {
+        Self {
+            goal: String::new(),
+            tasks: Vec::new(),
+            notes: Vec::new(),
+            max_tasks: MAX_BOARD_TASKS,
+            next_added: 0,
+        }
+    }
 }
 
 fn first_line(text: Option<&str>) -> String {
@@ -303,9 +335,10 @@ impl Board {
         origin: &str,
         task_id: Option<String>,
     ) -> Result<String, String> {
-        if self.tasks.len() >= MAX_BOARD_TASKS {
+        if self.tasks.len() >= self.max_tasks {
             return Err(format!(
-                "The board is full ({MAX_BOARD_TASKS} tasks); the task was not added."
+                "The board is full ({} tasks); the task was not added.",
+                self.max_tasks
             ));
         }
         let unknown: Vec<&str> = depends_on
@@ -1439,6 +1472,8 @@ impl AgentTool for SwarmTool {
         DESCRIPTION
     }
     fn parameters(&self) -> Value {
+        let max_workers = self.settings.effective_max_workers();
+        let max_plan_tasks = self.settings.effective_max_plan_tasks();
         json!({
             "type": "object",
             "properties": {
@@ -1450,8 +1485,8 @@ impl AgentTool for SwarmTool {
                 "tasks": {
                     "type": "array",
                     "minItems": 1,
-                    "maxItems": MAX_PLAN_TASKS,
-                    "description": format!("The first board: 1 to {MAX_PLAN_TASKS} tasks."),
+                    "maxItems": max_plan_tasks,
+                    "description": format!("The first board: 1 to {max_plan_tasks} tasks."),
                     "items": {
                         "type": "object",
                         "properties": {
@@ -1488,15 +1523,23 @@ impl AgentTool for SwarmTool {
                 "workers": {
                     "type": ["integer", "null"],
                     "minimum": 1,
-                    "maximum": MAX_WORKERS,
-                    "description": format!("Workers at the same time (1 to {MAX_WORKERS}). Leave it out for the default."),
+                    "maximum": max_workers,
+                    "description": format!("Workers at the same time (1 to {max_workers}). Leave it out for the default."),
                 },
             },
             "required": ["goal", "tasks", "verify"],
         })
     }
     fn validate_arguments(&self, args: Value) -> Result<Value, String> {
-        SWARM_PARAMS.validate(&args)
+        const TASK_SPEC_KIND: Kind = Kind::Model(&TASK_SPEC);
+        let max_workers = i64::from(self.settings.effective_max_workers());
+        let fields = [
+            Field::required("goal", Kind::Str).length(Some(1), None),
+            Field::required("tasks", Kind::List(&TASK_SPEC_KIND)),
+            Field::required("verify", Kind::Str).length(Some(1), None),
+            Field::optional("workers", Kind::Int).range(1, max_workers),
+        ];
+        validate_fields("SwarmParams", &fields, &args)
     }
     async fn execute(
         &self,
@@ -1505,10 +1548,13 @@ impl AgentTool for SwarmTool {
         signal: CancellationToken,
         on_update: UpdateSink,
     ) -> Result<ToolResult, String> {
+        let max_workers = self.settings.effective_max_workers();
+        let max_plan_tasks = self.settings.effective_max_plan_tasks();
+        let max_board_tasks = self.settings.effective_max_board_tasks();
         let specs = specs_of(&args["tasks"]);
-        if specs.is_empty() || specs.len() > MAX_PLAN_TASKS {
+        if specs.is_empty() || specs.len() > max_plan_tasks {
             return Ok(refusal(format!(
-                "The swarm was not run: the first board must have 1 to {MAX_PLAN_TASKS} tasks."
+                "The swarm was not run: the first board must have 1 to {max_plan_tasks} tasks."
             )));
         }
         if let Some(bad) = specs.iter().find(|s| !ID_RE.is_match(&s.id)) {
@@ -1528,6 +1574,7 @@ impl AgentTool for SwarmTool {
         }
         let mut board = Board {
             goal: args["goal"].as_str().unwrap_or_default().to_string(),
+            max_tasks: max_board_tasks,
             ..Board::default()
         };
         for spec in &specs {
@@ -1547,7 +1594,8 @@ impl AgentTool for SwarmTool {
         let workers = args["workers"]
             .as_u64()
             .and_then(|n| u32::try_from(n).ok())
-            .unwrap_or(self.settings.workers);
+            .unwrap_or(self.settings.workers)
+            .clamp(1, max_workers);
         let run = SwarmRun {
             host: self.host.clone(),
             shared: Arc::new(Shared {

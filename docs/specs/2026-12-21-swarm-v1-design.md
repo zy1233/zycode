@@ -31,7 +31,7 @@ swarm(goal: str, tasks: [{id, title, prompt, depends_on?}], verify: str, workers
 - `goal`: the whole job, with every fact the workers need. Workers do not see the chat.
 - `tasks`: the first board. 1 to 12 tasks. `id` is a short name, `depends_on` lists ids that must be `done` first.
 - `verify`: what the verifier must check, and how (for example: the commands of the tests).
-- `workers`: workers at the same time, 1 to 6. Default: `[swarm] workers` (3).
+- `workers`: workers at the same time, 1 to `[swarm] max_workers` (default 6, configurable up to 32). Default: `[swarm] workers` (3).
 
 The result is the board as a table (id, status, worker, first line of the result) and the verifier's verdict (`PASS` or `FAIL` with findings), cut to the limits of `bash` output. `details` has the usage of each agent and the sum, the time, the number of tasks and rounds.
 
@@ -83,9 +83,10 @@ The user turns swarm mode on for the session (decision S4; in Antigravity, `/swa
 ```toml
 [swarm]
 enabled = false   # true: the swarm tool is in every turn, for the model to call by itself
-workers = 3       # default parallel workers (1 to 6); also for /swarm
+max_workers = 6   # maximum parallel workers allowed (1 to 32; default 6); also for /swarm
+workers = 3       # default parallel workers (1 to max_workers); also for /swarm
 rounds = 2        # verifier fix rounds (0 to 3); also for /swarm
-timeout_seconds = 900  # limit of one worker or verifier run; also for /swarm
+timeout_seconds = 1800  # limit of one worker or verifier run; also for /swarm
 
 [task]
 enabled = true    # false removes the task tool (for the single-agent row of the comparison)

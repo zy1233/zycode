@@ -89,9 +89,10 @@ model to call by itself. `pi-rust` has the same tool and command
 - The session agent is the coordinator: it gives the goal, a first board of 1 to 12 tasks
   (`id`, `title`, `prompt`, `depends_on`) and what the verifier must check.
 - Workers are sub-agents of the same executor as `task`. Up to `workers` (default
-  `[swarm] workers`, 3; at most 6) run at the same time, one task each, a new context for each
-  task, all in the same folder (no worktrees). A task starts when its `depends_on` are done; a
-  failed task makes the tasks that wait for it `skipped`.
+  `[swarm] workers`, 3; up to `[swarm] max_workers`, default 6 and configurable up to 32) run at
+  the same time, one task each, a new context for each task, all in the same folder (no
+  worktrees). A task starts when its `depends_on` are done; a failed task makes the tasks that
+  wait for it `skipped`.
 - A worker has the coding tools and `board`: read the board, leave a short note for the other
   workers, or add a follow-up task (at most 20 tasks on the board). `board` changes only the
   board in memory, so its calls do not go through the permission check; every other tool call
@@ -105,7 +106,7 @@ model to call by itself. `pi-rust` has the same tool and command
   `bash` output. `details` has the tasks, the verdicts and the usage of all the agents (not
   added to the parent message).
 - No annotations, as `task`: `ask` mode and Auto ask before each call.
-- `[swarm] timeout_seconds` (900) limits one worker or verifier run. `[swarm] prefer` was
+- `[swarm] timeout_seconds` (1800) limits one worker or verifier run. `[swarm] prefer` was
   removed: use swarm mode (`/swarm <job>` or `/swarm on`).
 
 ## How a script runs

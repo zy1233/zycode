@@ -479,9 +479,49 @@ def test_parse_verdict() -> None:
 
 def test_settings_from_mapping_clamp_and_default() -> None:
     settings = SwarmSettings.from_mapping({"workers": 99, "rounds": -1})
-    assert (settings.workers, settings.rounds) == (6, 0)
+    assert (settings.workers, settings.max_workers, settings.rounds) == (6, 6, 0)
     assert SwarmSettings.from_mapping({"workers": True}).workers == 3
     assert SwarmSettings.from_mapping(None) == SwarmSettings()
+    assert SwarmSettings().timeout_seconds == 1800.0
+
+    raised = SwarmSettings.from_mapping({"max_workers": 12, "workers": 8})
+    assert (raised.workers, raised.max_workers) == (8, 12)
+    clamped = SwarmSettings.from_mapping({"max_workers": 99, "workers": 40})
+    assert (clamped.workers, clamped.max_workers) == (32, 32)
+    lowered = SwarmSettings.from_mapping({"max_workers": 2})
+    assert (lowered.workers, lowered.max_workers) == (2, 2)
+
+
+async def test_configured_max_workers_allows_more_than_six_workers(tmp_path: Path) -> None:
+    started: set[str] = set()
+    all_eight = asyncio.Event()
+
+    async def script(role: str, prompt: str, turn: int) -> str:
+        if role == "verifier":
+            return "PASS"
+        started.add(role)
+        if len(started) == 8:
+            all_eight.set()
+        await asyncio.wait_for(all_eight.wait(), timeout=5)
+        return f"Did {role}."
+
+    settings = SwarmSettings(workers=3, max_workers=8)
+    tool = create_swarm_tool(_executor(_Llm(script), tmp_path, _Gate()), settings)
+    schema = tool.parameters.model_json_schema()
+    assert schema["properties"]["workers"]["anyOf"][0]["maximum"] == 8
+    raw_tasks = [{"id": f"t{i}", "title": f"do t{i}", "prompt": f"job t{i}"} for i in range(1, 9)]
+    params = tool.parameters.model_validate(
+        {"goal": "Run 8 workers.", "tasks": raw_tasks, "verify": "Check all 8.", "workers": 8}
+    )
+    with pytest.raises(Exception, match="less than or equal to 8"):
+        tool.parameters.model_validate(
+            {"goal": "Too many.", "tasks": raw_tasks, "verify": "Check.", "workers": 9}
+        )
+
+    result = await tool.execute("tc", params)
+    assert started == {f"t{i}" for i in range(1, 9)}
+    assert result.details["workers"] == 8
+    assert "Verifier: PASS" in _text(result)
 
 
 async def test_a_local_tool_cannot_take_the_place_of_a_coding_tool(tmp_path: Path) -> None:

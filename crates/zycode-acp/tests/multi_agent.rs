@@ -696,6 +696,52 @@ async fn two_workers_take_two_free_tasks() {
     assert!(result.contains("Verifier: PASS"), "{result}");
 }
 
+#[tokio::test]
+async fn swarm_max_workers_config_allows_eight_workers() {
+    let tasks: Vec<Value> = (1..=8)
+        .map(|i| json!({"id": format!("t{i}"), "title": format!("note {i}"), "prompt": format!("Answer {i}.")}))
+        .collect();
+    let swarm_args = json!({
+        "goal": "Eight notes.",
+        "tasks": tasks,
+        "verify": "All eight answered.",
+        "workers": 8,
+    });
+    let mut bodies = vec![tool_calls(&[("swarm", swarm_args)])];
+    for i in 1..=8 {
+        bodies.push(text_reply(&format!("Done {i}.")));
+    }
+    bodies.push(text_reply("PASS"));
+    bodies.push(text_reply("done"));
+    let (_client, _home, requests) =
+        run_prompt(bodies, "[swarm]\nenabled = true\nmax_workers = 8\n").await;
+    let requests = requests.lock().unwrap().clone();
+    // 1 parent tool call + 8 workers + 1 verifier + 1 final parent turn = 11 requests.
+    assert_eq!(requests.len(), 11);
+    let swarm_schema = requests[0]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["function"]["name"] == "swarm")
+        .expect("swarm tool advertised");
+    assert_eq!(
+        swarm_schema["function"]["parameters"]["properties"]["workers"]["maximum"],
+        json!(8)
+    );
+    let mut workers: Vec<String> = Vec::new();
+    for request in &requests[1..9] {
+        let prompt = request["messages"][1].to_string();
+        for n in 1..=8 {
+            let tag = format!("You are worker w{n}");
+            if prompt.contains(&tag) {
+                workers.push(format!("w{n}"));
+            }
+        }
+    }
+    workers.sort();
+    assert_eq!(workers, ["w1", "w2", "w3", "w4", "w5", "w6", "w7", "w8"]);
+}
+
 /// The reviewer sample of `docs/PDD-KIT.md`, with a gateway id `<provider>/<family>/<model>`:
 /// the definition loads from the home `agents` folder, the sub-agent asks the session's endpoint
 /// for the model after the provider, and it has only the tools that the sample lists.

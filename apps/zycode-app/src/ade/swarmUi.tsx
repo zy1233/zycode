@@ -294,9 +294,9 @@ export function LiveElapsedText(props: {
 /** Leaf component that pulses opacity gently while `running()` is true without re-rendering parents. */
 export function LivePulseDot(props: {
   running: () => boolean;
-  activeClass: string;
-  idleClass: string;
-  glyph: string;
+  activeClass: string | (() => string);
+  idleClass: string | (() => string);
+  glyph: string | (() => string);
 }) {
   const dim = signal(false);
   effect(() => {
@@ -308,15 +308,17 @@ export function LivePulseDot(props: {
     return () => clearInterval(timer);
   });
 
+  const read = (v: string | (() => string)) => (typeof v === "function" ? v() : v);
+
   return (
     <Text
       class={
         props.running()
-          ? `${props.activeClass} ${dim() ? "opacity-40" : "opacity-100"}`
-          : props.idleClass
+          ? `${read(props.activeClass)} ${dim() ? "opacity-40" : "opacity-100"}`
+          : read(props.idleClass)
       }
     >
-      {props.glyph}
+      {read(props.glyph)}
     </Text>
   );
 }
@@ -459,7 +461,8 @@ function statusStateLabel(state: string): string {
 
 /**
  * Live X16 transcript renderer for a single worker, task, or verifier.
- * Keeps collapse state keyed by block id so streaming refreshes do not snap blocks shut.
+ * Keeps collapse state keyed by block id and renders blocks via keyed `<Each>` so streaming
+ * refreshes update blocks in place without snapping disclosures shut or dropping clicks.
  */
 export function SubagentTranscriptView(props: {
   testID: string;
@@ -480,66 +483,71 @@ export function SubagentTranscriptView(props: {
 
   return (
     <View testID={props.testID} class="w-full min-w-0 gap-1.5">
-      {(() => {
-        const dropped = props.droppedCount?.() ?? 0;
-        return dropped > 0 ? (
-          <View
-            testID={`${props.testID}-trimmed`}
-            class="w-full min-w-0 rounded-md border border-border bg-secondary/50 px-2 py-1"
-          >
-            <Text class="text-xs text-muted-foreground">
-              {t("swarm.transcript.trimmed", { count: dropped })}
-            </Text>
-          </View>
-        ) : null;
-      })()}
-      {(() => {
-        const list = props.blocks();
-        if (list.length === 0) {
-          return (
-            <Text class="text-xs text-muted-foreground">
-              {props.emptyText ?? t("swarm.transcript.empty")}
-            </Text>
-          );
-        }
-        return list.map((block) => {
-          if (block.kind === "thought") {
-            const open = Boolean(expandedThoughts()[block.key]);
+      <If when={(props.droppedCount?.() ?? 0) > 0}>
+        <View
+          testID={`${props.testID}-trimmed`}
+          class="w-full min-w-0 rounded-md border border-border bg-secondary/50 px-2 py-1"
+        >
+          <Text class="text-xs text-muted-foreground">
+            {t("swarm.transcript.trimmed", { count: props.droppedCount?.() ?? 0 })}
+          </Text>
+        </View>
+      </If>
+      <If when={props.blocks().length === 0}>
+        <Text class="text-xs text-muted-foreground">
+          {props.emptyText ?? t("swarm.transcript.empty")}
+        </Text>
+      </If>
+      <Each of={props.blocks()} key={(block: SwarmTranscriptBlock) => block.key}>
+        {(block) => {
+          const initial = block();
+          const blockKey = initial.key;
+
+          if (initial.kind === "thought") {
+            const open = () => Boolean(expandedThoughts()[blockKey]);
+            const thoughtText = () => {
+              const cur = block();
+              return cur.kind === "thought" ? cur.text : "";
+            };
             return (
               <View class="w-full min-w-0 overflow-hidden rounded-lg border border-border/70 bg-background">
                 <Button
-                  testID={`${props.testID}-thought-${block.key}`}
-                  onPress={() => toggleThought(block.key)}
+                  testID={`${props.testID}-thought-${blockKey}`}
+                  onPress={() => toggleThought(blockKey)}
                   class="w-full min-w-0 flex-row items-center justify-between gap-2 px-2.5 py-1.5 hover:bg-accent/50"
                 >
                   <Text class="text-xs font-medium text-muted-foreground">
-                    {open
+                    {open()
                       ? `▾ ${t("swarm.transcript.thinking")}`
                       : `▸ ${t("swarm.transcript.thinking")}`}
                   </Text>
                   <Text class="shrink-0 font-mono text-xs text-muted-foreground">
-                    {open ? t("swarm.transcript.hideOutput") : t("swarm.transcript.showOutput")}
+                    {open() ? t("swarm.transcript.hideOutput") : t("swarm.transcript.showOutput")}
                   </Text>
                 </Button>
-                {open ? (
+                <If when={open()}>
                   <View class="border-t border-border/60 px-2.5 py-2 overflow-hidden">
                     <TextView
-                      markdown={block.text}
+                      markdown={thoughtText()}
                       selectable
                       typography="compact"
                       class="w-full min-w-0 text-muted-foreground"
                     />
                   </View>
-                ) : null}
+                </If>
               </View>
             );
           }
 
-          if (block.kind === "text") {
+          if (initial.kind === "text") {
+            const bodyText = () => {
+              const cur = block();
+              return cur.kind === "text" ? cur.text : "";
+            };
             return (
               <View class="w-full min-w-0 overflow-hidden rounded-lg border border-border bg-background px-2.5 py-2">
                 <TextView
-                  markdown={block.text}
+                  markdown={bodyText()}
                   selectable
                   typography="compact"
                   class="w-full min-w-0 text-foreground"
@@ -548,71 +556,87 @@ export function SubagentTranscriptView(props: {
             );
           }
 
-          if (block.kind === "tool") {
-            const hasOutput = Boolean(block.output && block.output.trim().length > 0);
-            const open = Boolean(expandedOutputs()[block.key]);
-            const glyph = block.interrupted ? "⊘" : block.done ? (block.isError ? "✕" : "✓") : "●";
-            const glyphClass = block.interrupted
-              ? "shrink-0 font-mono text-xs font-semibold text-muted-foreground"
-              : block.done
-                ? block.isError
-                  ? "shrink-0 font-mono text-xs font-semibold text-destructive"
-                  : "shrink-0 font-mono text-xs font-semibold text-ok"
-                : "shrink-0 font-mono text-xs font-semibold text-primary";
-            const labelText = block.summary || block.toolName;
+          if (initial.kind === "tool") {
+            const toolCallId = initial.toolCallId;
+            const toolBlock = () => {
+              const cur = block();
+              return cur.kind === "tool" ? cur : initial;
+            };
+            const hasOutput = () => Boolean(toolBlock().output && toolBlock().output!.trim().length > 0);
+            const open = () => Boolean(expandedOutputs()[blockKey]);
+            const glyph = () => {
+              const cur = toolBlock();
+              return cur.interrupted ? "⊘" : cur.done ? (cur.isError ? "✕" : "✓") : "●";
+            };
+            const glyphClass = () => {
+              const cur = toolBlock();
+              return cur.interrupted
+                ? "shrink-0 font-mono text-xs font-semibold text-muted-foreground"
+                : cur.done
+                  ? cur.isError
+                    ? "shrink-0 font-mono text-xs font-semibold text-destructive"
+                    : "shrink-0 font-mono text-xs font-semibold text-ok"
+                  : "shrink-0 font-mono text-xs font-semibold text-primary";
+            };
+            const labelText = () => toolBlock().summary || toolBlock().toolName;
             return (
               <View class="w-full min-w-0 overflow-hidden rounded-lg border border-border bg-card">
                 <Button
-                  testID={`${props.testID}-tool-${block.toolCallId}`}
+                  testID={`${props.testID}-tool-${toolCallId}`}
                   onPress={() => {
-                    if (hasOutput) toggleOutput(block.key);
+                    if (hasOutput()) toggleOutput(blockKey);
                   }}
                   class="w-full min-w-0 flex-row items-center justify-between gap-2 px-2.5 py-1.5 hover:bg-accent/50"
                 >
                   <View class="flex-1 min-w-0 flex-row items-center gap-1.5">
-                    <Text class={glyphClass}>{glyph}</Text>
+                    <Text class={glyphClass()}>{glyph()}</Text>
                     <Text class="shrink-0 font-mono text-xs font-semibold text-foreground">
-                      {block.toolName}
+                      {toolBlock().toolName}
                     </Text>
-                    {labelText !== block.toolName ? (
+                    <If when={labelText() !== toolBlock().toolName}>
                       <Text class="flex-1 min-w-0 line-clamp-1 font-mono text-xs text-muted-foreground">
-                        {labelText}
+                        {labelText()}
                       </Text>
-                    ) : null}
+                    </If>
                   </View>
-                  {hasOutput ? (
+                  <If when={hasOutput()}>
                     <Text class="shrink-0 font-mono text-xs text-muted-foreground">
-                      {open ? t("swarm.transcript.hideOutput") : t("swarm.transcript.showOutput")}
+                      {open() ? t("swarm.transcript.hideOutput") : t("swarm.transcript.showOutput")}
                     </Text>
-                  ) : null}
+                  </If>
                 </Button>
-                {hasOutput && open ? (
+                <If when={hasOutput() && open()}>
                   <Scroll
                     class="max-h-48 w-full min-w-0 border-t border-border/70 bg-background"
                     contentClass="p-2"
                   >
                     <Text class="w-full min-w-0 font-mono text-xs text-foreground">
-                      {block.output ?? ""}
+                      {toolBlock().output ?? ""}
                     </Text>
                   </Scroll>
-                ) : null}
+                </If>
               </View>
             );
           }
 
-          const stateLabel = statusStateLabel(block.state);
+          const statusBlock = () => {
+            const cur = block();
+            return cur.kind === "status" ? cur : initial;
+          };
           return (
             <View class="w-full min-w-0 flex-row flex-wrap items-center gap-1.5 rounded-md bg-secondary/60 px-2 py-1">
               <Text class="shrink-0 font-mono text-xs font-semibold text-primary">
-                {stateLabel}
+                {statusStateLabel(statusBlock().state)}
               </Text>
-              {block.detail ? (
-                <Text class="flex-1 min-w-0 text-xs text-muted-foreground">{block.detail}</Text>
-              ) : null}
+              <If when={Boolean(statusBlock().detail)}>
+                <Text class="flex-1 min-w-0 text-xs text-muted-foreground">
+                  {statusBlock().detail ?? ""}
+                </Text>
+              </If>
             </View>
           );
-        });
-      })()}
+        }}
+      </Each>
     </View>
   );
 }

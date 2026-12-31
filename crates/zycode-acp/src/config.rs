@@ -523,13 +523,15 @@ fn read_btw(value: Option<&Toml>, notes: &mut Vec<String>) -> BtwConfig {
 }
 
 /// `[swarm]` of `agent.toml` (`SwarmConfig` of `pi-python`): `enabled` puts the `swarm` tool in
-/// every turn; without it, the tool is there only while the user has swarm mode on (`/swarm`). `workers` is
-/// the default number of workers at the same time, `rounds` the verifier's fix rounds, and
+/// every turn; without it, the tool is there only while the user has swarm mode on (`/swarm`).
+/// `workers` is the default number of workers at the same time, `max_workers` the maximum number
+/// of parallel workers allowed (1 to 32, default 6), `rounds` the verifier's fix rounds, and
 /// `timeout_seconds` the limit of one worker or verifier run.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SwarmConfig {
     pub enabled: bool,
     pub workers: u32,
+    pub max_workers: u32,
     pub rounds: u32,
     pub timeout_seconds: f64,
 }
@@ -539,6 +541,7 @@ impl Default for SwarmConfig {
         Self {
             enabled: false,
             workers: crate::swarm::DEFAULT_WORKERS,
+            max_workers: crate::swarm::MAX_WORKERS,
             rounds: crate::swarm::DEFAULT_ROUNDS,
             timeout_seconds: crate::swarm::DEFAULT_TIMEOUT_SECONDS,
         }
@@ -549,6 +552,7 @@ impl SwarmConfig {
     pub fn settings(&self) -> crate::swarm::SwarmSettings {
         crate::swarm::SwarmSettings {
             workers: self.workers,
+            max_workers: self.max_workers,
             rounds: self.rounds,
             timeout_seconds: self.timeout_seconds,
         }
@@ -603,7 +607,15 @@ fn read_swarm(value: Option<&Toml>, notes: &mut Vec<String>) -> SwarmConfig {
             notes.push(
                 "The key \"prefer\" in [swarm] was removed, and it is ignored. To turn on swarm mode, type /swarm on or /swarm <job>.".into(),
             );
-        } else if !["enabled", "workers", "rounds", "timeout_seconds"].contains(&key.as_str()) {
+        } else if ![
+            "enabled",
+            "workers",
+            "max_workers",
+            "rounds",
+            "timeout_seconds",
+        ]
+        .contains(&key.as_str())
+        {
             notes.push(format!(
                 "The key \"{key}\" in [swarm] is not known, and it is ignored."
             ));
@@ -629,12 +641,14 @@ fn read_swarm(value: Option<&Toml>, notes: &mut Vec<String>) -> SwarmConfig {
             }
         }
     };
-    config.workers = whole(
-        "workers",
-        crate::swarm::DEFAULT_WORKERS,
-        1,
+    config.max_workers = whole(
+        "max_workers",
         crate::swarm::MAX_WORKERS,
+        1,
+        crate::swarm::MAX_WORKERS_LIMIT,
     );
+    let default_workers = crate::swarm::DEFAULT_WORKERS.min(config.max_workers);
+    config.workers = whole("workers", default_workers, 1, config.max_workers);
     config.rounds = whole(
         "rounds",
         crate::swarm::DEFAULT_ROUNDS,
@@ -1793,12 +1807,30 @@ tokenizer = "llama"
             SwarmConfig {
                 enabled: true,
                 workers: 5,
+                max_workers: 6,
                 rounds: 0,
                 timeout_seconds: 60.0,
             }
         );
         assert!(!set.task.enabled);
         assert!(set.notes.is_empty(), "{:?}", set.notes);
+
+        let raised = config_of("[swarm]\nmax_workers = 12\nworkers = 8\n");
+        assert_eq!(raised.swarm.max_workers, 12);
+        assert_eq!(raised.swarm.workers, 8);
+        assert!(raised.notes.is_empty(), "{:?}", raised.notes);
+
+        let lowered = config_of("[swarm]\nmax_workers = 2\n");
+        assert_eq!(lowered.swarm.max_workers, 2);
+        assert_eq!(lowered.swarm.workers, 2);
+        assert!(lowered.notes.is_empty(), "{:?}", lowered.notes);
+
+        let bad_max = config_of("[swarm]\nmax_workers = 99\n");
+        assert_eq!(bad_max.swarm.max_workers, 6);
+        assert_eq!(
+            bad_max.notes,
+            ["max_workers in [swarm] must be a whole number from 1 to 32. The swarm uses 6."]
+        );
         let bad = config_of(
             "[swarm]\nenabled = \"yes\"\nworkers = 9\nrounds = true\ntimeout_seconds = -1\ncolor = \"red\"\n[task]\nenabled = 1\nmode = \"x\"\n",
         );
@@ -1811,7 +1843,7 @@ tokenizer = "llama"
                 "enabled in [swarm] must be true or false. The swarm uses false.",
                 "workers in [swarm] must be a whole number from 1 to 6. The swarm uses 3.",
                 "rounds in [swarm] must be a whole number from 0 to 3. The swarm uses 2.",
-                "timeout_seconds in [swarm] must be a number above 0. The swarm uses 900.",
+                "timeout_seconds in [swarm] must be a number above 0. The swarm uses 1800.",
                 "The key \"mode\" in [task] is not known, and it is ignored.",
                 "enabled in [task] must be true or false. The task tool stays on.",
             ]

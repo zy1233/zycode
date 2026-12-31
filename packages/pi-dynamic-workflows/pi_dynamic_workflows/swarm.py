@@ -23,7 +23,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, create_model
 
 from pi_agent_core.types import AgentToolResult
 from pi_dynamic_workflows.runtime import AgentResult, SubagentExecutor, UnavailableSubagentExecutor
@@ -41,13 +41,14 @@ from pi_dynamic_workflows.workflow_tool import _abortable, _Aborted
 MAX_PLAN_TASKS = 12
 MAX_BOARD_TASKS = 20
 MAX_WORKERS = 6
+MAX_WORKERS_LIMIT = 32
 MAX_ROUNDS = 3
 MAX_NOTES = 50
 MAX_NOTE_CHARS = 500
 MAX_FINDINGS_PER_ROUND = 6
 DEFAULT_WORKERS = 3
 DEFAULT_ROUNDS = 2
-DEFAULT_TIMEOUT_SECONDS = 900.0
+DEFAULT_TIMEOUT_SECONDS = 1800.0
 # What a worker sees of another task's result on the board: the first line, cut.
 _RESULT_LINE_CHARS = 160
 _ID_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$"
@@ -156,11 +157,69 @@ class BoardParams(BaseModel):
     depends_on: list[str] | None = Field(default=None, description="For add: ids it waits for.")
 
 
+def swarm_params_model(max_workers: int, max_plan_tasks: int) -> type[BaseModel]:
+    """Return the Pydantic parameter schema for ``swarm`` with configured worker/task bounds."""
+    if max_workers == MAX_WORKERS and max_plan_tasks == MAX_PLAN_TASKS:
+        return SwarmParams
+    return create_model(
+        "SwarmParams",
+        goal=(
+            str,
+            Field(
+                min_length=1,
+                description=(
+                    "The whole job. Workers do not see this conversation, so give every fact, "
+                    "path and constraint they need."
+                ),
+            ),
+        ),
+        tasks=(
+            list[SwarmTaskSpec],
+            Field(
+                min_length=1,
+                max_length=max_plan_tasks,
+                description=f"The first board: 1 to {max_plan_tasks} tasks.",
+            ),
+        ),
+        verify=(
+            str,
+            Field(
+                min_length=1,
+                description="What the verifier must check when the tasks are done, and how.",
+            ),
+        ),
+        workers=(
+            int | None,
+            Field(
+                default=None,
+                ge=1,
+                le=max_workers,
+                description=(
+                    f"Workers at the same time (1 to {max_workers}). Leave it out for the default."
+                ),
+            ),
+        ),
+    )
+
+
 @dataclass
 class SwarmSettings:
     workers: int = DEFAULT_WORKERS
+    max_workers: int = MAX_WORKERS
     rounds: int = DEFAULT_ROUNDS
     timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS
+
+    @property
+    def effective_max_workers(self) -> int:
+        return min(max(self.max_workers, self.workers, 1), MAX_WORKERS_LIMIT)
+
+    @property
+    def effective_max_plan_tasks(self) -> int:
+        return max(MAX_PLAN_TASKS, self.effective_max_workers)
+
+    @property
+    def effective_max_board_tasks(self) -> int:
+        return max(MAX_BOARD_TASKS, self.effective_max_plan_tasks + 8)
 
     @classmethod
     def from_mapping(cls, value: Mapping[str, Any] | None) -> SwarmSettings:
@@ -168,9 +227,14 @@ class SwarmSettings:
         settings = cls()
         if not isinstance(value, Mapping):
             return settings
+        max_workers = value.get("max_workers")
+        if isinstance(max_workers, int) and not isinstance(max_workers, bool):
+            settings.max_workers = min(max(max_workers, 1), MAX_WORKERS_LIMIT)
         workers = value.get("workers")
         if isinstance(workers, int) and not isinstance(workers, bool):
-            settings.workers = min(max(workers, 1), MAX_WORKERS)
+            settings.workers = min(max(workers, 1), settings.max_workers)
+        else:
+            settings.workers = min(DEFAULT_WORKERS, settings.max_workers)
         rounds = value.get("rounds")
         if isinstance(rounds, int) and not isinstance(rounds, bool):
             settings.rounds = min(max(rounds, 0), MAX_ROUNDS)
@@ -203,6 +267,7 @@ class Board:
     goal: str
     tasks: dict[str, BoardTask] = field(default_factory=dict)
     notes: list[tuple[str, str]] = field(default_factory=list)
+    max_tasks: int = MAX_BOARD_TASKS
     _next_added: int = 0
 
     def add(
@@ -214,8 +279,8 @@ class Board:
         task_id: str | None = None,
     ) -> BoardTask | str:
         """Add a task; return it, or a refusal text."""
-        if len(self.tasks) >= MAX_BOARD_TASKS:
-            return f"The board is full ({MAX_BOARD_TASKS} tasks); the task was not added."
+        if len(self.tasks) >= self.max_tasks:
+            return f"The board is full ({self.max_tasks} tasks); the task was not added."
         unknown = [dep for dep in depends_on if dep not in self.tasks]
         if unknown:
             return f"The task was not added: no task has the id {', '.join(unknown)}."
@@ -610,7 +675,7 @@ class SwarmRun:
     def __init__(
         self,
         executor: Any,
-        params: SwarmParams,
+        params: Any,
         settings: SwarmSettings,
         on_update: Callable[[AgentToolResult], None] | None,
         *,
@@ -620,8 +685,11 @@ class SwarmRun:
         self.params = params
         self.settings = settings
         self.tool_call_id = tool_call_id
-        self.workers = params.workers or settings.workers
-        self.board = Board(goal=params.goal)
+        self.workers = min(
+            params.workers or settings.workers,
+            settings.effective_max_workers,
+        )
+        self.board = Board(goal=params.goal, max_tasks=settings.effective_max_board_tasks)
         for spec in params.tasks:
             self.board.add(spec.title, spec.prompt, [], origin="plan", task_id=spec.id)
         for spec in params.tasks:
@@ -987,9 +1055,12 @@ def create_swarm_tool(
     from pi_agent_core.extensions.types import ToolDefinition
 
     swarm_settings = settings or SwarmSettings()
+    max_workers = swarm_settings.effective_max_workers
+    max_plan_tasks = swarm_settings.effective_max_plan_tasks
+    params_model = swarm_params_model(max_workers, max_plan_tasks)
 
     async def execute(
-        tool_call_id: str, params: SwarmParams, signal: Any = None, on_update: Any = None
+        tool_call_id: str, params: Any, signal: Any = None, on_update: Any = None
     ) -> AgentToolResult:
         if isinstance(executor, UnavailableSubagentExecutor):
             return _refusal(
@@ -1034,7 +1105,7 @@ def create_swarm_tool(
     return ToolDefinition(
         name=NAME,
         description=SWARM_DESCRIPTION,
-        parameters=SwarmParams,
+        parameters=params_model,
         execute=execute,
         label="Swarm",
         prompt_snippet="Run a job with parallel workers and a verifier on a shared task board",
