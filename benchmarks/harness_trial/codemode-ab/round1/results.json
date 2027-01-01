@@ -606,7 +606,69 @@
    "tool_calls": 16,
    "signs": [],
    "whole_seconds": 50.1
+  },
+  {
+   "run": "kv-store-grpc--off--20270101-072622",
+   "task": "kv-store-grpc",
+   "program": "off",
+   "version": "off",
+   "counted": true,
+   "passed": true,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 53.4,
+   "setup_seconds": 0.6,
+   "requests": 22,
+   "tries": 22,
+   "input": 196885,
+   "cached": 184696,
+   "output": 10436,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.004875,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 196885,
+    "cached": 184696,
+    "output": 10436
+   },
+   "tool_calls": 23,
+   "signs": [],
+   "whole_seconds": 73.1
+  },
+  {
+   "run": "kv-store-grpc--on--20270101-072622",
+   "task": "kv-store-grpc",
+   "program": "on",
+   "version": "on",
+   "counted": true,
+   "passed": true,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 41.3,
+   "setup_seconds": 0.6,
+   "requests": 11,
+   "tries": 11,
+   "input": 66850,
+   "cached": 60796,
+   "output": 10212,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.00412,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 66850,
+    "cached": 60796,
+    "output": 10212
+   },
+   "tool_calls": 9,
+   "signs": [],
+   "whole_seconds": 61.3
   }
  ],
- "spent": 0.042878
+ "spent": 0.051873
 }
