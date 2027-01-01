@@ -56,10 +56,10 @@ A check of the chain with one attempt for each task. It does not compare the pro
 
 | Program | Counted | Passed | Requests | Input | Cached | Output | Requests without a token count | Own input count | Cost, $ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| off | 5 | 5 | 45 | 256,603 | 89% | 16,236 | 0 | 256,603 | 0.0082 |
-| on | 5 | 5 | 41 | 249,910 | 89% | 15,049 | 0 | 249,910 | 0.0076 |
+| off | 6 | 6 | 49 | 279,948 | 88% | 22,690 | 0 | 279,948 | 0.0108 |
+| on | 6 | 6 | 46 | 282,709 | 88% | 20,260 | 0 | 282,709 | 0.0099 |
 
-Spent in all: $0.0165 of $0.85, with the checks and the runs that do not count.
+Spent in all: $0.0214 of $0.85, with the checks and the runs that do not count.
 
 | Task | Program | Counted | Pass | Requests | Failed | Input | Output | Cost, $ | Time, s | Note |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -73,3 +73,5 @@ Spent in all: $0.0165 of $0.85, with the checks and the runs that do not count.
 | log-summary-date-ranges | on | yes | True | 9 | 0 | 67,212 | 3,195 | 0.0017 | 15.8 |  |
 | hf-model-inference | off | yes | True | 15 | 0 | 82,617 | 4,349 | 0.0022 | 46.3 |  |
 | hf-model-inference | on | yes | True | 10 | 0 | 52,489 | 2,907 | 0.0014 | 27.9 |  |
+| constraints-scheduling | off | yes | True | 4 | 0 | 23,345 | 6,454 | 0.0026 | 17.7 |  |
+| constraints-scheduling | on | yes | True | 5 | 0 | 32,799 | 5,211 | 0.0022 | 14.8 |  |
