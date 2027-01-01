@@ -56,10 +56,10 @@ A check of the chain with one attempt for each task. It does not compare the pro
 
 | Program | Counted | Passed | Requests | Input | Cached | Output | Requests without a token count | Own input count | Cost, $ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| on | 23 | 19 | 462 | 9,320,138 | 95% | 508,113 | 0 | 9,320,138 | 0.2313 |
-| off | 23 | 21 | 501 | 14,703,086 | 96% | 468,893 | 0 | 14,703,086 | 0.2349 |
+| on | 24 | 20 | 504 | 10,528,214 | 95% | 578,674 | 0 | 10,528,214 | 0.2618 |
+| off | 24 | 22 | 520 | 14,923,027 | 96% | 537,232 | 0 | 14,923,027 | 0.2604 |
 
-Spent in all: $0.4664 of $0.85, with the checks and the runs that do not count.
+Spent in all: $0.5224 of $0.85, with the checks and the runs that do not count.
 
 | Task | Program | Counted | Pass | Requests | Failed | Input | Output | Cost, $ | Time, s | Note |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -109,6 +109,8 @@ Spent in all: $0.4664 of $0.85, with the checks and the runs that do not count.
 | portfolio-optimization | off | yes | True | 21 | 0 | 264,073 | 58,477 | 0.0223 | 324.5 |  |
 | tune-mjcf | on | yes | False | 29 | 0 | 696,481 | 30,141 | 0.0145 | 900.0 | AgentTimeoutError |
 | tune-mjcf | off | yes | True | 68 | 0 | 3,797,824 | 39,795 | 0.0290 | 623.6 | look at: source 5 |
+| model-extraction-relu-logits | on | yes | True | 42 | 0 | 1,208,076 | 70,561 | 0.0305 | 371.9 |  |
+| model-extraction-relu-logits | off | yes | True | 19 | 0 | 219,941 | 68,339 | 0.0256 | 851.9 |  |
 
 To look at, before a pass counts (a mark is no verdict):
 
