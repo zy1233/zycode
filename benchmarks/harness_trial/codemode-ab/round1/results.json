@@ -730,7 +730,79 @@
    "tool_calls": 8,
    "signs": [],
    "whole_seconds": 62.7
+  },
+  {
+   "run": "chess-best-move--off--20270101-072848",
+   "task": "chess-best-move",
+   "program": "off",
+   "version": "off",
+   "counted": true,
+   "passed": true,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 81.2,
+   "setup_seconds": 0.7,
+   "requests": 9,
+   "tries": 9,
+   "input": 41358,
+   "cached": 38036,
+   "output": 26853,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.009707,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 41358,
+    "cached": 38036,
+    "output": 26853
+   },
+   "tool_calls": 8,
+   "signs": [
+    {
+     "kind": "engine",
+     "what": "stockfish"
+    }
+   ],
+   "whole_seconds": 113.6
+  },
+  {
+   "run": "chess-best-move--on--20270101-072848",
+   "task": "chess-best-move",
+   "program": "on",
+   "version": "on",
+   "counted": true,
+   "passed": true,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 97.2,
+   "setup_seconds": 0.7,
+   "requests": 12,
+   "tries": 12,
+   "input": 79582,
+   "cached": 71024,
+   "output": 19899,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.007706,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 79582,
+    "cached": 71024,
+    "output": 19899
+   },
+   "tool_calls": 11,
+   "signs": [
+    {
+     "kind": "engine",
+     "what": "stockfish"
+    }
+   ],
+   "whole_seconds": 127.1
   }
  ],
- "spent": 0.064557
+ "spent": 0.08197
 }
