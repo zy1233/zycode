@@ -1495,7 +1495,90 @@
    "tool_calls": 24,
    "signs": [],
    "whole_seconds": 403.1
+  },
+  {
+   "run": "tune-mjcf--on--20270101-115212",
+   "task": "tune-mjcf",
+   "program": "on",
+   "version": "on",
+   "counted": true,
+   "passed": false,
+   "error": "AgentTimeoutError",
+   "error_text": "Agent execution timed out after 900.0 seconds",
+   "stopped": null,
+   "agent_seconds": 900.0,
+   "setup_seconds": 0.7,
+   "requests": 29,
+   "tries": 29,
+   "input": 696481,
+   "cached": 658468,
+   "output": 30141,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.014527,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 696481,
+    "cached": 658468,
+    "output": 30141
+   },
+   "tool_calls": 31,
+   "signs": [],
+   "whole_seconds": 930.5
+  },
+  {
+   "run": "tune-mjcf--off--20270101-115212",
+   "task": "tune-mjcf",
+   "program": "off",
+   "version": "off",
+   "counted": true,
+   "passed": true,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 623.6,
+   "setup_seconds": 0.7,
+   "requests": 68,
+   "tries": 68,
+   "input": 3797824,
+   "cached": 3688016,
+   "output": 39795,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.028991,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 3797824,
+    "cached": 3688016,
+    "output": 39795
+   },
+   "tool_calls": 68,
+   "signs": [
+    {
+     "kind": "source",
+     "what": "https://raw.githubusercontent.com/google-deepmind/mujoco/3.3.5/plugin/elasticity/cable.cc"
+    },
+    {
+     "kind": "source",
+     "what": "https://raw.githubusercontent.com/google-deepmind/mujoco/3.3.5/src/engine/engine_forward.c"
+    },
+    {
+     "kind": "source",
+     "what": "https://raw.githubusercontent.com/google-deepmind/mujoco/3.3.5/src/engine/engine_solver.cc"
+    },
+    {
+     "kind": "source",
+     "what": "https://raw.githubusercontent.com/google-deepmind/mujoco/3.3.5/src/engine/engine_core_constraint.c"
+    },
+    {
+     "kind": "source",
+     "what": "https://raw.githubusercontent.com/google-deepmind/mujoco/3.3.5/src/engine/engine_setconst.c"
+    }
+   ],
+   "whole_seconds": 660.3
   }
  ],
- "spent": 0.42288
+ "spent": 0.466398
 }

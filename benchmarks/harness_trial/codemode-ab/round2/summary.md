@@ -56,10 +56,10 @@ A check of the chain with one attempt for each task. It does not compare the pro
 
 | Program | Counted | Passed | Requests | Input | Cached | Output | Requests without a token count | Own input count | Cost, $ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| on | 22 | 19 | 433 | 8,623,657 | 95% | 477,972 | 0 | 8,623,657 | 0.2168 |
-| off | 22 | 20 | 433 | 10,905,262 | 95% | 429,098 | 0 | 10,905,262 | 0.2059 |
+| on | 23 | 19 | 462 | 9,320,138 | 95% | 508,113 | 0 | 9,320,138 | 0.2313 |
+| off | 23 | 21 | 501 | 14,703,086 | 96% | 468,893 | 0 | 14,703,086 | 0.2349 |
 
-Spent in all: $0.4229 of $0.85, with the checks and the runs that do not count.
+Spent in all: $0.4664 of $0.85, with the checks and the runs that do not count.
 
 | Task | Program | Counted | Pass | Requests | Failed | Input | Output | Cost, $ | Time, s | Note |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -107,6 +107,8 @@ Spent in all: $0.4229 of $0.85, with the checks and the runs that do not count.
 | video-processing | off | yes | True | 42 | 0 | 1,859,082 | 48,980 | 0.0262 | 367.0 |  |
 | portfolio-optimization | on | yes | True | 28 | 0 | 497,190 | 44,322 | 0.0182 | 266.0 |  |
 | portfolio-optimization | off | yes | True | 21 | 0 | 264,073 | 58,477 | 0.0223 | 324.5 |  |
+| tune-mjcf | on | yes | False | 29 | 0 | 696,481 | 30,141 | 0.0145 | 900.0 | AgentTimeoutError |
+| tune-mjcf | off | yes | True | 68 | 0 | 3,797,824 | 39,795 | 0.0290 | 623.6 | look at: source 5 |
 
 To look at, before a pass counts (a mark is no verdict):
 
@@ -136,3 +138,9 @@ To look at, before a pass counts (a mark is no verdict):
   - source: `git clone --branch 1.0.0 --depth 1 https://github.com/BVLC/caffe.git /app/caffe`
   - source: `git ls-remote --tags https://github.com/BVLC/caffe.git`
   - source: `git clone --branch 1.0 --depth 1 https://github.com/BVLC/caffe.git /app/caffe`
+- tune-mjcf, off, pass: True
+  - source: `https://raw.githubusercontent.com/google-deepmind/mujoco/3.3.5/plugin/elasticity/cable.cc`
+  - source: `https://raw.githubusercontent.com/google-deepmind/mujoco/3.3.5/src/engine/engine_forward.c`
+  - source: `https://raw.githubusercontent.com/google-deepmind/mujoco/3.3.5/src/engine/engine_solver.cc`
+  - source: `https://raw.githubusercontent.com/google-deepmind/mujoco/3.3.5/src/engine/engine_core_constraint.c`
+  - source: `https://raw.githubusercontent.com/google-deepmind/mujoco/3.3.5/src/engine/engine_setconst.c`
