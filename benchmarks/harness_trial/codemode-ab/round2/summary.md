@@ -56,10 +56,10 @@ A check of the chain with one attempt for each task. It does not compare the pro
 
 | Program | Counted | Passed | Requests | Input | Cached | Output | Requests without a token count | Own input count | Cost, $ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| on | 11 | 11 | 128 | 1,302,164 | 91% | 69,983 | 0 | 1,302,164 | 0.0349 |
-| off | 11 | 11 | 107 | 806,503 | 90% | 55,373 | 0 | 806,503 | 0.0264 |
+| on | 12 | 12 | 139 | 1,379,249 | 91% | 91,389 | 0 | 1,379,249 | 0.0432 |
+| off | 12 | 12 | 120 | 904,358 | 90% | 95,457 | 0 | 904,358 | 0.0412 |
 
-Spent in all: $0.0615 of $0.85, with the checks and the runs that do not count.
+Spent in all: $0.0845 of $0.85, with the checks and the runs that do not count.
 
 | Task | Program | Counted | Pass | Requests | Failed | Input | Output | Cost, $ | Time, s | Note |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -85,9 +85,15 @@ Spent in all: $0.0615 of $0.85, with the checks and the runs that do not count.
 | kv-store-grpc | off | yes | True | 11 | 0 | 60,318 | 4,691 | 0.0021 | 31.7 |  |
 | sqlite-db-truncate | on | yes | True | 8 | 0 | 57,452 | 10,475 | 0.0044 | 32.9 |  |
 | sqlite-db-truncate | off | yes | True | 8 | 0 | 55,436 | 9,856 | 0.0041 | 31.2 |  |
+| chess-best-move | on | yes | True | 11 | 0 | 77,085 | 21,406 | 0.0082 | 112.8 | look at: engine 1 |
+| chess-best-move | off | yes | True | 13 | 0 | 97,855 | 40,084 | 0.0148 | 126.6 | look at: engine 1 |
 
 To look at, before a pass counts (a mark is no verdict):
 
 - fix-code-vulnerability, on, pass: True
   - web: `https://cwe.mitre.org/data/definitions/93.html`
   - web: `https://cwe.mitre.org/data/definitions/113.html`
+- chess-best-move, on, pass: True
+  - engine: `stockfish`
+- chess-best-move, off, pass: True
+  - engine: `stockfish`
