@@ -38,7 +38,7 @@ AgentMessage[] → transform_context() → convert_to_llm() → LangChain BaseMe
 | `packages/pi-mcp/` | Optional MCP client extension (core, harness and CLI have none) | — |
 | `packages/pi-chat-gateway/` | Use the agent from Feishu, Slack or WeCom (alpha) | — |
 | `packaging/agent/` | One-folder agent programs and their smoke test | — |
-| `crates/zycode-{core,llm,tools,harness,acp,safety,mcp,web}` | `pi-rust`: the Rust port of the agent (plan `docs/specs/2026-12-03-pi-rust-v1-plan.md`) | `pi-python` |
+| `crates/zycode-{core,llm,tools,harness,acp,safety,mcp,web,codemode}` | `pi-rust`: the Rust port of the agent (plan `docs/specs/2026-12-03-pi-rust-v1-plan.md`) | `pi-python` |
 | `relay/` | Relay for paired devices: a Cloudflare Worker (TypeScript) that passes encrypted bytes on; its other side is `crates/zycode-remote/src/relay/` | — |
 | `apps/zycode-mobile/` | Android app for a trial (NSH: TSX and `ext/zycode-mobile-nshm`); its logic and tests are `crates/zycode-client/src/phone/` | — |
 | `tui/` | Rust TUI `zypi` | — |

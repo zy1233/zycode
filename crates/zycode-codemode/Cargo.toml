@@ -1,0 +1,43 @@
+[package]
+name = "zycode-pi-codemode"
+description = "Code mode of pi-rust: runs a JavaScript program of the model that calls the session's tools"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[lib]
+name = "zycode_codemode"
+
+[dependencies]
+async-trait.workspace = true
+futures.workspace = true
+# QuickJS-NG (D4 of the roadmap, 2026-12-09). Never turn on `rust-alloc` or `allocator`: with them
+# the memory limit of a script does nothing.
+rquickjs = { version = "0.15", default-features = false, features = ["std"] }
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tokio-util = { workspace = true, features = ["codec"] }
+zycode-core.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = ["Win32_Security", "Win32_System_JobObjects"] }
+
+[dev-dependencies]
+proptest.workspace = true
+tokio = { workspace = true, features = ["full", "test-util"] }
+
+# The worker of the tests. In `pi-rust` and `zypi` the program itself is the worker.
+[[bin]]
+name = "zycode-codemode-test-worker"
+path = "src/bin/test_worker.rs"
+test = false
+doc = false
+
+[lints]
+workspace = true
