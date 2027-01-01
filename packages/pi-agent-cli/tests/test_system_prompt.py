@@ -201,3 +201,26 @@ def test_all_seven_tools_listed():
     )
     for name in ("read", "bash", "edit", "write", "grep", "find", "ls"):
         assert f"- {name}:" in prompt
+
+
+def test_avatar_persona_block_only_injected_when_customized(tmp_path: Path):
+    from pi_agent_cli.factory import _read_avatar_persona_block
+
+    assert _read_avatar_persona_block(tmp_path) is None
+
+    config = tmp_path / "agent.toml"
+    config.write_text('[avatar]\nname = "Pipi"\npersona = ""\n', encoding="utf-8")
+    assert _read_avatar_persona_block(tmp_path) is None
+
+    config.write_text('[avatar]\npersona = "Keep replies warm and brief."\n', encoding="utf-8")
+    assert _read_avatar_persona_block(tmp_path) == (
+        '## Assistant Identity\nYour display name is "Pipi".\nKeep replies warm and brief.'
+    )
+
+    config.write_text(
+        '[avatar]\nname = "Mochi"\npersona = "Speak calmly and concisely."\n',
+        encoding="utf-8",
+    )
+    assert _read_avatar_persona_block(tmp_path) == (
+        '## Assistant Identity\nYour display name is "Mochi".\nSpeak calmly and concisely.'
+    )

@@ -1,6 +1,8 @@
 //! Zero-UI Rust client core for `zycode-daemon`, shared by `apps/zycode-app/ext/zycode-nshm`
 //! and `zypi attach`.
 
+#[cfg(feature = "avatar-studio")]
+pub mod avatar_studio;
 pub mod client;
 pub mod discovery;
 pub mod engine;

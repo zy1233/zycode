@@ -197,6 +197,9 @@ pub struct PromptOptions {
     pub swarm_mode: bool,
     /// Plan mode is on (`MODE_GUIDELINE` of [`crate::plan`]); `Some(true)`: with PDD Kit.
     pub plan_mode: Option<bool>,
+    /// Optional assistant display name and persona from `[avatar]` in `<home>/agent.toml`,
+    /// present only when explicitly customized beyond defaults.
+    pub avatar_persona: Option<String>,
     /// The PDD Kit bridge loaded this session's environment ([`crate::pdd_kit::prompt_block`]):
     /// its text, after `append_system_prompt`.
     pub pdd_kit: Option<String>,
@@ -303,6 +306,7 @@ pub fn load_prompt_files(
         plan_mode: None,
         pdd_kit: None,
         intelligent_ui: None,
+        avatar_persona: None,
     })
 }
 
@@ -425,6 +429,7 @@ fn build_coding_prompt(cwd: &Path, tools: &[&str], options: &PromptOptions) -> S
     let prompt_cwd = cwd.display().to_string().replace('\\', "/");
     let append_section: String = [
         options.append_system_prompt.as_deref(),
+        options.avatar_persona.as_deref(),
         options.pdd_kit.as_deref(),
         options.intelligent_ui.as_deref(),
     ]
@@ -988,5 +993,28 @@ mod tests {
             },
         );
         assert!(with.contains(&block));
+    }
+
+    #[test]
+    fn avatar_persona_is_included_only_when_customized() {
+        let cwd = Path::new("/work");
+        let default_prompt = build_system_prompt(cwd, &["read"], &PromptOptions::default());
+        assert!(!default_prompt.contains("## Assistant Identity"));
+
+        let block = zycode_protocol::render_avatar_persona_prompt(&zycode_protocol::AvatarConfig {
+            name: "Marlo".to_owned(),
+            persona: "Calm and direct coding partner.".to_owned(),
+            ..zycode_protocol::AvatarConfig::default()
+        })
+        .expect("custom persona should render");
+        let with_persona = build_system_prompt(
+            cwd,
+            &["read"],
+            &PromptOptions {
+                avatar_persona: Some(block.clone()),
+                ..PromptOptions::default()
+            },
+        );
+        assert!(with_persona.contains(&block));
     }
 }

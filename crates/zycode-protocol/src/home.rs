@@ -522,6 +522,8 @@ pub struct AgentConfigDocument {
     pub skills: SkillsConfigSummary,
     #[serde(default)]
     pub computer_use: ComputerUseConfigSummary,
+    #[serde(default)]
+    pub avatar: crate::avatar::AvatarConfig,
 }
 
 /// Request payload for `zycode/config/update` (home `agent.toml`, never secrets).
@@ -542,6 +544,8 @@ pub struct AgentConfigUpdateRequest {
     pub models: Option<Vec<ModelEntryConfig>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub skills: Option<SkillsConfigSummary>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub avatar: Option<crate::avatar::AvatarConfig>,
 }
 
 /// Non-secret overview parsed from `<home>/agent.toml` and `<home>/local.env`.
@@ -600,7 +604,7 @@ const SESSION_LOCK_POLL_MS: u64 = 25;
 #[cfg(windows)]
 const WINDOWS_SESSION_LOCK_OFFSET: u32 = 1 << 30;
 
-fn set_owner_only_dir(path: &Path) -> std::io::Result<()> {
+pub(crate) fn set_owner_only_dir(path: &Path) -> std::io::Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -618,7 +622,7 @@ pub fn write_private_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     atomic_write_file(path, bytes, true)
 }
 
-fn atomic_write_file(path: &Path, bytes: &[u8], private: bool) -> std::io::Result<()> {
+pub(crate) fn atomic_write_file(path: &Path, bytes: &[u8], private: bool) -> std::io::Result<()> {
     use std::io::Write;
     let target = if path
         .symlink_metadata()
@@ -1325,7 +1329,7 @@ fn parse_computer_use_summary(value: Option<&toml::Value>) -> ComputerUseConfigS
     summary
 }
 
-fn is_valid_env_name(name: &str) -> bool {
+pub(crate) fn is_valid_env_name(name: &str) -> bool {
     let mut chars = name.chars();
     let Some(first) = chars.next() else {
         return false;
@@ -1336,7 +1340,7 @@ fn is_valid_env_name(name: &str) -> bool {
     chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
-fn has_control_or_newline(val: &str) -> bool {
+pub(crate) fn has_control_or_newline(val: &str) -> bool {
     val.chars().any(|c| c.is_control())
 }
 
@@ -2379,6 +2383,7 @@ pub fn inspect_agent_config_document(home_dir: &Path) -> AgentConfigDocument {
 
     doc.skills = parse_skills_summary(table.get("skills").and_then(toml::Value::as_table));
     doc.computer_use = parse_computer_use_summary(table.get("computer_use"));
+    doc.avatar = crate::avatar::parse_avatar_config(table.get("avatar"));
     doc
 }
 
@@ -2537,6 +2542,9 @@ pub fn save_agent_config_update(
             }
         }
     }
+    if let Some(ref avatar) = req.avatar {
+        crate::avatar::validate_avatar_config(avatar)?;
+    }
 
     std::fs::create_dir_all(home_dir).map_err(|e| format!("create home dir: {e}"))?;
     let _ = set_owner_only_dir(home_dir);
@@ -2671,6 +2679,10 @@ pub fn save_agent_config_update(
                 );
             }
         }
+    }
+
+    if let Some(ref avatar) = req.avatar {
+        crate::avatar::write_avatar_config_into_doc(&mut doc, avatar);
     }
 
     let final_toml = doc.to_string();
@@ -2821,6 +2833,15 @@ pub fn collect_referenced_secret_envs(home_dir: &Path) -> Vec<String> {
         } else if let Some(def) = default_api_key_env_for_provider(m.provider.as_deref()) {
             names.insert(def.to_owned());
         }
+    }
+    if let Some(ref env_name) = doc.avatar.image_api_key_env {
+        if !env_name.trim().is_empty() {
+            names.insert(env_name.trim().to_owned());
+        }
+    } else if let Some(def) =
+        crate::avatar::default_image_api_key_env(doc.avatar.image_provider.as_deref())
+    {
+        names.insert(def.to_owned());
     }
     for srv in load_user_mcp_servers(home_dir) {
         for v in srv.env.values() {
@@ -3535,6 +3556,7 @@ mod migration_and_setup_tests {
                     paths: vec!["~/.zycode/skills".to_owned(), ".pi/skills".to_owned()],
                     disabled: vec!["legacy-skill".to_owned()],
                 }),
+                avatar: None,
             },
         )
         .expect("save full config update");

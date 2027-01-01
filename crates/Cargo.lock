@@ -3778,6 +3778,7 @@ dependencies = [
  "futures-util",
  "libc",
  "proptest",
+ "reqwest",
  "serde",
  "serde_json",
  "socket2",

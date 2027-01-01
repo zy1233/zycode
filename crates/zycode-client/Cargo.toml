@@ -8,10 +8,15 @@ repository.workspace = true
 # Not on crates.io: only the crates that `pi-rust` needs are published.
 publish = false
 
+[features]
+default = ["avatar-studio"]
+avatar-studio = ["dep:reqwest"]
+
 [dependencies]
 zycode-protocol.workspace = true
 zycode-remote.workspace = true
 base64 = "0.22"
+reqwest = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
 socket2.workspace = true
