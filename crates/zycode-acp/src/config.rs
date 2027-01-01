@@ -169,7 +169,7 @@ pub struct AgentConfig {
     pub advisor: AdvisorConfig,
     /// `[swarm]`: the `swarm` tool (multi-agent M4, version 1). Off by default.
     pub swarm: SwarmConfig,
-    /// `[codemode]`: the `codemode` tool ([`crate::codemode`]). On by default.
+    /// `[codemode]`: the `codemode` tool ([`crate::codemode`]). Off by default in `pi-rust`.
     pub codemode: crate::codemode::Settings,
     /// `[task]`: `enabled = false` removes the `task` tool (for the single-agent row of the
     /// swarm comparison).
@@ -674,8 +674,8 @@ fn read_swarm(value: Option<&Toml>, notes: &mut Vec<String>) -> SwarmConfig {
     config
 }
 
-/// `[codemode]` (`_codemode_config`): the table of `pi-python`, with another default for
-/// `require_approval`. `defer_mcp` is a key of `pi-python` only, so it is known and unused.
+/// `[codemode]` (`_codemode_config`): the table of `pi-python`, with other defaults for `enabled`
+/// and `require_approval`. `defer_mcp` is a key of `pi-python` only, so it is known and unused.
 fn read_codemode(value: Option<&Toml>, notes: &mut Vec<String>) -> crate::codemode::Settings {
     use crate::codemode::{Mode, Settings};
     let defaults = Settings::default();
@@ -711,7 +711,7 @@ fn read_codemode(value: Option<&Toml>, notes: &mut Vec<String>) -> crate::codemo
             default
         }
     };
-    let enabled = flag("enabled", defaults.mode != Mode::Off);
+    let enabled = flag("enabled", false);
     let require_approval = flag("require_approval", defaults.require_approval);
     let on = match table.get("mode").map(|mode| {
         mode.as_str()
@@ -1889,17 +1889,15 @@ tokenizer = "llama"
     }
 
     #[test]
-    fn codemode_is_on_by_default_and_reads_the_table_of_pi_python() {
+    fn codemode_is_off_by_default_and_reads_the_table_of_pi_python() {
         use crate::codemode::{Mode, Settings};
         assert_eq!(config_of("").codemode, Settings::default());
-        assert_eq!(Settings::default().mode, Mode::Hybrid);
-        assert_eq!(config_of("[codemode]\n").codemode, Settings::default());
-        // Off is off, also with a mode.
-        let off = config_of("[codemode]\nenabled = false\nmode = \"only\"\ndefer_mcp = false\n");
+        // A table that turns nothing on leaves it off, also with a mode.
+        let off = config_of("[codemode]\nmode = \"only\"\ndefer_mcp = false\n");
         assert_eq!(off.codemode.mode, Mode::Off);
         assert!(off.notes.is_empty(), "{:?}", off.notes);
         let set = config_of(
-            "[codemode]\nmode = \"only\"\nrequire_approval = true\ntimeout_seconds = 30\nmax_tool_calls = 500\nmax_output_kb = 4\n",
+            "[codemode]\nenabled = true\nmode = \"only\"\nrequire_approval = true\ntimeout_seconds = 30\nmax_tool_calls = 500\nmax_output_kb = 4\n",
         );
         assert_eq!(
             set.codemode,

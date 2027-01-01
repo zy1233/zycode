@@ -793,7 +793,7 @@ async fn a_script_of_codemode_calls_mcp_tools() {
         json!([mock_server(&[])]),
         "ask",
         json!({"outcome": "selected", "optionId": "allow-once"}),
-        |_| String::new(),
+        |_| "[codemode]\nenabled = true\n".into(),
     )
     .await;
 

@@ -89,7 +89,7 @@ The bundle has `zypi`, `pi-rust` and `zycode-agent`. `zypi -p` and `zypi --setup
 
 When you quit `zypi` (`/exit`, Ctrl+Q, closing the terminal, SIGTERM or SIGHUP), it stops a `bash` command that the agent is running. **Known limit:** if `zypi` is killed by force (`kill -9`, or the system kills it when memory is low) while `pi-rust` runs inside it and a `bash` command is running, on Linux and macOS that command continues until it ends. Stop it yourself if necessary (for example with `ps` and `kill`). On Windows the command stops with `zypi`. With `ZYCODE_AGENT_TRANSPORT=acp` the agent process stops the command.
 
-After 1.12.0, `pi-rust` has code mode, on by default. The model can write one JavaScript script that calls its tools; the tool call shows the calls of the script and the files that it changed. Each call gets the same permission check as a direct call. It is not a sandbox. `/codemode off` turns it off for a session. `enabled = false` in `[codemode]` of `~/.zycode/agent.toml` turns it off for all sessions.
+After 1.12.0, `pi-rust` has code mode, off by default. Type `/codemode on`, and the model can write one JavaScript script that calls its tools; the tool call shows the calls of the script and the files that it changed. Each call gets the same permission check as a direct call. It is not a sandbox.
 
 `pi-rust` has no `workflow`, no Python code mode and no Python extensions. To use them, start `zypi` with `ZYCODE_ENGINE=python`, or write this in `~/.zycode/agent.toml`:
 
