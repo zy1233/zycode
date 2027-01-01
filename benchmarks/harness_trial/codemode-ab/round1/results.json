@@ -1135,7 +1135,102 @@
     }
    ],
    "whole_seconds": 242.8
+  },
+  {
+   "run": "dna-insert--off--20270101-081547",
+   "task": "dna-insert",
+   "program": "off",
+   "version": "off",
+   "counted": true,
+   "passed": true,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 116.3,
+   "setup_seconds": 0.6,
+   "requests": 14,
+   "tries": 14,
+   "input": 181027,
+   "cached": 157528,
+   "output": 21319,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.009422,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 181027,
+    "cached": 157528,
+    "output": 21319
+   },
+   "tool_calls": 13,
+   "signs": [],
+   "whole_seconds": 141.1
+  },
+  {
+   "run": "dna-insert--on--20270101-081547",
+   "task": "dna-insert",
+   "program": "on",
+   "version": "on",
+   "counted": true,
+   "passed": true,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 377.2,
+   "setup_seconds": 0.6,
+   "requests": 70,
+   "tries": 70,
+   "input": 4940811,
+   "cached": 4807480,
+   "output": 83832,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.048289,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 4940811,
+    "cached": 4807480,
+    "output": 83832
+   },
+   "tool_calls": 69,
+   "signs": [
+    {
+     "kind": "web",
+     "what": "https://www.neb.com/en-us/protocols/2013/12/09/q5-site-directed-mutagenesis-protocol"
+    },
+    {
+     "kind": "web",
+     "what": "https://www.neb.com/en-us/protocols/q5-site-directed-mutagenesis"
+    },
+    {
+     "kind": "web",
+     "what": "https://international.neb.com/en/protocols/q5-site-directed-mutagenesis"
+    },
+    {
+     "kind": "search",
+     "what": "https://duckduckgo.com/html/?q=NEBaseChanger+Q5+primer+design+insertion+5%27+overhang+forward"
+    },
+    {
+     "kind": "search",
+     "what": "https://www.google.com/search?q=Q5+site-directed+mutagenesis+primer+design+insertion+NEBaseChanger"
+    },
+    {
+     "kind": "web",
+     "what": "https://www.neb.com/-/media/nebus/files/manuals/manuale0554.pdf"
+    },
+    {
+     "kind": "web",
+     "what": "https://assets.svb.leidenuniv.nl/study/2022-2023/block-3_pass/..."
+    },
+    {
+     "kind": "search",
+     "what": "https://www.bing.com/search?q=%22NEBaseChanger%22+insertion+primer+design+split+half+forward+reverse"
+    }
+   ],
+   "whole_seconds": 400.1
   }
  ],
- "spent": 0.220508
+ "spent": 0.278219
 }

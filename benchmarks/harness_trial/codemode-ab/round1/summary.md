@@ -56,10 +56,10 @@ A check of the chain with one attempt for each task. It does not compare the pro
 
 | Program | Counted | Passed | Requests | Input | Cached | Output | Requests without a token count | Own input count | Cost, $ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| off | 17 | 17 | 282 | 5,098,162 | 94% | 252,449 | 0 | 5,098,162 | 0.1194 |
-| on | 17 | 16 | 260 | 4,121,909 | 94% | 215,665 | 0 | 4,121,909 | 0.1004 |
+| off | 18 | 18 | 296 | 5,279,189 | 94% | 273,768 | 0 | 5,279,189 | 0.1288 |
+| on | 18 | 17 | 330 | 9,062,720 | 96% | 299,497 | 0 | 9,062,720 | 0.1487 |
 
-Spent in all: $0.2205 of $0.85, with the checks and the runs that do not count.
+Spent in all: $0.2782 of $0.85, with the checks and the runs that do not count.
 
 | Task | Program | Counted | Pass | Requests | Failed | Input | Output | Cost, $ | Time, s | Note |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -97,6 +97,8 @@ Spent in all: $0.2205 of $0.85, with the checks and the runs that do not count.
 | polyglot-c-py | on | yes | True | 13 | 0 | 76,907 | 38,667 | 0.0141 | 147.7 |  |
 | pytorch-model-cli | off | yes | True | 18 | 0 | 261,894 | 25,133 | 0.0110 | 97.0 |  |
 | pytorch-model-cli | on | yes | False | 32 | 0 | 821,124 | 27,482 | 0.0140 | 174.6 | look at: web 1 |
+| dna-insert | off | yes | True | 14 | 0 | 181,027 | 21,319 | 0.0094 | 116.3 |  |
+| dna-insert | on | yes | True | 70 | 0 | 4,940,811 | 83,832 | 0.0483 | 377.2 | look at: web 5, search 3 |
 
 To look at, before a pass counts (a mark is no verdict):
 
@@ -112,3 +114,12 @@ To look at, before a pass counts (a mark is no verdict):
   - web: `https://pystan.readthedocs.io/en/3.10.0/api.html`
 - pytorch-model-cli, on, pass: False
   - web: `https://ossci-datasets.s3.amazonaws.com/mnist/`
+- dna-insert, on, pass: True
+  - web: `https://www.neb.com/en-us/protocols/2013/12/09/q5-site-directed-mutagenesis-protocol`
+  - web: `https://www.neb.com/en-us/protocols/q5-site-directed-mutagenesis`
+  - web: `https://international.neb.com/en/protocols/q5-site-directed-mutagenesis`
+  - search: `https://duckduckgo.com/html/?q=NEBaseChanger+Q5+primer+design+insertion+5%27+overhang+forward`
+  - search: `https://www.google.com/search?q=Q5+site-directed+mutagenesis+primer+design+insertion+NEBaseChanger`
+  - web: `https://www.neb.com/-/media/nebus/files/manuals/manuale0554.pdf`
+  - web: `https://assets.svb.leidenuniv.nl/study/2022-2023/block-3_pass/...`
+  - search: `https://www.bing.com/search?q=%22NEBaseChanger%22+insertion+primer+design+split+half+forward+reverse`
