@@ -56,10 +56,10 @@ A check of the chain with one attempt for each task. It does not compare the pro
 
 | Program | Counted | Passed | Requests | Input | Cached | Output | Requests without a token count | Own input count | Cost, $ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| on | 7 | 7 | 70 | 502,317 | 89% | 31,103 | 0 | 502,317 | 0.0156 |
-| off | 7 | 7 | 59 | 387,108 | 89% | 27,389 | 0 | 387,108 | 0.0133 |
+| on | 8 | 8 | 78 | 563,359 | 89% | 37,752 | 0 | 563,359 | 0.0185 |
+| off | 8 | 8 | 66 | 438,014 | 89% | 33,045 | 0 | 438,014 | 0.0158 |
 
-Spent in all: $0.0290 of $0.85, with the checks and the runs that do not count.
+Spent in all: $0.0346 of $0.85, with the checks and the runs that do not count.
 
 | Task | Program | Counted | Pass | Requests | Failed | Input | Output | Cost, $ | Time, s | Note |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -77,3 +77,5 @@ Spent in all: $0.0290 of $0.85, with the checks and the runs that do not count.
 | constraints-scheduling | off | yes | True | 5 | 0 | 31,462 | 4,598 | 0.0020 | 14.3 |  |
 | pypi-server | on | yes | True | 14 | 0 | 110,841 | 5,987 | 0.0030 | 39.9 |  |
 | pypi-server | off | yes | True | 19 | 0 | 152,760 | 9,507 | 0.0044 | 51.3 |  |
+| nginx-request-logging | on | yes | True | 8 | 0 | 61,042 | 6,649 | 0.0030 | 28.7 |  |
+| nginx-request-logging | off | yes | True | 7 | 0 | 50,906 | 5,656 | 0.0026 | 23.1 |  |
