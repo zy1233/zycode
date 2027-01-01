@@ -296,7 +296,69 @@
    "tool_calls": 5,
    "signs": [],
    "whole_seconds": 34.6
+  },
+  {
+   "run": "hf-model-inference--on--20270101-095411",
+   "task": "hf-model-inference",
+   "program": "on",
+   "version": "on",
+   "counted": true,
+   "passed": true,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 36.1,
+   "setup_seconds": 0.7,
+   "requests": 12,
+   "tries": 12,
+   "input": 80592,
+   "cached": 72560,
+   "output": 4327,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.002222,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 80592,
+    "cached": 72560,
+    "output": 4327
+   },
+   "tool_calls": 12,
+   "signs": [],
+   "whole_seconds": 60.1
+  },
+  {
+   "run": "hf-model-inference--off--20270101-095411",
+   "task": "hf-model-inference",
+   "program": "off",
+   "version": "off",
+   "counted": true,
+   "passed": true,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 22.6,
+   "setup_seconds": 0.7,
+   "requests": 7,
+   "tries": 7,
+   "input": 34192,
+   "cached": 29996,
+   "output": 2909,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.001372,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 34192,
+    "cached": 29996,
+    "output": 2909
+   },
+   "tool_calls": 7,
+   "signs": [],
+   "whole_seconds": 49.2
   }
  ],
- "spent": 0.012929
+ "spent": 0.016523
 }

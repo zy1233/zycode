@@ -56,10 +56,10 @@ A check of the chain with one attempt for each task. It does not compare the pro
 
 | Program | Counted | Passed | Requests | Input | Cached | Output | Requests without a token count | Own input count | Cost, $ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| on | 4 | 4 | 39 | 277,791 | 89% | 13,241 | 0 | 277,791 | 0.0073 |
-| off | 4 | 4 | 28 | 168,694 | 87% | 10,375 | 0 | 168,694 | 0.0055 |
+| on | 5 | 5 | 51 | 358,383 | 89% | 17,568 | 0 | 358,383 | 0.0095 |
+| off | 5 | 5 | 35 | 202,886 | 87% | 13,284 | 0 | 202,886 | 0.0068 |
 
-Spent in all: $0.0129 of $0.85, with the checks and the runs that do not count.
+Spent in all: $0.0165 of $0.85, with the checks and the runs that do not count.
 
 | Task | Program | Counted | Pass | Requests | Failed | Input | Output | Cost, $ | Time, s | Note |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -71,3 +71,5 @@ Spent in all: $0.0129 of $0.85, with the checks and the runs that do not count.
 | prove-plus-comm | off | yes | True | 10 | 0 | 40,824 | 3,298 | 0.0014 | 16.7 |  |
 | log-summary-date-ranges | on | yes | True | 9 | 0 | 71,584 | 3,033 | 0.0018 | 14.2 |  |
 | log-summary-date-ranges | off | yes | True | 6 | 0 | 52,868 | 3,160 | 0.0019 | 12.0 |  |
+| hf-model-inference | on | yes | True | 12 | 0 | 80,592 | 4,327 | 0.0022 | 36.1 |  |
+| hf-model-inference | off | yes | True | 7 | 0 | 34,192 | 2,909 | 0.0014 | 22.6 |  |
