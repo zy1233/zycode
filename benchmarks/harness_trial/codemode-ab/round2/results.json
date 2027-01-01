@@ -420,7 +420,69 @@
    "tool_calls": 6,
    "signs": [],
    "whole_seconds": 47.2
+  },
+  {
+   "run": "pypi-server--on--20270101-095607",
+   "task": "pypi-server",
+   "program": "on",
+   "version": "on",
+   "counted": true,
+   "passed": true,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 39.9,
+   "setup_seconds": 0.7,
+   "requests": 14,
+   "tries": 14,
+   "input": 110841,
+   "cached": 100568,
+   "output": 5987,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.003016,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 110841,
+    "cached": 100568,
+    "output": 5987
+   },
+   "tool_calls": 15,
+   "signs": [],
+   "whole_seconds": 63.7
+  },
+  {
+   "run": "pypi-server--off--20270101-095607",
+   "task": "pypi-server",
+   "program": "off",
+   "version": "off",
+   "counted": true,
+   "passed": true,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 51.3,
+   "setup_seconds": 0.7,
+   "requests": 19,
+   "tries": 19,
+   "input": 152760,
+   "cached": 141212,
+   "output": 9507,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.004418,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 152760,
+    "cached": 141212,
+    "output": 9507
+   },
+   "tool_calls": 21,
+   "signs": [],
+   "whole_seconds": 75.7
   }
  ],
- "spent": 0.021593
+ "spent": 0.029027
 }
