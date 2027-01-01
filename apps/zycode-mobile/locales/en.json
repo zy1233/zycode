@@ -71,9 +71,12 @@
     "a11y": "Companion avatar (%{mood})",
     "mood": {
       "idle": "Ready",
-      "thinking": "Connecting",
+      "offline": "Offline",
+      "connecting": "Connecting",
+      "thinking": "Thinking",
       "working": "Working",
       "waitingApproval": "Waiting on you",
+      "done": "All done",
       "error": "Hit a snag"
     }
   }

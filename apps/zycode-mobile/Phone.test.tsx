@@ -3,7 +3,7 @@
 import { describe, expect, open, test } from "nsh/test";
 import { summary } from "./src/frames";
 import type { HarnessParams } from "./src/Harness";
-import { deriveMobileMood } from "./src/MobileAvatar";
+import { mobileDotClass, mobileMoodText, mobileRingClass } from "./src/MobileAvatar";
 import type { Approval, Listed, Row } from "./src/types";
 
 const LINK = "zycode://pair?v=1&computer=desk";
@@ -361,6 +361,7 @@ describe("the test of a long answer", () => {
             permission_mode: "",
             error: null,
             approvals: [],
+            companion: { mood: "idle", activity: "idle" },
           },
         },
       ],
@@ -384,27 +385,25 @@ describe("the test of a long answer", () => {
 });
 
 describe("companion avatar", () => {
-  test("derives mobile mood from approvals, errors, link state, and busy flag", () => {
-    const base = {
-      link: { state: "online" as const },
-      cwd: "",
-      busy: false,
-      model: null,
-      permission_mode: "ask",
-      error: null,
-      approvals: [] as Approval[],
-    };
-    expect(deriveMobileMood(base)).toBe("idle");
-    expect(deriveMobileMood({ ...base, busy: true })).toBe("working");
-    expect(deriveMobileMood({ ...base, link: { state: "connecting" } })).toBe("thinking");
-    expect(deriveMobileMood({ ...base, error: "boom" })).toBe("error");
-    expect(deriveMobileMood({ ...base, busy: true, approvals: [ASKED] })).toBe(
-      "waiting_approval",
-    );
+  test("maps zycode-client CompanionState to consistent offline, idle, and error indicators", () => {
+    const offline = { mood: "idle" as const, activity: "offline" as const };
+    expect(mobileDotClass(offline)).toBe("bg-muted-foreground/50");
+    expect(mobileRingClass(offline)).toBe("border-border/70 bg-muted/40");
+    expect(mobileMoodText(offline)).toBe("Offline");
+
+    const onlineIdle = { mood: "idle" as const, activity: "idle" as const };
+    expect(mobileDotClass(onlineIdle)).toBe("bg-ok");
+    expect(mobileMoodText(onlineIdle)).toBe("Ready");
+
+    const error = { mood: "error" as const, activity: "error" as const };
+    expect(mobileDotClass(error)).toBe("bg-destructive");
+    expect(mobileMoodText(error)).toBe("Hit a snag");
   });
 
   test("renders stateful companion avatar in SessionPage header", async () => {
-    const { app } = await session({ status: { busy: true } });
+    const { app } = await session({
+      status: { busy: true, companion: { mood: "working", activity: "tool", tool_name: "bash" } },
+    });
     await app.waitFor("id:session-avatar");
   });
 });

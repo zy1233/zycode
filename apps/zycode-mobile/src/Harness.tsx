@@ -31,6 +31,7 @@ const ONLINE: Status = {
   permission_mode: "ask",
   error: null,
   approvals: [],
+  companion: { mood: "idle", activity: "idle" },
 };
 
 function Harness() {

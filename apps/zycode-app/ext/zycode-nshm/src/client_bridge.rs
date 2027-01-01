@@ -18,14 +18,9 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use tokio::runtime::Runtime;
 use tokio::sync::oneshot;
-use zycode_client::avatar_studio::{
-    AdoptCandidateRequest, GenerateCandidatesRequest, GenerateMoodPosesRequest,
-    adopt_avatar_candidate, generate_avatar_candidates, generate_avatar_mood_poses,
-    resolve_image_provider,
-};
 use zycode_client::{
-    ClientError, ClientSessionProjection, ConnectOptions, ENGINE_ENV, ZycodeClient, app_engine,
-    discover_or_spawn, session_engine, stop_daemon,
+    ClientError, ClientSessionProjection, CompanionInput, ConnectOptions, ENGINE_ENV, ZycodeClient,
+    app_engine, derive_companion_state, discover_or_spawn, session_engine, stop_daemon,
 };
 use zycode_protocol::{
     AgentConfigUpdateRequest, ApprovalRespondRequest, AttachRequest, AvatarConfig, AvatarMood,
@@ -656,10 +651,18 @@ impl ZycodeEnv {
         Ok(true)
     }
 
-    /// Reads `[avatar]` config, saved custom faces, and resolved BYOK image provider status.
+    /// Reads `[avatar]` config and saved custom faces.
     pub fn avatar_state(home_override: Option<String>) -> Result<String, JsError> {
         let home = resolve_env_home_dir(home_override.as_deref(), false)?;
         Ok(avatar_state_json(&home).to_string())
+    }
+
+    /// Computes canonical companion mood and activity via `zycode_client::derive_companion_state`.
+    pub fn derive_companion_state(input_json: String) -> Result<String, JsError> {
+        let input: CompanionInput = serde_json::from_str(&input_json)
+            .map_err(|e| JsError::Error(format!("invalid companion state input JSON: {e}")))?;
+        let state = derive_companion_state(&input);
+        serde_json::to_string(&state).map_err(|e| JsError::Error(e.to_string()))
     }
 
     /// Persists `[avatar]` config into `<home>/agent.toml` and returns refreshed avatar state JSON.
@@ -763,69 +766,6 @@ impl ZycodeEnv {
             .and_then(|mut paths| paths.drain(..).next())
             .map(|p| p.to_string_lossy().into_owned()))
     }
-
-    /// Generates up to 4 candidate avatar portraits via the configured BYOK image provider.
-    pub async fn generate_avatar_candidates(
-        req_json: String,
-        home_override: Option<String>,
-    ) -> Result<String, JsError> {
-        let home = resolve_env_home_dir(home_override.as_deref(), true)?;
-        let req: GenerateCandidatesRequest = serde_json::from_str(&req_json)
-            .map_err(|e| JsError::Error(format!("invalid generate_avatar_candidates JSON: {e}")))?;
-        let (tx, rx) = oneshot::channel();
-        client_runtime().spawn(async move {
-            let _ = tx.send(generate_avatar_candidates(&home, req).await);
-        });
-        match rx.await {
-            Ok(Ok(batch)) => {
-                serde_json::to_string(&batch).map_err(|e| JsError::Error(e.to_string()))
-            }
-            Ok(Err(err)) => Err(JsError::Error(err)),
-            Err(_) => Err(JsError::Error(
-                "avatar generator worker cancelled".to_owned(),
-            )),
-        }
-    }
-
-    /// Adopts one staged candidate as a persistent avatar face and returns `{ face, state }`.
-    pub fn adopt_avatar_candidate(
-        req_json: String,
-        home_override: Option<String>,
-    ) -> Result<String, JsError> {
-        let home = resolve_env_home_dir(home_override.as_deref(), true)?;
-        let req: AdoptCandidateRequest = serde_json::from_str(&req_json)
-            .map_err(|e| JsError::Error(format!("invalid adopt_avatar_candidate JSON: {e}")))?;
-        let face = adopt_avatar_candidate(&home, req).map_err(JsError::Error)?;
-        Ok(json!({
-            "face": face,
-            "state": avatar_state_json(&home),
-        })
-        .to_string())
-    }
-
-    /// Synthesizes reference-edited mood poses for an existing custom avatar face.
-    pub async fn generate_avatar_mood_poses(
-        req_json: String,
-        home_override: Option<String>,
-    ) -> Result<String, JsError> {
-        let home = resolve_env_home_dir(home_override.as_deref(), true)?;
-        let req: GenerateMoodPosesRequest = serde_json::from_str(&req_json)
-            .map_err(|e| JsError::Error(format!("invalid generate_avatar_mood_poses JSON: {e}")))?;
-        let home_c = home.clone();
-        let (tx, rx) = oneshot::channel();
-        client_runtime().spawn(async move {
-            let _ = tx.send(generate_avatar_mood_poses(&home_c, req).await);
-        });
-        match rx.await {
-            Ok(Ok(result)) => Ok(json!({
-                "result": result,
-                "state": avatar_state_json(&home),
-            })
-            .to_string()),
-            Ok(Err(err)) => Err(JsError::Error(err)),
-            Err(_) => Err(JsError::Error("avatar pose worker cancelled".to_owned())),
-        }
-    }
 }
 
 fn resolve_env_home_dir(home_override: Option<&str>, for_write: bool) -> Result<PathBuf, JsError> {
@@ -845,11 +785,9 @@ fn resolve_env_home_dir(home_override: Option<&str>, for_write: bool) -> Result<
 fn avatar_state_json(home: &Path) -> Value {
     let config = inspect_avatar_config(home);
     let faces = list_avatar_faces(home);
-    let provider = resolve_image_provider(home, None);
     json!({
         "config": config,
         "faces": faces,
-        "provider": provider,
     })
 }
 

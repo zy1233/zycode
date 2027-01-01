@@ -1,21 +1,12 @@
 // Compact stateful companion avatar badge for zycode mobile SessionPage.
-// Mirrors the desktop Paper & Ink Pipi companion mood machine without extra APK bloat.
+// Renders directly from the canonical `status.companion` computed in `zycode-client`
+// so desktop and mobile agree on offline, connecting, busy, approval, done, and error states.
 
 import { Image, View } from "nsh";
 import { t } from "nsh/i18n";
-import type { Status } from "./types";
+import type { AvatarMood, CompanionState, Status } from "./types";
 
-export type MobileAvatarMood = "idle" | "thinking" | "working" | "waiting_approval" | "error";
-
-export function deriveMobileMood(status: Status): MobileAvatarMood {
-  if (status.approvals.length > 0) return "waiting_approval";
-  if (status.error || status.link.state === "offline") return "error";
-  if (status.link.state === "connecting") return "thinking";
-  if (status.busy) return "working";
-  return "idle";
-}
-
-function moodOverlay(mood: MobileAvatarMood): string {
+function moodOverlay(mood: AvatarMood): string {
   switch (mood) {
     case "thinking":
       return (
@@ -37,6 +28,11 @@ function moodOverlay(mood: MobileAvatarMood): string {
         '<line x1="78" y1="13" x2="78" y2="21" stroke="#2D2A26" stroke-width="3" stroke-linecap="round"/>' +
         '<circle cx="78" cy="26" r="1.8" fill="#2D2A26"/>'
       );
+    case "done":
+      return (
+        '<path d="M79 9 L81.8 16.2 L89 19 L81.8 21.8 L79 29 L76.2 21.8 L69 19 L76.2 16.2 Z" fill="#F2C14E" stroke="#2D2A26" stroke-width="1.5" stroke-linejoin="round"/>' +
+        '<circle cx="19" cy="22" r="3" fill="#5CB88A"/>'
+      );
     case "error":
       return (
         '<path d="M76 16 C76 16 83 25 83 29 A7 7 0 0 1 69 29 C69 25 76 16 76 16 Z" fill="#6BA8E5" stroke="#2D2A26" stroke-width="1.8"/>' +
@@ -48,19 +44,27 @@ function moodOverlay(mood: MobileAvatarMood): string {
   }
 }
 
-const svgCache = new Map<MobileAvatarMood, string>();
+const svgCache = new Map<AvatarMood, string>();
 
-export function mobilePipiSvgUri(mood: MobileAvatarMood): string {
+export function mobilePipiSvgUri(mood: AvatarMood): string {
   const cached = svgCache.get(mood);
   if (cached) return cached;
   const bg =
-    mood === "waiting_approval" ? "#FBF1DC" : mood === "error" ? "#FCECEB" : "#F6EFE6";
+    mood === "waiting_approval"
+      ? "#FBF1DC"
+      : mood === "done"
+        ? "#EDF6EE"
+        : mood === "error"
+          ? "#FCECEB"
+          : "#F6EFE6";
   const eyes =
-    mood === "error"
-      ? '<path d="M35 45 L43 53 M43 45 L35 53 M53 45 L61 53 M61 45 L53 53" stroke="#2D2A26" stroke-width="2.8" stroke-linecap="round"/>'
-      : mood === "thinking"
-        ? '<circle cx="40" cy="46" r="4" fill="#2D2A26"/><circle cx="58" cy="46" r="4" fill="#2D2A26"/><circle cx="41.5" cy="44.5" r="1.4" fill="#FFF"/><circle cx="59.5" cy="44.5" r="1.4" fill="#FFF"/>'
-        : '<circle cx="39" cy="49" r="4.2" fill="#2D2A26"/><circle cx="57" cy="49" r="4.2" fill="#2D2A26"/><circle cx="40.5" cy="47.4" r="1.5" fill="#FFF"/><circle cx="58.5" cy="47.4" r="1.5" fill="#FFF"/>';
+    mood === "done"
+      ? '<path d="M34 50 Q39 43 44 50" fill="none" stroke="#2D2A26" stroke-width="3" stroke-linecap="round"/><path d="M52 50 Q57 43 62 50" fill="none" stroke="#2D2A26" stroke-width="3" stroke-linecap="round"/>'
+      : mood === "error"
+        ? '<path d="M35 45 L43 53 M43 45 L35 53 M53 45 L61 53 M61 45 L53 53" stroke="#2D2A26" stroke-width="2.8" stroke-linecap="round"/>'
+        : mood === "thinking"
+          ? '<circle cx="40" cy="46" r="4" fill="#2D2A26"/><circle cx="58" cy="46" r="4" fill="#2D2A26"/><circle cx="41.5" cy="44.5" r="1.4" fill="#FFF"/><circle cx="59.5" cy="44.5" r="1.4" fill="#FFF"/>'
+          : '<circle cx="39" cy="49" r="4.2" fill="#2D2A26"/><circle cx="57" cy="49" r="4.2" fill="#2D2A26"/><circle cx="40.5" cy="47.4" r="1.5" fill="#FFF"/><circle cx="58.5" cy="47.4" r="1.5" fill="#FFF"/>';
   const mouth =
     mood === "error"
       ? '<path d="M43 62 Q48 57 53 62" fill="none" stroke="#2D2A26" stroke-width="2.6" stroke-linecap="round"/>'
@@ -87,12 +91,17 @@ export function mobilePipiSvgUri(mood: MobileAvatarMood): string {
   return uri;
 }
 
-function ringClass(mood: MobileAvatarMood): string {
-  switch (mood) {
+export function mobileRingClass(companion: CompanionState): string {
+  if (companion.activity === "offline") {
+    return "border-border/70 bg-muted/40";
+  }
+  switch (companion.mood) {
     case "waiting_approval":
       return "border-warn bg-warn/15";
     case "error":
       return "border-destructive bg-destructive/12";
+    case "done":
+      return "border-ok/80 bg-ok/12";
     case "working":
       return "border-primary bg-primary/10";
     case "thinking":
@@ -102,12 +111,17 @@ function ringClass(mood: MobileAvatarMood): string {
   }
 }
 
-function dotClass(mood: MobileAvatarMood): string {
-  switch (mood) {
+export function mobileDotClass(companion: CompanionState): string {
+  if (companion.activity === "offline") {
+    return "bg-muted-foreground/50";
+  }
+  switch (companion.mood) {
     case "waiting_approval":
       return "bg-warn";
     case "error":
       return "bg-destructive";
+    case "done":
+      return "bg-ok";
     case "working":
       return "bg-primary";
     case "thinking":
@@ -117,12 +131,16 @@ function dotClass(mood: MobileAvatarMood): string {
   }
 }
 
-function moodText(mood: MobileAvatarMood): string {
-  switch (mood) {
+export function mobileMoodText(companion: CompanionState): string {
+  if (companion.activity === "offline") return t("avatar.mood.offline");
+  if (companion.activity === "connecting") return t("avatar.mood.connecting");
+  switch (companion.mood) {
     case "waiting_approval":
       return t("avatar.mood.waitingApproval");
     case "error":
       return t("avatar.mood.error");
+    case "done":
+      return t("avatar.mood.done");
     case "working":
       return t("avatar.mood.working");
     case "thinking":
@@ -133,21 +151,21 @@ function moodText(mood: MobileAvatarMood): string {
 }
 
 export function MobileAvatar(props: { status: Status }) {
-  const mood = () => deriveMobileMood(props.status);
+  const companion = () => props.status.companion;
   return (
     <View
       testID="session-avatar"
-      accessibilityLabel={t("avatar.a11y", { mood: moodText(mood()) })}
+      accessibilityLabel={t("avatar.a11y", { mood: mobileMoodText(companion()) })}
       style={{ width: 36, height: 36 }}
-      class={`relative shrink-0 items-center justify-center overflow-hidden rounded-xl border p-0.5 ${ringClass(mood())}`}
+      class={`relative shrink-0 items-center justify-center overflow-hidden rounded-xl border p-0.5 ${mobileRingClass(companion())}`}
     >
       <Image
-        src={mobilePipiSvgUri(mood())}
+        src={mobilePipiSvgUri(companion().mood)}
         style={{ width: 32, height: 32 }}
         class="pointer-events-none rounded-[9px] object-cover"
       />
       <View
-        class={`absolute bottom-0.5 right-0.5 h-2.5 w-2.5 rounded-full border border-background ${dotClass(mood())}`}
+        class={`absolute bottom-0.5 right-0.5 h-2.5 w-2.5 rounded-full border border-background ${mobileDotClass(companion())}`}
       />
     </View>
   );
