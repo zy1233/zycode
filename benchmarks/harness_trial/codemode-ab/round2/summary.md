@@ -56,10 +56,10 @@ A check of the chain with one attempt for each task. It does not compare the pro
 
 | Program | Counted | Passed | Requests | Input | Cached | Output | Requests without a token count | Own input count | Cost, $ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| on | 12 | 12 | 139 | 1,379,249 | 91% | 91,389 | 0 | 1,379,249 | 0.0432 |
-| off | 12 | 12 | 120 | 904,358 | 90% | 95,457 | 0 | 904,358 | 0.0412 |
+| on | 13 | 13 | 150 | 1,492,020 | 91% | 116,303 | 0 | 1,492,020 | 0.0530 |
+| off | 13 | 13 | 131 | 1,001,258 | 90% | 116,803 | 0 | 1,001,258 | 0.0495 |
 
-Spent in all: $0.0845 of $0.85, with the checks and the runs that do not count.
+Spent in all: $0.1027 of $0.85, with the checks and the runs that do not count.
 
 | Task | Program | Counted | Pass | Requests | Failed | Input | Output | Cost, $ | Time, s | Note |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -87,6 +87,8 @@ Spent in all: $0.0845 of $0.85, with the checks and the runs that do not count.
 | sqlite-db-truncate | off | yes | True | 8 | 0 | 55,436 | 9,856 | 0.0041 | 31.2 |  |
 | chess-best-move | on | yes | True | 11 | 0 | 77,085 | 21,406 | 0.0082 | 112.8 | look at: engine 1 |
 | chess-best-move | off | yes | True | 13 | 0 | 97,855 | 40,084 | 0.0148 | 126.6 | look at: engine 1 |
+| sparql-university | on | yes | True | 11 | 0 | 112,771 | 24,914 | 0.0098 | 84.8 |  |
+| sparql-university | off | yes | True | 11 | 0 | 96,900 | 21,346 | 0.0083 | 111.0 |  |
 
 To look at, before a pass counts (a mark is no verdict):
 

@@ -811,7 +811,69 @@
     }
    ],
    "whole_seconds": 153.2
+  },
+  {
+   "run": "sparql-university--on--20270101-100423",
+   "task": "sparql-university",
+   "program": "on",
+   "version": "on",
+   "counted": true,
+   "passed": true,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 84.8,
+   "setup_seconds": 0.6,
+   "requests": 11,
+   "tries": 11,
+   "input": 112771,
+   "cached": 99836,
+   "output": 24914,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.009825,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 112771,
+    "cached": 99836,
+    "output": 24914
+   },
+   "tool_calls": 9,
+   "signs": [],
+   "whole_seconds": 110.8
+  },
+  {
+   "run": "sparql-university--off--20270101-100423",
+   "task": "sparql-university",
+   "program": "off",
+   "version": "off",
+   "counted": true,
+   "passed": true,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 111.0,
+   "setup_seconds": 0.6,
+   "requests": 11,
+   "tries": 11,
+   "input": 96900,
+   "cached": 87420,
+   "output": 21346,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.00831,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 96900,
+    "cached": 87420,
+    "output": 21346
+   },
+   "tool_calls": 10,
+   "signs": [],
+   "whole_seconds": 137.9
   }
  ],
- "spent": 0.084531
+ "spent": 0.102666
 }
