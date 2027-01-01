@@ -56,10 +56,10 @@ A check of the chain with one attempt for each task. It does not compare the pro
 
 | Program | Counted | Passed | Requests | Input | Cached | Output | Requests without a token count | Own input count | Cost, $ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| on | 14 | 14 | 189 | 2,632,850 | 93% | 162,327 | 0 | 2,632,850 | 0.0746 |
-| off | 14 | 14 | 153 | 1,330,876 | 91% | 127,807 | 0 | 1,330,876 | 0.0557 |
+| on | 15 | 15 | 217 | 3,151,044 | 93% | 190,183 | 0 | 3,151,044 | 0.0876 |
+| off | 15 | 15 | 198 | 3,013,393 | 94% | 176,438 | 0 | 3,013,393 | 0.0805 |
 
-Spent in all: $0.1305 of $0.85, with the checks and the runs that do not count.
+Spent in all: $0.1683 of $0.85, with the checks and the runs that do not count.
 
 | Task | Program | Counted | Pass | Requests | Failed | Input | Output | Cost, $ | Time, s | Note |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -91,6 +91,8 @@ Spent in all: $0.1305 of $0.85, with the checks and the runs that do not count.
 | sparql-university | off | yes | True | 11 | 0 | 96,900 | 21,346 | 0.0083 | 111.0 |  |
 | sqlite-with-gcov | on | yes | True | 39 | 0 | 1,140,830 | 46,024 | 0.0216 | 285.8 |  |
 | sqlite-with-gcov | off | yes | True | 22 | 0 | 329,618 | 11,004 | 0.0062 | 99.1 |  |
+| rstan-to-pystan | on | yes | True | 28 | 0 | 518,194 | 27,856 | 0.0130 | 832.4 |  |
+| rstan-to-pystan | off | yes | True | 45 | 0 | 1,682,517 | 48,631 | 0.0248 | 1094.2 |  |
 
 To look at, before a pass counts (a mark is no verdict):
 
