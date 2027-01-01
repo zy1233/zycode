@@ -56,10 +56,10 @@ A check of the chain with one attempt for each task. It does not compare the pro
 
 | Program | Counted | Passed | Requests | Input | Cached | Output | Requests without a token count | Own input count | Cost, $ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| off | 14 | 14 | 207 | 3,451,611 | 94% | 166,364 | 0 | 3,451,611 | 0.0799 |
-| on | 14 | 14 | 172 | 2,129,979 | 93% | 128,339 | 0 | 2,129,979 | 0.0597 |
+| off | 15 | 15 | 251 | 4,757,999 | 94% | 200,488 | 0 | 4,757,999 | 0.0983 |
+| on | 15 | 15 | 215 | 3,223,878 | 94% | 149,516 | 0 | 3,223,878 | 0.0723 |
 
-Spent in all: $0.1403 of $0.85, with the checks and the runs that do not count.
+Spent in all: $0.1713 of $0.85, with the checks and the runs that do not count.
 
 | Task | Program | Counted | Pass | Requests | Failed | Input | Output | Cost, $ | Time, s | Note |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -91,6 +91,8 @@ Spent in all: $0.1403 of $0.85, with the checks and the runs that do not count.
 | sparql-university | on | yes | True | 10 | 0 | 83,997 | 18,674 | 0.0073 | 77.3 |  |
 | sqlite-with-gcov | off | yes | True | 43 | 0 | 1,683,868 | 41,153 | 0.0230 | 214.0 |  |
 | sqlite-with-gcov | on | yes | True | 43 | 0 | 1,122,501 | 24,204 | 0.0138 | 155.9 |  |
+| rstan-to-pystan | off | yes | True | 44 | 0 | 1,306,388 | 34,124 | 0.0184 | 1425.9 |  |
+| rstan-to-pystan | on | yes | True | 43 | 0 | 1,093,899 | 21,177 | 0.0126 | 1800.0 | AgentTimeoutError; look at: web 1 |
 
 To look at, before a pass counts (a mark is no verdict):
 
@@ -102,3 +104,5 @@ To look at, before a pass counts (a mark is no verdict):
   - web: `https://dlcdn.apache.org/jena/binaries/apache-jena-4.10.0.tar.gz`
   - web: `https://dlcdn.apache.org/jena/binaries/`
   - web: `https://archive.apache.org/dist/jena/binaries/apache-jena-4.10.0.tar.gz`
+- rstan-to-pystan, on, pass: True
+  - web: `https://pystan.readthedocs.io/en/3.10.0/api.html`
