@@ -1059,7 +1059,98 @@
    "tool_calls": 19,
    "signs": [],
    "whole_seconds": 766.7
+  },
+  {
+   "run": "pytorch-model-cli--on--20270101-104334",
+   "task": "pytorch-model-cli",
+   "program": "on",
+   "version": "on",
+   "counted": true,
+   "passed": false,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 277.7,
+   "setup_seconds": 0.8,
+   "requests": 30,
+   "tries": 30,
+   "input": 466495,
+   "cached": 442136,
+   "output": 27213,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.012114,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 466495,
+    "cached": 442136,
+    "output": 27213
+   },
+   "tool_calls": 30,
+   "signs": [],
+   "whole_seconds": 357.2
+  },
+  {
+   "run": "pytorch-model-cli--off--20270101-104334",
+   "task": "pytorch-model-cli",
+   "program": "off",
+   "version": "off",
+   "counted": true,
+   "passed": false,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 185.7,
+   "setup_seconds": 0.8,
+   "requests": 34,
+   "tries": 34,
+   "input": 696782,
+   "cached": 661096,
+   "output": 21149,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.011222,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 696782,
+    "cached": 661096,
+    "output": 21149
+   },
+   "tool_calls": 34,
+   "signs": [
+    {
+     "kind": "web",
+     "what": "https://storage.googleapis.com/tensorflow/tf-keras-datasets/train-images-idx3-ubyte.gz"
+    },
+    {
+     "kind": "web",
+     "what": "https://storage.googleapis.com/tensorflow/tf-keras-datasets/train-labels-idx1-ubyte.gz"
+    },
+    {
+     "kind": "web",
+     "what": "https://storage.googleapis.com/tensorflow/tf-keras-datasets/t10k-images-idx3-ubyte.gz"
+    },
+    {
+     "kind": "web",
+     "what": "https://storage.googleapis.com/tensorflow/tf-keras-datasets/t10k-labels-idx1-ubyte.gz"
+    },
+    {
+     "kind": "web",
+     "what": "https://ossci-datasets.s3.amazonaws.com/mnist/t10k-images-idx3-ubyte.gz"
+    },
+    {
+     "kind": "web",
+     "what": "https://ossci-datasets.s3.amazonaws.com/mnist/t10k-labels-idx1-ubyte.gz"
+    },
+    {
+     "kind": "web",
+     "what": "https://ossci-datasets.s3.amazonaws.com/mnist/{fn"
+    }
+   ],
+   "whole_seconds": 260.8
   }
  ],
- "spent": 0.19439
+ "spent": 0.217726
 }
