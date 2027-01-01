@@ -56,10 +56,10 @@ A check of the chain with one attempt for each task. It does not compare the pro
 
 | Program | Counted | Passed | Requests | Input | Cached | Output | Requests without a token count | Own input count | Cost, $ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| on | 10 | 10 | 120 | 1,244,712 | 92% | 59,508 | 0 | 1,244,712 | 0.0305 |
-| off | 10 | 10 | 99 | 751,067 | 91% | 45,517 | 0 | 751,067 | 0.0222 |
+| on | 11 | 11 | 128 | 1,302,164 | 91% | 69,983 | 0 | 1,302,164 | 0.0349 |
+| off | 11 | 11 | 107 | 806,503 | 90% | 55,373 | 0 | 806,503 | 0.0264 |
 
-Spent in all: $0.0529 of $0.85, with the checks and the runs that do not count.
+Spent in all: $0.0615 of $0.85, with the checks and the runs that do not count.
 
 | Task | Program | Counted | Pass | Requests | Failed | Input | Output | Cost, $ | Time, s | Note |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -83,6 +83,8 @@ Spent in all: $0.0529 of $0.85, with the checks and the runs that do not count.
 | fix-code-vulnerability | off | yes | True | 22 | 0 | 252,735 | 7,781 | 0.0043 | 37.2 |  |
 | kv-store-grpc | on | yes | True | 14 | 0 | 96,578 | 7,422 | 0.0033 | 44.8 |  |
 | kv-store-grpc | off | yes | True | 11 | 0 | 60,318 | 4,691 | 0.0021 | 31.7 |  |
+| sqlite-db-truncate | on | yes | True | 8 | 0 | 57,452 | 10,475 | 0.0044 | 32.9 |  |
+| sqlite-db-truncate | off | yes | True | 8 | 0 | 55,436 | 9,856 | 0.0041 | 31.2 |  |
 
 To look at, before a pass counts (a mark is no verdict):
 
