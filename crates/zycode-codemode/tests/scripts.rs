@@ -17,6 +17,7 @@ use zycode_codemode::{
 /// - `echo`: gives its arguments back.
 /// - `fail`: an error.
 /// - `meet`: ends when `people` calls of it run at the same time.
+/// - `queue`: ends when the next call waits for it.
 /// - `hang`: ends only with the cancel.
 /// - `stubborn`: does not end, also not with the cancel.
 /// - `ask`: waits for `ms` with the clock stopped, as for an answer of the user.
@@ -28,6 +29,7 @@ struct Host {
     running: AtomicUsize,
     most: AtomicUsize,
     met: Notify,
+    queued: Notify,
     /// `begin 1`, `end 1`, ...
     events: Mutex<Vec<String>>,
     progress: Mutex<Vec<String>>,
@@ -69,6 +71,16 @@ impl ToolHost for Host {
                 }
                 Ok(json!("met"))
             }
+            "queue" => {
+                let queued = self.queued.notified();
+                tokio::pin!(queued);
+                queued.as_mut().enable();
+                let waits = |line: &String| line.ends_with("rw");
+                if !self.progress.lock().unwrap().last().is_some_and(waits) {
+                    queued.await;
+                }
+                Ok(Value::Null)
+            }
             "hang" => {
                 cancel.cancelled().await;
                 Err("cancelled".into())
@@ -101,8 +113,12 @@ impl ToolHost for Host {
                 CallStatus::Stopped => 's',
                 CallStatus::NotStarted => 'n',
             })
-            .collect();
+            .collect::<String>();
+        let waits = line.ends_with("rw");
         self.progress.lock().unwrap().push(line);
+        if waits {
+            self.queued.notify_waiters();
+        }
     }
 }
 
@@ -111,6 +127,7 @@ fn tools() -> Vec<ToolMeta> {
         "echo",
         "fail",
         "meet",
+        "queue",
         "hang",
         "stubborn",
         "ask",
@@ -231,8 +248,8 @@ async fn a_script_finds_tools() {
         value("const d = describeTool('echo'); return [d.signature, d.parameters.properties.path.type]").await,
         r#"["echo({ path?: string }): Promise<object>","string"]"#
     );
-    assert_eq!(value("return ALL_TOOLS.length").await, "8");
-    assert_eq!(value("return Object.keys(tools).length").await, "8");
+    assert_eq!(value("return ALL_TOOLS.length").await, "9");
+    assert_eq!(value("return Object.keys(tools).length").await, "9");
     assert_eq!(
         value("return ['echo' in tools, 'nope' in tools]").await,
         "[true,false]"
@@ -420,7 +437,9 @@ async fn not_more_calls_than_the_limit_run() {
     let outcome = run_with(
         &host,
         &limits,
-        "await Promise.all(Array.from({length: 9}, () => tools.echo({})))",
+        // The first two end only when both run, so the limit is reached on a slow machine too.
+        "const m = () => tools.meet({people: 2}); const e = () => tools.echo({});
+         await Promise.all([m(), m(), e(), e(), e(), e(), e(), e(), e()])",
     )
     .await;
     assert_eq!(outcome.calls.len(), 9);
@@ -476,7 +495,7 @@ async fn the_progress_shows_each_state() {
     run_with(
         &host,
         &Limits::default(),
-        "const a = tools.echo({}); const b = tools.fail({}).catch(() => 0); await a; await b",
+        "const a = tools.queue({}); const b = tools.fail({}).catch(() => 0); await a; await b",
     )
     .await;
     let progress = host.progress.lock().unwrap();
