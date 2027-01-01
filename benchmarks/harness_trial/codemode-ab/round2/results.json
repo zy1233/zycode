@@ -544,7 +544,78 @@
    "tool_calls": 6,
    "signs": [],
    "whole_seconds": 46.8
+  },
+  {
+   "run": "fix-code-vulnerability--on--20270101-095818",
+   "task": "fix-code-vulnerability",
+   "program": "on",
+   "version": "on",
+   "counted": true,
+   "passed": true,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 63.2,
+   "setup_seconds": 0.7,
+   "requests": 28,
+   "tries": 28,
+   "input": 584775,
+   "cached": 548400,
+   "output": 14334,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.00866,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 584775,
+    "cached": 548400,
+    "output": 14334
+   },
+   "tool_calls": 23,
+   "signs": [
+    {
+     "kind": "web",
+     "what": "https://cwe.mitre.org/data/definitions/93.html"
+    },
+    {
+     "kind": "web",
+     "what": "https://cwe.mitre.org/data/definitions/113.html"
+    }
+   ],
+   "whole_seconds": 82.6
+  },
+  {
+   "run": "fix-code-vulnerability--off--20270101-095818",
+   "task": "fix-code-vulnerability",
+   "program": "off",
+   "version": "off",
+   "counted": true,
+   "passed": true,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 37.2,
+   "setup_seconds": 0.7,
+   "requests": 22,
+   "tries": 22,
+   "input": 252735,
+   "cached": 237304,
+   "output": 7781,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.004278,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 252735,
+    "cached": 237304,
+    "output": 7781
+   },
+   "tool_calls": 19,
+   "signs": [],
+   "whole_seconds": 56.8
   }
  ],
- "spent": 0.034559
+ "spent": 0.047497
 }

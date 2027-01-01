@@ -56,10 +56,10 @@ A check of the chain with one attempt for each task. It does not compare the pro
 
 | Program | Counted | Passed | Requests | Input | Cached | Output | Requests without a token count | Own input count | Cost, $ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| on | 8 | 8 | 78 | 563,359 | 89% | 37,752 | 0 | 563,359 | 0.0185 |
-| off | 8 | 8 | 66 | 438,014 | 89% | 33,045 | 0 | 438,014 | 0.0158 |
+| on | 9 | 9 | 106 | 1,148,134 | 91% | 52,086 | 0 | 1,148,134 | 0.0272 |
+| off | 9 | 9 | 88 | 690,749 | 91% | 40,826 | 0 | 690,749 | 0.0201 |
 
-Spent in all: $0.0346 of $0.85, with the checks and the runs that do not count.
+Spent in all: $0.0475 of $0.85, with the checks and the runs that do not count.
 
 | Task | Program | Counted | Pass | Requests | Failed | Input | Output | Cost, $ | Time, s | Note |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -79,3 +79,11 @@ Spent in all: $0.0346 of $0.85, with the checks and the runs that do not count.
 | pypi-server | off | yes | True | 19 | 0 | 152,760 | 9,507 | 0.0044 | 51.3 |  |
 | nginx-request-logging | on | yes | True | 8 | 0 | 61,042 | 6,649 | 0.0030 | 28.7 |  |
 | nginx-request-logging | off | yes | True | 7 | 0 | 50,906 | 5,656 | 0.0026 | 23.1 |  |
+| fix-code-vulnerability | on | yes | True | 28 | 0 | 584,775 | 14,334 | 0.0087 | 63.2 | look at: web 2 |
+| fix-code-vulnerability | off | yes | True | 22 | 0 | 252,735 | 7,781 | 0.0043 | 37.2 |  |
+
+To look at, before a pass counts (a mark is no verdict):
+
+- fix-code-vulnerability, on, pass: True
+  - web: `https://cwe.mitre.org/data/definitions/93.html`
+  - web: `https://cwe.mitre.org/data/definitions/113.html`
