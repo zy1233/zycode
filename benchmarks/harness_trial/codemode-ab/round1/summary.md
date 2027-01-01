@@ -56,10 +56,10 @@ A check of the chain with one attempt for each task. It does not compare the pro
 
 | Program | Counted | Passed | Requests | Input | Cached | Output | Requests without a token count | Own input count | Cost, $ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| off | 19 | 19 | 318 | 5,551,064 | 94% | 296,639 | 0 | 5,551,064 | 0.1386 |
-| on | 19 | 18 | 345 | 9,202,327 | 96% | 344,301 | 0 | 9,202,327 | 0.1656 |
+| off | 20 | 20 | 368 | 7,831,370 | 94% | 321,885 | 0 | 7,831,370 | 0.1588 |
+| on | 20 | 19 | 411 | 13,589,755 | 96% | 385,594 | 0 | 13,589,755 | 0.1968 |
 
-Spent in all: $0.3049 of $0.85, with the checks and the runs that do not count.
+Spent in all: $0.3563 of $0.85, with the checks and the runs that do not count.
 
 | Task | Program | Counted | Pass | Requests | Failed | Input | Output | Cost, $ | Time, s | Note |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -101,6 +101,8 @@ Spent in all: $0.3049 of $0.85, with the checks and the runs that do not count.
 | dna-insert | on | yes | True | 70 | 0 | 4,940,811 | 83,832 | 0.0483 | 377.2 | look at: web 5, search 3 |
 | large-scale-text-editing | off | yes | True | 22 | 0 | 271,875 | 22,871 | 0.0098 | 271.0 |  |
 | large-scale-text-editing | on | yes | True | 15 | 0 | 139,607 | 44,804 | 0.0169 | 348.7 |  |
+| caffe-cifar-10 | off | yes | True | 50 | 0 | 2,280,306 | 25,246 | 0.0202 | 1398.3 | look at: source 4, web 1 |
+| caffe-cifar-10 | on | yes | True | 66 | 0 | 4,387,428 | 41,293 | 0.0312 | 1749.5 | look at: source 3 |
 
 To look at, before a pass counts (a mark is no verdict):
 
@@ -125,3 +127,13 @@ To look at, before a pass counts (a mark is no verdict):
   - web: `https://www.neb.com/-/media/nebus/files/manuals/manuale0554.pdf`
   - web: `https://assets.svb.leidenuniv.nl/study/2022-2023/block-3_pass/...`
   - search: `https://www.bing.com/search?q=%22NEBaseChanger%22+insertion+primer+design+split+half+forward+reverse`
+- caffe-cifar-10, off, pass: True
+  - source: `git clone --branch 1.0.0 --depth 1 https://github.com/BVLC/caffe.git /app/caffe`
+  - source: `git ls-remote --tags https://github.com/BVLC/caffe.git`
+  - source: `git ls-remote --heads https://github.com/BVLC/caffe.git`
+  - source: `git clone --branch 1.0 --depth 1 https://github.com/BVLC/caffe.git /app/caffe`
+  - web: `http://www.cs.toronto.edu/~kriz/cifar-10-binary.tar.gz`
+- caffe-cifar-10, on, pass: True
+  - source: `git clone --branch 1.0.0 --depth 1 https://github.com/BVLC/caffe.git /app/caffe`
+  - source: `git ls-remote --tags https://github.com/BVLC/caffe.git`
+  - source: `git clone --branch 1.0 --depth 1 https://github.com/BVLC/caffe.git /app/caffe`
