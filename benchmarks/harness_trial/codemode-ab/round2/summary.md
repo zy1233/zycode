@@ -56,10 +56,10 @@ A check of the chain with one attempt for each task. It does not compare the pro
 
 | Program | Counted | Passed | Requests | Input | Cached | Output | Requests without a token count | Own input count | Cost, $ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| on | 15 | 15 | 217 | 3,151,044 | 93% | 190,183 | 0 | 3,151,044 | 0.0876 |
-| off | 15 | 15 | 198 | 3,013,393 | 94% | 176,438 | 0 | 3,013,393 | 0.0805 |
+| on | 16 | 16 | 230 | 3,228,624 | 93% | 228,558 | 0 | 3,228,624 | 0.1016 |
+| off | 16 | 16 | 218 | 3,175,669 | 94% | 207,401 | 0 | 3,175,669 | 0.0926 |
 
-Spent in all: $0.1683 of $0.85, with the checks and the runs that do not count.
+Spent in all: $0.1944 of $0.85, with the checks and the runs that do not count.
 
 | Task | Program | Counted | Pass | Requests | Failed | Input | Output | Cost, $ | Time, s | Note |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -93,6 +93,8 @@ Spent in all: $0.1683 of $0.85, with the checks and the runs that do not count.
 | sqlite-with-gcov | off | yes | True | 22 | 0 | 329,618 | 11,004 | 0.0062 | 99.1 |  |
 | rstan-to-pystan | on | yes | True | 28 | 0 | 518,194 | 27,856 | 0.0130 | 832.4 |  |
 | rstan-to-pystan | off | yes | True | 45 | 0 | 1,682,517 | 48,631 | 0.0248 | 1094.2 |  |
+| polyglot-c-py | on | yes | True | 13 | 0 | 77,580 | 38,375 | 0.0140 | 129.2 |  |
+| polyglot-c-py | off | yes | True | 20 | 0 | 162,276 | 30,963 | 0.0121 | 738.4 |  |
 
 To look at, before a pass counts (a mark is no verdict):
 
