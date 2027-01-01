@@ -47,7 +47,7 @@ The VS Code extension already has its own avatar system specified in [`docs/spec
 ## 4. Storage & Security Invariants
 
 - **Non-secret config** lives in `<home>/agent.toml` under `[avatar]`:
-  - `enabled` (bool, default `true`): show/hide companion in chat UI
+  - `enabled` (bool, default `false`): show/hide companion in the desktop chat UI. Off by default (the user, 2027-01-01); the switch is in Avatar Studio (`/avatar`) and in Settings
   - `name` (string, default `"Pipi"`, max 64 chars): display-only companion name (never sent to system prompt)
   - `active_id` (string, default `"preset:pipi"`): `"preset:<slug>"` or validated custom `<face_id>`
   - `persona_enabled` (bool, default `false`): independent opt-in switch for appending `persona` to system prompt

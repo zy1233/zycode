@@ -269,7 +269,7 @@ describe("ZycodeEnv native avatar persistence", () => {
     };
     const initial = JSON.parse(ZycodeEnv.avatarState(sandbox.home));
     expect(initial.config.active_id).toBe("preset:pipi");
-    expect(initial.config.enabled).toBe(true);
+    expect(initial.config.enabled).toBe(false);
     expect(initial.config.persona_enabled).toBe(false);
 
     const saved = JSON.parse(
@@ -284,6 +284,7 @@ describe("ZycodeEnv native avatar persistence", () => {
         sandbox.home,
       ),
     );
+    expect(saved.config.enabled).toBe(true);
     expect(saved.config.name).toBe("Kuro");
     expect(saved.config.active_id).toBe("preset:kuro");
     expect(saved.config.persona_enabled).toBe(true);
@@ -297,6 +298,21 @@ describe("ZycodeEnv native avatar persistence", () => {
 });
 
 describe("Avatar Companion & Studio headless UI", () => {
+  test("the companion is off by default, and the switch in Avatar Studio shows it", async () => {
+    const { app, until, shows } = await openHarness({ shippedDefaults: true });
+    await app.waitFor("id:chat-composer");
+    expect(shows("Pipi")).toBe(false);
+
+    await app.type("id:chat-composer", "/avatar");
+    await app.press("id:chat-send-btn");
+    await app.waitFor("id:avatar-studio-dialog");
+    await until("Hidden in Chat");
+
+    await app.press("id:avatar-studio-enabled-toggle");
+    await until("save:preset:pipi:Pipi:true:persona=0");
+    await until("Pipi · Ready");
+  });
+
   test("header companion reacts live to offline, thinking, tool, approval, done, and error states", async () => {
     const { app, until } = await openHarness();
     await until("Pipi · Ready");

@@ -88,10 +88,6 @@ impl fmt::Display for AvatarMood {
     }
 }
 
-fn default_avatar_enabled() -> bool {
-    true
-}
-
 fn default_avatar_name() -> String {
     DEFAULT_AVATAR_NAME.to_owned()
 }
@@ -104,7 +100,8 @@ fn default_avatar_active_id() -> String {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct AvatarConfig {
-    #[serde(default = "default_avatar_enabled")]
+    /// Shows the companion in the chat. Off by default: the user turns it on.
+    #[serde(default)]
     pub enabled: bool,
     /// Display-only companion name shown in desktop/mobile UI (never injected into system prompt).
     #[serde(default = "default_avatar_name")]
@@ -122,7 +119,7 @@ pub struct AvatarConfig {
 impl Default for AvatarConfig {
     fn default() -> Self {
         Self {
-            enabled: true,
+            enabled: false,
             name: DEFAULT_AVATAR_NAME.to_owned(),
             persona_enabled: false,
             persona: String::new(),
@@ -850,6 +847,29 @@ mod tests {
             0x00, 0x00, 0x00, 0x18, b'f', b't', b'y', b'p', b'i', b's', b'o', b'm', 0x00, 0x00,
             0x02, 0x00,
         ]
+    }
+
+    #[test]
+    fn companion_is_off_until_the_user_turns_it_on() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(!inspect_avatar_config(dir.path()).enabled, "no agent.toml");
+
+        // A table without `enabled`, in the file and as JSON.
+        std::fs::write(
+            dir.path().join("agent.toml"),
+            "[avatar]\nname = \"Kuro\"\nactive_id = \"preset:kuro\"\n",
+        )
+        .unwrap();
+        assert!(!inspect_avatar_config(dir.path()).enabled, "no `enabled`");
+        let from_json: AvatarConfig = serde_json::from_str(r#"{"name":"Kuro"}"#).unwrap();
+        assert!(!from_json.enabled, "JSON without `enabled`");
+
+        let on = AvatarConfig {
+            enabled: true,
+            ..AvatarConfig::default()
+        };
+        assert!(save_avatar_config(dir.path(), &on).unwrap().enabled);
+        assert!(inspect_avatar_config(dir.path()).enabled, "turned on");
     }
 
     #[test]

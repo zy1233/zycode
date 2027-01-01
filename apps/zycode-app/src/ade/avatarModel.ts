@@ -72,8 +72,9 @@ export interface AvatarConfig {
   active_id: string;
 }
 
+/** The companion is off until the user turns it on (the same default as in Rust). */
 export const DEFAULT_AVATAR_CONFIG: AvatarConfig = {
-  enabled: true,
+  enabled: false,
   name: "Pipi",
   persona_enabled: false,
   persona: "",

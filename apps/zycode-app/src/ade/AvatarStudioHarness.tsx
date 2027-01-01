@@ -21,6 +21,8 @@ const SAMPLE_PNG_URI =
 export interface AvatarHarnessParams {
   initialHome?: string;
   useRealEnv?: boolean;
+  /** Start with the shipped defaults (companion off), not with the companion turned on. */
+  shippedDefaults?: boolean;
 }
 
 function makeSnapshot(
@@ -58,7 +60,10 @@ function Harness() {
   const recordedCalls = signal<string[]>([]);
   const note = (entry: string) => recordedCalls.update((prev) => [...prev, entry]);
 
-  let memConfig: AvatarConfig = { ...DEFAULT_AVATAR_CONFIG };
+  let memConfig: AvatarConfig = {
+    ...DEFAULT_AVATAR_CONFIG,
+    enabled: !params.shippedDefaults,
+  };
   let memFaces: AvatarFaceManifest[] = [];
   let seq = 1;
 
@@ -144,6 +149,7 @@ function Harness() {
     },
   });
 
+  store.refreshAvatarState();
   store.connected.set(true);
   store.activeSessionId.set("sess-avatar");
   store.ingestSnapshot("sess-avatar", makeSnapshot({ snapshot_seq: seq++ }));
