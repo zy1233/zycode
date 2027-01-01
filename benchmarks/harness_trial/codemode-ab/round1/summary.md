@@ -56,10 +56,10 @@ A check of the chain with one attempt for each task. It does not compare the pro
 
 | Program | Counted | Passed | Requests | Input | Cached | Output | Requests without a token count | Own input count | Cost, $ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| off | 6 | 6 | 49 | 279,948 | 88% | 22,690 | 0 | 279,948 | 0.0108 |
-| on | 6 | 6 | 46 | 282,709 | 88% | 20,260 | 0 | 282,709 | 0.0099 |
+| off | 7 | 7 | 64 | 396,816 | 89% | 28,668 | 0 | 396,816 | 0.0139 |
+| on | 7 | 7 | 62 | 404,987 | 89% | 26,216 | 0 | 404,987 | 0.0129 |
 
-Spent in all: $0.0214 of $0.85, with the checks and the runs that do not count.
+Spent in all: $0.0275 of $0.85, with the checks and the runs that do not count.
 
 | Task | Program | Counted | Pass | Requests | Failed | Input | Output | Cost, $ | Time, s | Note |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -75,3 +75,5 @@ Spent in all: $0.0214 of $0.85, with the checks and the runs that do not count.
 | hf-model-inference | on | yes | True | 10 | 0 | 52,489 | 2,907 | 0.0014 | 27.9 |  |
 | constraints-scheduling | off | yes | True | 4 | 0 | 23,345 | 6,454 | 0.0026 | 17.7 |  |
 | constraints-scheduling | on | yes | True | 5 | 0 | 32,799 | 5,211 | 0.0022 | 14.8 |  |
+| pypi-server | off | yes | True | 15 | 0 | 116,868 | 5,978 | 0.0031 | 38.6 |  |
+| pypi-server | on | yes | True | 16 | 0 | 122,278 | 5,956 | 0.0030 | 47.7 |  |
