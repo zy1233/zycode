@@ -56,10 +56,12 @@ A check of the chain with one attempt for each task. It does not compare the pro
 
 | Program | Counted | Passed | Requests | Input | Cached | Output | Requests without a token count | Own input count | Cost, $ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| off | 0 | 0 | 0 | 0 | not known | 0 | 0 | not known | 0.0000 |
-| on | 0 | 0 | 0 | 0 | not known | 0 | 0 | not known | 0.0000 |
+| off | 1 | 1 | 9 | 53,578 | 85% | 3,543 | 0 | 53,578 | 0.0019 |
+| on | 1 | 1 | 7 | 48,020 | 84% | 4,067 | 0 | 48,020 | 0.0020 |
 
-Spent in all: $0.0006 of $0.85, with the checks and the runs that do not count.
+Spent in all: $0.0045 of $0.85, with the checks and the runs that do not count.
 
 | Task | Program | Counted | Pass | Requests | Failed | Input | Output | Cost, $ | Time, s | Note |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| fix-git | off | yes | True | 9 | 0 | 53,578 | 3,543 | 0.0019 | 15.2 |  |
+| fix-git | on | yes | True | 7 | 0 | 48,020 | 4,067 | 0.0020 | 17.1 |  |
