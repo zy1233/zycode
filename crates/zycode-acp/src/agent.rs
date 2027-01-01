@@ -94,6 +94,8 @@ struct SessionState {
     /// Swarm mode (`/swarm on`, `/swarm <job>`; `/swarm off`): the `swarm` tool and its mode line
     /// in every turn. It lives in this process: a session that is opened again has it off.
     swarm_mode: AtomicBool,
+    /// What the user chose with `/codemode` in this session; `None`: `[codemode]` of `agent.toml`.
+    codemode: Mutex<Option<crate::codemode::Mode>>,
     /// Plan mode ([`crate::plan`]), on top of `mode`: taken back from the file when the session
     /// opens.
     plan: crate::plan::Plan,
@@ -1135,6 +1137,7 @@ impl Agent {
         // `session_start` of `pi-goal-x`: the last saved goal, if it is still active.
         let goal = Arc::new(crate::goal::Goal::restored(file.entries()));
         let plan = crate::plan::Plan::restored(file.entries());
+        let codemode = crate::codemode::Mode::restored(file.entries());
         // The PDD Kit bridge: `pdd-kit tool env` in the session's folder, for this session's
         // commands only. A failure leaves a line for the user and no bridge.
         let pdd = if config.pdd_kit.enabled {
@@ -1172,6 +1175,7 @@ impl Agent {
             context_used: Mutex::new(context_used),
             commands_advertised: AtomicBool::new(false),
             swarm_mode: AtomicBool::new(false),
+            codemode: Mutex::new(codemode),
             plan,
             no_plan: meta
                 .and_then(|m| m.get("planMode"))
@@ -1608,23 +1612,8 @@ impl Agent {
         if !state.plan.set(on) {
             return false;
         }
-        {
-            let mut inner = state.inner.lock().await;
-            let mut fields = Map::new();
-            fields.insert("customType".into(), crate::plan::ENTRY_TYPE.into());
-            fields.insert("data".into(), crate::plan::entry_data(on));
-            let written = match hold_for_write(&inner.file).await {
-                Ok(_held) => inner
-                    .file
-                    .append("custom", fields)
-                    .map(|_| ())
-                    .map_err(|e| write_error(&state.id, &e)),
-                Err(e) => Err(e),
-            };
-            if let Err(error) = written {
-                tracing::warn!(session = %state.id, ?error, "Plan mode was not saved in the session file");
-            }
-        }
+        self.keep_in_file(state, crate::plan::ENTRY_TYPE, crate::plan::entry_data(on))
+            .await;
         *state.system_prompt.lock().await = None;
         self.send_current_mode(state);
         self.update(
@@ -1635,6 +1624,43 @@ impl Agent {
             }),
         );
         true
+    }
+
+    /// Write a choice of the user into the session file, as a custom entry. A failure leaves the
+    /// choice in this process only.
+    async fn keep_in_file(&self, state: &SessionState, entry_type: &str, data: Value) {
+        let mut inner = state.inner.lock().await;
+        let mut fields = Map::new();
+        fields.insert("customType".into(), entry_type.into());
+        fields.insert("data".into(), data);
+        let written = match hold_for_write(&inner.file).await {
+            Ok(_held) => inner
+                .file
+                .append("custom", fields)
+                .map(|_| ())
+                .map_err(|e| write_error(&state.id, &e)),
+            Err(e) => Err(e),
+        };
+        if let Err(error) = written {
+            tracing::warn!(session = %state.id, entry_type, ?error, "a choice was not saved in the session file");
+        }
+    }
+
+    /// Code mode of the session: the choice of the user (`/codemode`), else `[codemode]`.
+    fn codemode(&self, state: &SessionState) -> crate::codemode::Mode {
+        let chosen = *state.codemode.lock_ignore_poison();
+        chosen.unwrap_or_else(|| self.config().codemode.mode)
+    }
+
+    /// `/codemode on`, `only` and `off`. The kept system prompt goes, as the tools change.
+    async fn set_codemode(&self, state: &SessionState, mode: crate::codemode::Mode) {
+        if self.codemode(state) == mode {
+            return;
+        }
+        *state.codemode.lock_ignore_poison() = Some(mode);
+        self.keep_in_file(state, crate::codemode::ENTRY_TYPE, mode.entry_data())
+            .await;
+        *state.system_prompt.lock().await = None;
     }
 
     fn send_current_mode(&self, state: &SessionState) {
@@ -2555,6 +2581,12 @@ impl Agent {
             "description": crate::swarm::COMMAND_DESCRIPTION,
             "input": {"hint": "<job> | on | off"},
         }));
+        seen.insert(crate::codemode::COMMAND.to_string());
+        commands.push(json!({
+            "name": crate::codemode::COMMAND,
+            "description": crate::codemode::COMMAND_DESCRIPTION,
+            "input": {"hint": "status | on | only | off"},
+        }));
         if self.offers_plan(state) {
             seen.insert(crate::plan::COMMAND.to_string());
             commands.push(json!({
@@ -2772,6 +2804,18 @@ impl Agent {
                         }
                     }
                 }
+                crate::codemode::COMMAND => {
+                    let command = crate::codemode::parse_command(args);
+                    if let crate::codemode::Command::Set(mode) = command {
+                        self.set_codemode(&state, mode).await;
+                    }
+                    Some(match command {
+                        crate::codemode::Command::Usage => crate::codemode::COMMAND_USAGE.into(),
+                        _ => {
+                            crate::codemode::status(self.codemode(&state), &self.config().codemode)
+                        }
+                    })
+                }
                 crate::plan::COMMAND if self.offers_plan(&state) => {
                     match crate::plan::parse_command(args) {
                         crate::plan::Command::Usage => Some(crate::plan::COMMAND_USAGE.to_string()),
@@ -2814,7 +2858,7 @@ impl Agent {
             session_env: state.pdd_env(),
             default_timeout_seconds: self.config().bash_timeout_seconds,
         };
-        let mut tools = zycode_tools::coding_tools_with_options(&state.cwd, bash);
+        let mut tools = zycode_tools::coding_tools_with_options(&state.cwd, bash.clone());
         // The multi-agent tools: `advisor` only when `[advisor]` names a model of `agent.toml`
         // (it sends the whole conversation to that model; a tool of the CLI's own list in
         // Python), and `task` (an extension's tool, as `pi-dynamic-workflows` adds it).
@@ -2865,12 +2909,38 @@ impl Agent {
         }
         if config.swarm.enabled || state.swarm_mode.load(Ordering::SeqCst) {
             tools.push(Arc::new(crate::swarm::SwarmTool::new(
-                bridge,
+                bridge.clone(),
                 config.swarm.settings(),
             )));
         }
         tools.extend(self.extra_tools.iter().cloned());
         tools.extend(state.mcp.tools());
+        // `codemode`: the coding tools and the MCP tools in the form for a program, and the tools
+        // that read the web and old sessions. Not the tools that ask the user, change the mode
+        // of the session or start other agents.
+        let codemode = self.codemode(&state);
+        if codemode != crate::codemode::Mode::Off {
+            let mut callable = zycode_tools::script_tools(&state.cwd, bash);
+            callable.extend(
+                tools
+                    .iter()
+                    .filter(|t| SCRIPT_TOOLS.contains(&t.name()))
+                    .cloned(),
+            );
+            callable.extend(state.mcp.script_tools());
+            if codemode == crate::codemode::Mode::Only {
+                let in_programs: HashSet<String> =
+                    callable.iter().map(|t| t.name().to_string()).collect();
+                tools.retain(|tool| !in_programs.contains(tool.name()));
+            }
+            let settings = crate::codemode::Settings {
+                mode: codemode,
+                ..config.codemode.clone()
+            };
+            tools.push(Arc::new(crate::codemode::CodemodeTool::new(
+                bridge, callable, settings,
+            )));
+        }
         let tools = AutoOrdered::wrap(tools, &state.auto);
         let tool_names: Vec<&str> = tools.iter().map(|t| t.name()).collect();
         // A prompt file that is there and cannot be read fails the prompt before anything is
@@ -3558,40 +3628,6 @@ struct TurnHooks {
     compacted: Arc<AtomicBool>,
 }
 
-impl TurnHooks {
-    /// After a successful `bash` call that installs or checks a PDD Kit backend, load the
-    /// environment again ([`crate::pdd_kit::wants_reload`]) and say so at the end of that
-    /// call's result. A failed load keeps the environment the session had. The system prompt
-    /// is not built again: the result tells the model.
-    async fn reload_pdd_after(
-        &self,
-        ctx: &zycode_core::agent_loop::AfterToolCallContext<'_>,
-    ) -> Option<zycode_core::agent_loop::AfterToolCallResult> {
-        let pdd = self.state.pdd.as_ref()?;
-        let command = ctx.args.get("command").and_then(Value::as_str)?;
-        if !crate::pdd_kit::wants_reload(command) {
-            return None;
-        }
-        let config = self.agent.config().pdd_kit;
-        let outcome = crate::pdd_kit::load(&config, &self.state.cwd).await;
-        if let Ok(loaded) = &outcome {
-            *pdd.env
-                .write()
-                .unwrap_or_else(std::sync::PoisonError::into_inner) = loaded.env.clone();
-            *pdd.status.lock_ignore_poison() = loaded.status.clone();
-        }
-        let mut content = ctx.result.content.clone();
-        content.push(zycode_core::messages::ContentBlock::text(format!(
-            "\n\n{}",
-            crate::pdd_kit::reload_line(&outcome)
-        )));
-        Some(zycode_core::agent_loop::AfterToolCallResult {
-            content: Some(content),
-            ..Default::default()
-        })
-    }
-}
-
 #[async_trait]
 impl LoopHooks for TurnHooks {
     /// `_drain_queue` (one at a time): the oldest steer goes to the model at this turn
@@ -3651,50 +3687,86 @@ impl LoopHooks for TurnHooks {
             subagent_cwd: None,
             subagent_origin: None,
             app_server: None,
+            script: None,
         };
         self.agent.gate_call(&self.state, call, signal).await
     }
 
-    /// Post-edit checks (rule U1, `make_post_edit_hook` of `pi-python`): after a successful
-    /// `edit` or `write`, the commands of `[post_edit_checks]` whose glob matches the file run
-    /// in the project, only when it is trusted (Invariant 9); a failure is added to the result.
+    /// What the session adds to the result of a tool that ran ([`Agent::after_call`]).
     async fn after_tool_call(
         &self,
         ctx: zycode_core::agent_loop::AfterToolCallContext<'_>,
         signal: &CancellationToken,
     ) -> Result<Option<zycode_core::agent_loop::AfterToolCallResult>, String> {
-        if !ctx.is_error && ctx.tool_call.name == "bash" {
-            return Ok(self.reload_pdd_after(&ctx).await);
-        }
-        if ctx.is_error || !crate::post_edit::EDIT_TOOLS.contains(&ctx.tool_call.name.as_str()) {
+        if ctx.is_error {
             return Ok(None);
         }
-        let Some(path) = ctx.args.get("path").and_then(Value::as_str) else {
-            return Ok(None);
-        };
-        let checks = self.agent.config().post_edit_checks;
-        if path.is_empty() || !checks.active() || !self.state.trust.trusted() {
-            return Ok(None);
-        }
-        let Some(text) = crate::post_edit::run_post_edit_checks(
-            &checks,
-            &self.state.cwd,
-            path,
-            self.state.pdd_env(),
-            signal,
-        )
-        .await
-        else {
-            return Ok(None);
-        };
-        let mut content = ctx.result.content.clone();
-        content.push(zycode_core::messages::ContentBlock::text(format!(
-            "\n\n{text}"
-        )));
-        Ok(Some(zycode_core::agent_loop::AfterToolCallResult {
-            content: Some(content),
-            ..Default::default()
+        let added = self
+            .agent
+            .after_call(&self.state, &ctx.tool_call.name, ctx.args, signal)
+            .await;
+        Ok(added.map(|text| {
+            let mut content = ctx.result.content.clone();
+            content.push(zycode_core::messages::ContentBlock::text(format!(
+                "\n\n{text}"
+            )));
+            zycode_core::agent_loop::AfterToolCallResult {
+                content: Some(content),
+                ..Default::default()
+            }
         }))
+    }
+}
+
+impl Agent {
+    /// What comes after a tool call that ran without an error: a text for its result, or `None`.
+    ///
+    /// - After a `bash` call that installs or checks a PDD Kit backend: load the environment
+    ///   again.
+    /// - Post-edit checks (rule U1, `make_post_edit_hook` of `pi-python`): after an `edit` or
+    ///   `write`, the commands of `[post_edit_checks]` whose glob matches the file run in the
+    ///   project, only when it is trusted (Invariant 9); the text says what failed.
+    async fn after_call(
+        &self,
+        state: &SessionState,
+        name: &str,
+        args: &Value,
+        signal: &CancellationToken,
+    ) -> Option<String> {
+        if name == "bash" {
+            return self.reload_pdd_after(state, args).await;
+        }
+        if !crate::post_edit::EDIT_TOOLS.contains(&name) {
+            return None;
+        }
+        let path = args.get("path").and_then(Value::as_str)?;
+        let checks = self.config().post_edit_checks;
+        if path.is_empty() || !checks.active() || !state.trust.trusted() {
+            return None;
+        }
+        crate::post_edit::run_post_edit_checks(&checks, &state.cwd, path, state.pdd_env(), signal)
+            .await
+    }
+
+    /// After a successful `bash` call that installs or checks a PDD Kit backend, load the
+    /// environment again ([`crate::pdd_kit::wants_reload`]) and say so at the end of that
+    /// call's result. A failed load keeps the environment the session had. The system prompt
+    /// is not built again: the result tells the model.
+    async fn reload_pdd_after(&self, state: &SessionState, args: &Value) -> Option<String> {
+        let pdd = state.pdd.as_ref()?;
+        let command = args.get("command").and_then(Value::as_str)?;
+        if !crate::pdd_kit::wants_reload(command) {
+            return None;
+        }
+        let config = self.config().pdd_kit;
+        let outcome = crate::pdd_kit::load(&config, &state.cwd).await;
+        if let Ok(loaded) = &outcome {
+            *pdd.env
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = loaded.env.clone();
+            *pdd.status.lock_ignore_poison() = loaded.status.clone();
+        }
+        Some(crate::pdd_kit::reload_line(&outcome))
     }
 }
 
@@ -3710,11 +3782,16 @@ struct GateCall<'a> {
     subagent_origin: Option<&'a zycode_protocol::ApprovalOrigin>,
     /// The call comes from the page of a tool of this MCP server, not from the model.
     app_server: Option<&'a str>,
+    /// The call comes from a program of the model: the id of its `codemode` call.
+    script: Option<&'a str>,
 }
 
 impl GateCall<'_> {
-    /// Who asks, when it is not the model of the session: the user must see that.
+    /// Who asks, when it is not the model itself: the user must see that.
     fn asker(&self) -> Option<String> {
+        if self.script.is_some() {
+            return Some("from a codemode script".into());
+        }
         self.app_server
             .map(|server| format!("asked by the page of the MCP server \"{server}\""))
     }
@@ -3756,6 +3833,7 @@ impl Agent {
                     .and_then(|a| serde_json::to_value(a).ok()),
                 builtin: call.builtin,
                 subagent_cwd: call.subagent_cwd,
+                script: call.script,
             };
             let inputs = self.auto_inputs(state);
             let verdict = state
@@ -3835,6 +3913,7 @@ impl Agent {
                     annotations: None,
                     builtin: call.builtin,
                     subagent_cwd: call.subagent_cwd,
+                    script: call.script,
                 };
                 let inputs = self.auto_inputs(state);
                 if crate::auto::only_reads(&auto_call, &inputs).await {
@@ -4115,6 +4194,7 @@ impl crate::mcp_apps::AppHost for SessionBridge {
             subagent_cwd: None,
             subagent_origin: None,
             app_server: Some(server),
+            script: None,
         };
         if let Some(stopped) = self.agent.gate_call(&self.state, gate, signal).await
             && stopped.block
@@ -4182,8 +4262,53 @@ impl crate::task::SubagentHost for SessionBridge {
             subagent_cwd: Some(call.cwd),
             subagent_origin: call.origin,
             app_server: None,
+            script: None,
         };
         self.agent.gate_call(&self.state, gate, signal).await
+    }
+}
+
+/// The tools of a turn that a program of `codemode` can call as they are, beside the coding tools
+/// and the MCP tools, which have a form of their own for programs.
+const SCRIPT_TOOLS: [&str; 4] = [
+    zycode_web::search::NAME,
+    zycode_web::fetch::NAME,
+    crate::session_search::SEARCH_NAME,
+    crate::session_search::READ_NAME,
+];
+
+#[async_trait]
+impl crate::codemode::ScriptSession for SessionBridge {
+    fn one_at_a_time(&self) -> bool {
+        self.state.auto.active()
+    }
+
+    fn open(&self, call_id: &str) -> crate::auto::ScriptCallOpen {
+        self.state.auto.script_call(call_id)
+    }
+
+    async fn gate(
+        &self,
+        call: crate::codemode::ScriptCall<'_>,
+        signal: &CancellationToken,
+    ) -> Option<BeforeToolCallResult> {
+        let gate = GateCall {
+            id: call.id,
+            name: call.name,
+            args: call.args,
+            annotations: call.annotations,
+            // The tools of a program are those of the session itself, as in `before_tool_call`.
+            builtin: BUILTIN_TOOL_NAMES.contains(&call.name),
+            subagent_cwd: None,
+            subagent_origin: None,
+            app_server: None,
+            script: Some(call.parent),
+        };
+        self.agent.gate_call(&self.state, gate, signal).await
+    }
+
+    async fn after(&self, name: &str, args: &Value, signal: &CancellationToken) -> Option<String> {
+        self.agent.after_call(&self.state, name, args, signal).await
     }
 }
 

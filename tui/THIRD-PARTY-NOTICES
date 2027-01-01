@@ -8637,6 +8637,20 @@ Additional requirements / notices:
   Upstream license expression: MIT OR Apache-2.0. For this distribution, obligations are satisfied under: MIT.
 
 --------------------------------------------------------------------------------
+relative-path 2.1.0
+--------------------------------------------------------------------------------
+Source:  https://github.com/udoprog/relative-path
+License: MIT  (upstream declares: MIT OR Apache-2.0)
+
+Copyright notice:
+  Copyright (c) 2014 The Rust Project Developers
+
+License text: see Part II — MIT
+
+Additional requirements / notices:
+  Upstream license expression: MIT OR Apache-2.0. For this distribution, obligations are satisfied under: MIT.
+
+--------------------------------------------------------------------------------
 reqwest 0.12.24
 --------------------------------------------------------------------------------
 Source:  https://github.com/seanmonstar/reqwest
@@ -8807,6 +8821,47 @@ License text: see Part II — MIT
 
 Additional requirements / notices:
   Upstream license expression: MIT OR Apache-2.0. For this distribution, obligations are satisfied under: MIT.
+
+--------------------------------------------------------------------------------
+rquickjs 0.15.0
+--------------------------------------------------------------------------------
+Source:  https://github.com/DelSkayn/rquickjs
+License: MIT
+
+Copyright notice:
+  Copyright (c) 2020 Mees Delzenne
+  Copyright (c) 2025 Rquickjs Contributors
+
+License text: see Part II — MIT
+
+--------------------------------------------------------------------------------
+rquickjs-core 0.15.0
+--------------------------------------------------------------------------------
+Source:  https://github.com/DelSkayn/rquickjs
+License: MIT
+
+Copyright notice:
+  Copyright (c) 2020 Mees Delzenne
+  Copyright (c) 2025 Rquickjs Contributors
+
+License text: see Part II — MIT
+
+--------------------------------------------------------------------------------
+rquickjs-sys 0.15.0
+--------------------------------------------------------------------------------
+Source:  https://github.com/DelSkayn/rquickjs
+License: MIT
+
+Copyright notice:
+  Copyright (c) 2020 Mees Delzenne
+  Copyright (c) 2025 Rquickjs Contributors
+  QuickJS-NG, which this package contains and builds:
+  Copyright (c) 2017-2026 Fabrice Bellard
+  Copyright (c) 2017-2024 Charlie Gordon
+  Copyright (c) 2023-2026 Ben Noordhuis
+  Copyright (c) 2023-2026 Saúl Ibarra Corretgé
+
+License text: see Part II — MIT
 
 --------------------------------------------------------------------------------
 rsa 0.9.10

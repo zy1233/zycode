@@ -22,9 +22,10 @@
 //! that they leave open reaches it. Auto guards what a call writes or runs, not what it reads or
 //! sends. It is not a sandbox.
 //!
-//! `pi-rust` has no workflow sub-agents and no codemode. A call that Auto judges is a call of
-//! the session itself or of a `task` sub-agent (`subagent` in the record), whose working folder
-//! is the `origin_cwd` of the rules.
+//! `pi-rust` has no workflow sub-agents. A call that Auto judges is a call of the session itself,
+//! of a `task` sub-agent (`subagent` in the record), whose working folder is the `origin_cwd` of
+//! the rules, or of a script of `codemode` (`codemode` in the record). The calls of a script are
+//! judged with their real arguments, one by one and in the order of the script.
 
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
@@ -556,6 +557,8 @@ pub struct AutoCall<'a> {
     /// open, so the guard against a parallel batch does not apply to it: the sub-agent runs its
     /// calls one at a time.
     pub subagent_cwd: Option<&'a str>,
+    /// The id of the `codemode` call whose script makes this call.
+    pub script: Option<&'a str>,
 }
 
 /// Auto for one session. It is built for every session; [`AutoSession::enter`] turns it on.
@@ -659,11 +662,23 @@ impl AutoSession {
     /// Whether a call other than this one has started and not ended. The id comes from the
     /// model, so two calls of one message can have the same id: the count of an id above one is
     /// another call too.
-    fn other_calls_open(&self, call_id: &str) -> bool {
+    ///
+    /// The `codemode` call that a call comes from is open too, and it is not another one: it does
+    /// nothing itself, and its calls are judged one by one.
+    fn other_calls_open(&self, call_id: &str, script: Option<&str>) -> bool {
         self.open_calls
             .lock_ignore_poison()
             .iter()
-            .any(|(key, count)| *count > i64::from(key == call_id))
+            .any(|(key, count)| *count > i64::from(key == call_id || Some(key.as_str()) == script))
+    }
+
+    /// A call of a script starts (`codemode`): the loop has no event for it.
+    pub fn script_call(self: &Arc<Self>, call_id: &str) -> ScriptCallOpen {
+        self.on_event("tool_execution_start", Some(call_id));
+        ScriptCallOpen {
+            auto: self.clone(),
+            id: call_id.to_string(),
+        }
     }
 
     /// A prompt of the user came in: its text is kept for the model step. Only what the user
@@ -742,7 +757,7 @@ impl AutoSession {
         if verdict.allows() && call.name == "bash" {
             self.put_limits(call.id, &inputs.config);
         }
-        self.record(call.id, call.name, call.subagent_cwd.is_some(), &verdict);
+        self.record(&call, &verdict);
         verdict
     }
 
@@ -787,7 +802,7 @@ impl AutoSession {
         if start_failed || live_failed {
             return AutoVerdict::ask(Reason::Unclear, "session.check_failed", "floor");
         }
-        if call.subagent_cwd.is_none() && self.other_calls_open(call.id) {
+        if call.subagent_cwd.is_none() && self.other_calls_open(call.id, call.script) {
             // An earlier call of this message has not finished: the batch runs in parallel
             // (Auto was switched on while it was being prepared). This call would be judged on
             // files that the earlier one may still change.
@@ -863,10 +878,10 @@ impl AutoSession {
         }
     }
 
-    fn record(&self, tool_call_id: &str, tool: &str, subagent: bool, verdict: &AutoVerdict) {
-        self.pending.lock_ignore_poison().push(json!({
-            "tool_call_id": tool_call_id,
-            "tool": tool,
+    fn record(&self, call: &AutoCall<'_>, verdict: &AutoVerdict) {
+        let mut record = json!({
+            "tool_call_id": call.id,
+            "tool": call.name,
             "outcome": verdict.outcome.as_str(),
             "by": verdict.by,
             "reason": verdict.reason.as_str(),
@@ -878,8 +893,24 @@ impl AutoSession {
             "cost_usd": verdict.cost_usd,
             "model": verdict.model,
             "policy": if verdict.classifier == "model" { policy_hash() } else { "" },
-            "subagent": subagent,
-        }));
+            "subagent": call.subagent_cwd.is_some(),
+        });
+        if let Some(script) = call.script {
+            record["codemode"] = script.into();
+        }
+        self.pending.lock_ignore_poison().push(record);
+    }
+}
+
+/// An open call of a script ([`AutoSession::script_call`]); the call ends with it.
+pub struct ScriptCallOpen {
+    auto: Arc<AutoSession>,
+    id: String,
+}
+
+impl Drop for ScriptCallOpen {
+    fn drop(&mut self) {
+        self.auto.on_event("tool_execution_end", Some(&self.id));
     }
 }
 
@@ -1090,6 +1121,7 @@ mod tests {
             annotations: None,
             builtin: true,
             subagent_cwd: None,
+            script: None,
         };
         let mut session = AutoSession::new(None);
         session.budget = Some(0.3);
@@ -1157,6 +1189,7 @@ mod tests {
             annotations: None,
             builtin: true,
             subagent_cwd: None,
+            script: None,
         };
         assert!(
             session
@@ -1203,6 +1236,7 @@ mod tests {
             annotations: None,
             builtin: true,
             subagent_cwd: Some(folder),
+            script: None,
         };
         session.on_event("tool_execution_start", Some("task-call"));
         assert!(
@@ -1236,6 +1270,7 @@ mod tests {
                 annotations: None,
                 builtin: true,
                 subagent_cwd: None,
+                script: None,
             };
             assert!(
                 session

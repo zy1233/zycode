@@ -13,7 +13,7 @@ use tokio_util::sync::CancellationToken;
 use zycode_core::tool::UpdateSink;
 use zycode_core::{AgentTool, ToolAnnotations, ToolResult};
 
-use crate::fs_tools::finish_listing;
+use crate::fs_tools::{SCRIPT_RESULT_LIMIT, finish_listing, listing_for_script};
 use crate::grep_engine::{Match, Query};
 use crate::paths::{DEFAULT_IGNORE_DIRS, compile_glob, relative_slash, resolve_to_cwd};
 use crate::truncate::{GREP_MAX_LINE_LENGTH, truncate_line};
@@ -25,10 +25,14 @@ pub const DEFAULT_GREP_LIMIT: usize = 100;
 
 pub struct FindTool {
     pub cwd: PathBuf,
+    /// For a program, not for the model ([`crate::script_tools`]).
+    pub script: bool,
 }
 
 pub struct GrepTool {
     pub cwd: PathBuf,
+    /// For a program, not for the model ([`crate::script_tools`]).
+    pub script: bool,
 }
 
 fn ignored(name: &str) -> bool {
@@ -140,9 +144,12 @@ impl AgentTool for FindTool {
         abort_check(&signal)?;
         let pattern = req_str(&args, "pattern")?.to_string();
         let root = resolve_to_cwd(opt_str(&args, "path").unwrap_or("."), &self.cwd);
-        let limit = opt_u64(&args, "limit")
-            .map(|l| l as usize)
-            .unwrap_or(DEFAULT_FIND_LIMIT);
+        let given = opt_u64(&args, "limit").map(|l| l as usize);
+        let limit = given.unwrap_or(if self.script {
+            SCRIPT_RESULT_LIMIT
+        } else {
+            DEFAULT_FIND_LIMIT
+        });
         if !root.exists() {
             return Err(format!("Path not found: {}", root.display()));
         }
@@ -153,6 +160,10 @@ impl AgentTool for FindTool {
         .await
         .map_err(|e| e.to_string())??;
         abort_check(&signal)?;
+        if self.script {
+            let cut = results.len() >= limit && given.is_none();
+            return listing_for_script(&results, cut.then_some(limit));
+        }
         if results.is_empty() {
             return Ok(ToolResult::text("No files found matching pattern"));
         }
@@ -326,7 +337,12 @@ impl AgentTool for GrepTool {
         }
         let is_dir = root.is_dir();
         let context = usize::try_from(opt_u64(&args, "context").unwrap_or(0)).unwrap_or(usize::MAX);
-        let limit = (opt_u64(&args, "limit").unwrap_or(DEFAULT_GREP_LIMIT as u64) as usize).max(1);
+        let given = opt_u64(&args, "limit").map(|l| (l as usize).max(1));
+        let limit = given.unwrap_or(if self.script {
+            SCRIPT_RESULT_LIMIT
+        } else {
+            DEFAULT_GREP_LIMIT
+        });
         let pattern = req_str(&args, "pattern")?.to_string();
         let glob = opt_str(&args, "glob").map(str::to_string);
         let ignore_case = opt_bool(&args, "ignoreCase");
@@ -347,9 +363,14 @@ impl AgentTool for GrepTool {
         .map_err(|e| e.to_string())??;
         abort_check(&signal)?;
         if matches.is_empty() {
-            return Ok(ToolResult::text("No matches found"));
+            let text = if self.script { "" } else { "No matches found" };
+            return Ok(ToolResult::text(text));
         }
         let (rows, lines_truncated) = format_matches(&matches, &root, is_dir, context);
+        if self.script {
+            let cut = limit_reached && given.is_none();
+            return listing_for_script(&rows, cut.then_some(limit));
+        }
         let mut notices = Vec::new();
         let mut details = Map::new();
         if limit_reached {
@@ -401,6 +422,7 @@ mod tests {
         std::fs::write(dir.path().join("a.txt"), "one\ntwo needle\nthree\n").unwrap();
         std::fs::write(dir.path().join("bin.dat"), b"needle\0").unwrap();
         let tool = GrepTool {
+            script: false,
             cwd: dir.path().to_path_buf(),
         };
         let noop: UpdateSink = std::sync::Arc::new(|_| {});
@@ -435,6 +457,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("a.txt"), "one\ntwo needle\nthree\n").unwrap();
         let tool = GrepTool {
+            script: false,
             cwd: dir.path().to_path_buf(),
         };
         let noop: UpdateSink = std::sync::Arc::new(|_| {});
@@ -476,6 +499,7 @@ needle
         .unwrap();
         let noop: UpdateSink = std::sync::Arc::new(|_| {});
         let grep = GrepTool {
+            script: false,
             cwd: dir.path().to_path_buf(),
         };
         let r = grep
@@ -495,6 +519,7 @@ needle
             ]}])
         );
         let find = FindTool {
+            script: false,
             cwd: dir.path().to_path_buf(),
         };
         let r = find

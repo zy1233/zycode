@@ -69,6 +69,11 @@ impl McpTool {
         self.connection.name()
     }
 
+    /// Its calls have a page for the user (MCP Apps, when they are on).
+    pub(crate) fn has_page(&self) -> bool {
+        self.app.is_some()
+    }
+
     /// The name of the tool on its server.
     pub fn tool(&self) -> &str {
         &self.tool
@@ -129,5 +134,61 @@ impl AgentTool for McpTool {
             // the server answered, with an error (or with content that cannot be shown)
             Err(text) => Err(error_text_for_model(&text, self.connection.secrets())),
         }
+    }
+}
+
+/// The same tool for a program that the model wrote (code mode). The `details` of its result are
+/// the result of the server as it is: `content`, and `structuredContent` when there is one.
+/// Nothing is cut; a result of more than [`MAX_SCRIPT_RESULT_BYTES`] is an error.
+pub(crate) struct ScriptMcpTool(pub Arc<McpTool>);
+
+/// The most that one call gives to a program. It is large, because a picture is in it as Base64.
+const MAX_SCRIPT_RESULT_BYTES: usize = 16 << 20;
+
+#[async_trait]
+impl AgentTool for ScriptMcpTool {
+    fn name(&self) -> &str {
+        self.0.name()
+    }
+
+    fn label(&self) -> &str {
+        self.0.label()
+    }
+
+    fn description(&self) -> &str {
+        self.0.description()
+    }
+
+    fn parameters(&self) -> Value {
+        self.0.parameters()
+    }
+
+    fn annotations(&self) -> Option<ToolAnnotations> {
+        self.0.annotations()
+    }
+
+    async fn execute(
+        &self,
+        _tool_call_id: &str,
+        args: Value,
+        signal: CancellationToken,
+        _on_update: UpdateSink,
+    ) -> Result<ToolResult, String> {
+        let tool = &self.0;
+        let (raw, has_output_schema) = tool.connection.call(&tool.tool, args, &signal).await?;
+        // The same errors as for the model: `isError`, a missing structured result, audio.
+        convert_call_result(&raw, &tool.tool, has_output_schema)
+            .map_err(|text| error_text_for_model(&text, tool.connection.secrets()))?;
+        let mut result = json!({"content": raw.get("content").cloned().unwrap_or(json!([]))});
+        if let Some(structured) = raw.get("structuredContent").filter(|v| !v.is_null()) {
+            result["structuredContent"] = structured.clone();
+        }
+        let size = result.to_string().len();
+        if size > MAX_SCRIPT_RESULT_BYTES {
+            return Err(format!(
+                "The result has {size} bytes, and {MAX_SCRIPT_RESULT_BYTES} is the most for one call. Ask the tool for less."
+            ));
+        }
+        Ok(ToolResult::text("").with_details(result))
     }
 }

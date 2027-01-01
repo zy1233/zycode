@@ -154,8 +154,9 @@ paths = ["~/.zycode/skills", ".pi/skills"]
 # Read by the Rust TUI (`zypi`) only. Its interactive sessions run the Rust agent `pi-rust` by
 # default; `zypi -p` and `zypi --setup` always run the Python agent, because pi-rust has neither.
 # engine = "python"            # "rust" (default) or "python"; the variable ZYCODE_ENGINE wins.
-#                              # pi-rust has no `workflow`, no `codemode` and no Python extensions:
-#                              # use "python" for a project that needs them.
+#                              # pi-rust has no `workflow` and no Python extensions, and its
+#                              # `codemode` runs JavaScript: use "python" for a project that
+#                              # needs them or has Python scripts.
 # A command wins over `engine` (and PI_AGENT_COMMAND wins over it; Windows: prefer a venv python.exe):
 # command = "python -m pi_agent_cli"
 
@@ -249,6 +250,12 @@ paths = ["~/.zycode/skills", ".pi/skills"]
 # timeout_seconds = 120      # per-invocation timeout (1 to 600)
 # max_tool_calls = 100       # inner `tools.*` call budget per invocation (1 to 500)
 # max_output_kb = 64         # return text truncation threshold in KiB (4 to 512)
+#
+# The Rust agent (`pi-rust`) reads the same table, with two other defaults: enabled = false and
+# require_approval = false. Its scripts are JavaScript and run in a process of their own, which is
+# not a sandbox. `/codemode on | only | off` changes the mode for one session. It has no
+# `tool_search`, so `defer_mcp` does nothing there, and "only" hides the tools that a script can
+# call from the model.
 
 [btw]
 # Ephemeral side chat (`/btw <question>`): answers using a read-only snapshot of the main session

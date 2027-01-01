@@ -16,6 +16,8 @@ use crate::{abort_check, opt_str, opt_u64, req_str};
 
 pub struct ReadTool {
     pub cwd: PathBuf,
+    /// For a program, not for the model ([`crate::script_tools`]).
+    pub script: bool,
 }
 
 pub struct WriteTool {
@@ -24,6 +26,8 @@ pub struct WriteTool {
 
 pub struct LsTool {
     pub cwd: PathBuf,
+    /// For a program, not for the model ([`crate::script_tools`]).
+    pub script: bool,
 }
 
 pub const DEFAULT_LS_LIMIT: usize = 500;
@@ -100,6 +104,67 @@ pub fn read_text_output(
     Ok((t.content, Value::Null))
 }
 
+/// The same lines for a program: nothing is cut and nothing is added.
+fn read_text_for_script(
+    text: &str,
+    path: &str,
+    offset: Option<u64>,
+    limit: Option<u64>,
+) -> Result<String, String> {
+    let start = offset.map_or(0, |o| o.saturating_sub(1) as usize);
+    let selected = if start == 0 && limit.is_none() {
+        text.to_string()
+    } else {
+        let lines: Vec<&str> = text.split('\n').collect();
+        if start >= lines.len() {
+            return Err(format!(
+                "Offset {} is beyond end of file ({} lines total)",
+                start + 1,
+                lines.len()
+            ));
+        }
+        let count = limit.map_or(usize::MAX, |l| usize::try_from(l).unwrap_or(usize::MAX));
+        let end = start.saturating_add(count).min(lines.len());
+        lines[start..end].join("\n")
+    };
+    script_text(
+        selected,
+        &format!("Read a part of {path} with offset and limit, or use bash."),
+    )
+}
+
+/// The most that one call gives to a program.
+pub const SCRIPT_MAX_BYTES: usize = 1 << 20;
+
+/// `text` for a program, or an error when it is too long: a program must not work on a part of a
+/// text and take it for the whole.
+pub(crate) fn script_text(text: String, advice: &str) -> Result<String, String> {
+    if text.len() > SCRIPT_MAX_BYTES {
+        return Err(format!(
+            "The result has {}, and {} is the most for one call. {advice}",
+            format_size(text.len()),
+            format_size(SCRIPT_MAX_BYTES)
+        ));
+    }
+    Ok(text)
+}
+
+/// The rows of a listing for a program. `reached` is the default limit, when it cut the rows.
+pub(crate) fn listing_for_script(
+    rows: &[String],
+    reached: Option<usize>,
+) -> Result<ToolResult, String> {
+    if let Some(limit) = reached {
+        return Err(format!(
+            "There are more than {limit} results. Search for less, or give a larger limit."
+        ));
+    }
+    script_text(rows.join("\n"), "Search for less.").map(ToolResult::text)
+}
+
+/// The limit of `ls`, `find` and `grep` for a program that gives none.
+pub(crate) const SCRIPT_RESULT_LIMIT: usize = 10_000;
+
 #[async_trait]
 impl AgentTool for ReadTool {
     fn name(&self) -> &str {
@@ -154,6 +219,10 @@ impl AgentTool for ReadTool {
             });
         }
         let text = String::from_utf8_lossy(&data);
+        if self.script {
+            let (offset, limit) = (opt_u64(&args, "offset"), opt_u64(&args, "limit"));
+            return read_text_for_script(&text, path, offset, limit).map(ToolResult::text);
+        }
         let (output, details) = read_text_output(
             &text,
             path,
@@ -248,9 +317,12 @@ impl AgentTool for LsTool {
     ) -> Result<ToolResult, String> {
         abort_check(&signal)?;
         let dir = resolve_to_cwd(opt_str(&args, "path").unwrap_or("."), &self.cwd);
-        let limit = opt_u64(&args, "limit")
-            .map(|l| l as usize)
-            .unwrap_or(DEFAULT_LS_LIMIT);
+        let given = opt_u64(&args, "limit").map(|l| l as usize);
+        let limit = given.unwrap_or(if self.script {
+            SCRIPT_RESULT_LIMIT
+        } else {
+            DEFAULT_LS_LIMIT
+        });
         if !dir.exists() {
             return Err(format!("Path not found: {}", dir.display()));
         }
@@ -286,6 +358,10 @@ impl AgentTool for LsTool {
         .await
         .map_err(|e| e.to_string())??;
         abort_check(&signal)?;
+        if self.script {
+            let cut = limit_reached && given.is_none();
+            return listing_for_script(&results, cut.then_some(limit));
+        }
         if results.is_empty() {
             return Ok(ToolResult::text("(empty directory)"));
         }

@@ -169,6 +169,8 @@ pub struct AgentConfig {
     pub advisor: AdvisorConfig,
     /// `[swarm]`: the `swarm` tool (multi-agent M4, version 1). Off by default.
     pub swarm: SwarmConfig,
+    /// `[codemode]`: the `codemode` tool ([`crate::codemode`]). Off by default in `pi-rust`.
+    pub codemode: crate::codemode::Settings,
     /// `[task]`: `enabled = false` removes the `task` tool (for the single-agent row of the
     /// swarm comparison).
     pub task: TaskToolConfig,
@@ -670,6 +672,96 @@ fn read_swarm(value: Option<&Toml>, notes: &mut Vec<String>) -> SwarmConfig {
         }
     }
     config
+}
+
+/// `[codemode]` (`_codemode_config`): the table of `pi-python`, with other defaults for `enabled`
+/// and `require_approval`. `defer_mcp` is a key of `pi-python` only, so it is known and unused.
+fn read_codemode(value: Option<&Toml>, notes: &mut Vec<String>) -> crate::codemode::Settings {
+    use crate::codemode::{Mode, Settings};
+    let defaults = Settings::default();
+    let table = match value {
+        None => return defaults,
+        Some(Toml::Table(table)) => table,
+        Some(_) => {
+            notes.push("codemode in agent.toml is not a table, and it is ignored.".into());
+            return defaults;
+        }
+    };
+    let keys = [
+        "enabled",
+        "mode",
+        "defer_mcp",
+        "require_approval",
+        "timeout_seconds",
+        "max_tool_calls",
+        "max_output_kb",
+    ];
+    for key in table.keys().filter(|key| !keys.contains(&key.as_str())) {
+        notes.push(format!(
+            "The key \"{key}\" in [codemode] is not known, and it is ignored."
+        ));
+    }
+    let mut flag = |key: &str, default: bool| match table.get(key) {
+        None => default,
+        Some(Toml::Boolean(on)) => *on,
+        Some(_) => {
+            notes.push(format!(
+                "{key} in [codemode] must be true or false. The agent uses {default}."
+            ));
+            default
+        }
+    };
+    let enabled = flag("enabled", false);
+    let require_approval = flag("require_approval", defaults.require_approval);
+    let on = match table.get("mode").map(|mode| {
+        mode.as_str()
+            .map(|mode| mode.trim().to_lowercase())
+            .unwrap_or_default()
+    }) {
+        None => Mode::Hybrid,
+        Some(mode) if mode == "hybrid" => Mode::Hybrid,
+        Some(mode) if mode == "only" => Mode::Only,
+        Some(_) => {
+            notes.push(
+                "mode in [codemode] must be \"hybrid\" or \"only\". The agent uses \"hybrid\"."
+                    .into(),
+            );
+            Mode::Hybrid
+        }
+    };
+    let timeout_seconds = match table.get("timeout_seconds").map(|value| match value {
+        Toml::Integer(n) => *n as f64,
+        Toml::Float(f) => *f,
+        _ => f64::NAN,
+    }) {
+        None => defaults.timeout_seconds,
+        Some(seconds) if (1.0..=600.0).contains(&seconds) => seconds,
+        Some(_) => {
+            notes.push(format!(
+                "timeout_seconds in [codemode] must be a number from 1 to 600. The agent uses {} seconds.",
+                format_g(defaults.timeout_seconds)
+            ));
+            defaults.timeout_seconds
+        }
+    };
+    let mut whole = |key: &str, default: u32, low: u32, high: u32, unit: &str| match table.get(key)
+    {
+        None => default,
+        Some(Toml::Integer(n)) if (i64::from(low)..=i64::from(high)).contains(n) => *n as u32,
+        Some(_) => {
+            notes.push(format!(
+                "{key} in [codemode] must be a whole number from {low} to {high}. The agent uses {default}{unit}."
+            ));
+            default
+        }
+    };
+    Settings {
+        mode: if enabled { on } else { Mode::Off },
+        require_approval,
+        timeout_seconds,
+        max_tool_calls: whole("max_tool_calls", defaults.max_tool_calls, 1, 500, ""),
+        max_output_kb: whole("max_output_kb", defaults.max_output_kb, 4, 512, " KB"),
+    }
 }
 
 /// `_task_tool_config`: only `enabled`.
@@ -1585,6 +1677,7 @@ pub fn load_config(home: &Path) -> AgentConfig {
     let auto = read_auto(table.get("auto"), &mut notes);
     let advisor = read_advisor(table.get("advisor"), &mut notes);
     let swarm = read_swarm(table.get("swarm"), &mut notes);
+    let codemode = read_codemode(table.get("codemode"), &mut notes);
     let task = read_task(table.get("task"), &mut notes);
     let memory = read_memory(table.get("memory"), &mut notes);
     let post_edit_checks = read_post_edit_checks(table.get("post_edit_checks"), &mut notes);
@@ -1635,6 +1728,7 @@ pub fn load_config(home: &Path) -> AgentConfig {
         auto,
         advisor,
         swarm,
+        codemode,
         task,
         memory,
         post_edit_checks,
@@ -1792,6 +1886,35 @@ tokenizer = "llama"
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("agent.toml"), text).unwrap();
         load_config(dir.path())
+    }
+
+    #[test]
+    fn codemode_is_off_by_default_and_reads_the_table_of_pi_python() {
+        use crate::codemode::{Mode, Settings};
+        assert_eq!(config_of("").codemode, Settings::default());
+        // A table that turns nothing on leaves it off, also with a mode.
+        let off = config_of("[codemode]\nmode = \"only\"\ndefer_mcp = false\n");
+        assert_eq!(off.codemode.mode, Mode::Off);
+        assert!(off.notes.is_empty(), "{:?}", off.notes);
+        let set = config_of(
+            "[codemode]\nenabled = true\nmode = \"only\"\nrequire_approval = true\ntimeout_seconds = 30\nmax_tool_calls = 500\nmax_output_kb = 4\n",
+        );
+        assert_eq!(
+            set.codemode,
+            Settings {
+                mode: Mode::Only,
+                require_approval: true,
+                timeout_seconds: 30.0,
+                max_tool_calls: 500,
+                max_output_kb: 4,
+            }
+        );
+        assert!(set.notes.is_empty(), "{:?}", set.notes);
+        let wrong = config_of(
+            "[codemode]\nenabled = \"yes\"\nmode = \"all\"\ntimeout_seconds = 601\nmax_tool_calls = 0\nmax_output_kb = 2.5\nextra = 1\n",
+        );
+        assert_eq!(wrong.codemode, Settings::default());
+        assert_eq!(wrong.notes.len(), 6, "{:?}", wrong.notes);
     }
 
     #[test]

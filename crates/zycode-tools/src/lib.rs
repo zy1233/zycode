@@ -59,6 +59,7 @@ pub fn coding_tools_with_env(
 }
 
 /// What a session sets for the `bash` tool.
+#[derive(Clone)]
 pub struct BashOptions {
     /// The limits of each call, by its id ([`BashLimits`]).
     pub limits_for_call: Option<LimitsForCall>,
@@ -80,21 +81,46 @@ impl Default for BashOptions {
 
 /// The coding tools, with everything that a session can set for `bash`.
 pub fn coding_tools_with_options(cwd: &Path, bash: BashOptions) -> Vec<ToolRef> {
+    tools(cwd, bash, false)
+}
+
+/// The same tools for a program that the model wrote (code mode), not for the model itself.
+///
+/// The results are for code: no notes for the reader (`[Showing lines ...]`), an empty text for
+/// no result, and no silent cut. What is longer than [`fs_tools::SCRIPT_MAX_BYTES`] is an error;
+/// `bash` keeps the end and says so. The `details` of `bash` are `{output, exit_code, truncated}`
+/// (and `full_output_path` when the output is cut), and a command that ends with another code
+/// than 0 is a result, not an error.
+pub fn script_tools(cwd: &Path, bash: BashOptions) -> Vec<ToolRef> {
+    tools(cwd, bash, true)
+}
+
+fn tools(cwd: &Path, bash: BashOptions, script: bool) -> Vec<ToolRef> {
     let cwd: PathBuf = cwd.to_path_buf();
     vec![
-        Arc::new(ReadTool { cwd: cwd.clone() }),
+        Arc::new(ReadTool {
+            cwd: cwd.clone(),
+            script,
+        }),
         Arc::new(BashTool {
             cwd: cwd.clone(),
             shell_path: None,
             limits_for_call: bash.limits_for_call,
             session_env: bash.session_env,
             default_timeout_seconds: bash.default_timeout_seconds,
+            script,
         }),
         Arc::new(EditTool { cwd: cwd.clone() }),
         Arc::new(WriteTool { cwd: cwd.clone() }),
-        Arc::new(GrepTool { cwd: cwd.clone() }),
-        Arc::new(FindTool { cwd: cwd.clone() }),
-        Arc::new(LsTool { cwd }),
+        Arc::new(GrepTool {
+            cwd: cwd.clone(),
+            script,
+        }),
+        Arc::new(FindTool {
+            cwd: cwd.clone(),
+            script,
+        }),
+        Arc::new(LsTool { cwd, script }),
     ]
 }
 

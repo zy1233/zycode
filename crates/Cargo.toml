@@ -46,6 +46,7 @@ zycode-harness = { path = "zycode-harness", version = "1.12.0", package = "zycod
 zycode-safety = { path = "zycode-safety", version = "1.12.0", package = "zycode-pi-safety" }
 zycode-mcp = { path = "zycode-mcp", version = "1.12.0", package = "zycode-pi-mcp" }
 zycode-web = { path = "zycode-web", version = "1.12.0", package = "zycode-pi-web" }
+zycode-codemode = { path = "zycode-codemode", version = "1.12.0", package = "zycode-pi-codemode" }
 zycode-session = { path = "zycode-session", version = "1.12.0", package = "zycode-pi-session" }
 async-trait = "0.1"
 # The ACP schema types of the typed session service (`zycode-session`): the version that zypi uses

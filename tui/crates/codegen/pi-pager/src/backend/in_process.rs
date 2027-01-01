@@ -90,6 +90,12 @@ pub const RESYNC_BEGIN: &str = "zypi/session/resync_begin";
 /// The rebuild of a session's view is done (`sessionId`, `running`).
 pub const RESYNC_END: &str = "zypi/session/resync_end";
 
+/// A script of pi-rust's `codemode` runs in a process of its own: this program, started again
+/// with a hidden argument. In such a process this does not return. Call it first in `main`.
+pub fn run_codemode_worker_if_asked() {
+    zycode_acp::codemode::run_if_worker();
+}
+
 /// `true` in an agent scope (`zycode_core::panic_scope`): the panic hook of `zypi` lets a panic
 /// there unwind to the agent's `catch_unwind`.
 pub fn in_agent_scope() -> bool {

@@ -33,6 +33,7 @@ toml.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 uuid.workspace = true
+zycode-codemode.workspace = true
 zycode-core.workspace = true
 zycode-harness.workspace = true
 zycode-llm.workspace = true
