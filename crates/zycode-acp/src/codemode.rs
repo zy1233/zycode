@@ -1,5 +1,5 @@
 //! The `codemode` tool: the model writes one JavaScript script that calls the tools of the
-//! session (`docs/specs/2027-01-01-rust-code-mode.md`). Off by default.
+//! session (`docs/specs/2027-01-01-rust-code-mode.md`). On by default.
 //!
 //! The script runs in `zycode-codemode`; this module gives it the tools. Each call of it goes
 //! the way of a call of the model: the arguments are checked, then the session's permission
@@ -142,7 +142,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            mode: Mode::Off,
+            mode: Mode::Hybrid,
             require_approval: false,
             timeout_seconds: 120.0,
             max_tool_calls: 100,

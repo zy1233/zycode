@@ -97,7 +97,7 @@ async fn ask_mode_asks_then_runs_the_allowed_write() {
         .map(|t| t["function"]["name"].as_str().unwrap())
         .collect();
     // The built-in tools, then `fetch_url` (`pi-web-access`), then `task` (`advisor` is off: no
-    // `[advisor]` model). No goal tools before `/goal`, no `web_search` without a provider.
+    // `[advisor]` model), and `codemode`. No goal tools before `/goal`, no `web_search` without a provider.
     assert_eq!(
         tools,
         [
@@ -111,7 +111,8 @@ async fn ask_mode_asks_then_runs_the_allowed_write() {
             "fetch_url",
             "enter_plan",
             "submit_plan",
-            "task"
+            "task",
+            "codemode"
         ]
     );
     let last_message = requests[1]["messages"]

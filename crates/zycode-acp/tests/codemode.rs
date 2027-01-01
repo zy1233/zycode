@@ -10,7 +10,9 @@ use serde_json::{Value, json};
 mod support;
 use support::*;
 
-const ON: &str = "[codemode]\nenabled = true\n";
+/// The default. The table is there for more keys.
+const ON: &str = "[codemode]\n";
+const OFF: &str = "[codemode]\nenabled = false\n";
 
 struct Run {
     client: Client,
@@ -127,7 +129,7 @@ impl Run {
 }
 
 #[tokio::test]
-async fn it_is_off_until_the_user_turns_it_on_and_the_session_keeps_the_choice() {
+async fn it_is_on_until_the_user_turns_it_off_and_the_session_keeps_the_choice() {
     let bodies = vec![
         text_reply("a"),
         text_reply("b"),
@@ -135,16 +137,19 @@ async fn it_is_off_until_the_user_turns_it_on_and_the_session_keeps_the_choice()
         text_reply("d"),
     ];
     let mut run = Run::start("ask", "", bodies).await;
+    let guideline = "Use `codemode` when a job needs many tool calls";
     run.prompt("one").await;
-    assert!(!run.tools(0).contains(&"codemode".to_string()));
+    assert!(run.tools(0).contains(&"codemode".to_string()));
+    let system = run.request(0)["messages"][0]["content"].to_string();
+    assert!(system.contains(guideline));
     run.prompt("/codemode").await;
-    assert!(run.said().contains("Code mode is off"));
-    run.prompt("/codemode on").await;
     assert!(run.said().contains("Code mode is on"));
+    run.prompt("/codemode off").await;
+    assert!(run.said().contains("Code mode is off"));
     run.prompt("two").await;
-    assert!(run.tools(1).contains(&"codemode".to_string()));
+    assert!(!run.tools(1).contains(&"codemode".to_string()));
     let system = run.request(1)["messages"][0]["content"].to_string();
-    assert!(system.contains("Use `codemode` when a job needs many tool calls"));
+    assert!(!system.contains(guideline));
 
     // The session is opened again in a new process.
     let home = run._home.path().to_path_buf();
@@ -155,10 +160,21 @@ async fn it_is_off_until_the_user_turns_it_on_and_the_session_keeps_the_choice()
     let params = json!({"sessionId": run.session, "cwd": run.work, "mcpServers": []});
     run.client.call("session/load", params).await;
     run.prompt("three").await;
-    assert!(run.tools(2).contains(&"codemode".to_string()));
-    run.prompt("/codemode off").await;
+    assert!(!run.tools(2).contains(&"codemode".to_string()));
+    run.prompt("/codemode on").await;
     run.prompt("four").await;
-    assert!(!run.tools(3).contains(&"codemode".to_string()));
+    assert!(run.tools(3).contains(&"codemode".to_string()));
+}
+
+#[tokio::test]
+async fn the_setting_turns_it_off_and_the_command_turns_it_on() {
+    let bodies = vec![text_reply("a"), text_reply("b")];
+    let mut run = Run::start("ask", OFF, bodies).await;
+    run.prompt("one").await;
+    assert!(!run.tools(0).contains(&"codemode".to_string()));
+    run.prompt("/codemode on").await;
+    run.prompt("two").await;
+    assert!(run.tools(1).contains(&"codemode".to_string()));
 }
 
 #[tokio::test]
