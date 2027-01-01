@@ -56,10 +56,10 @@ A check of the chain with one attempt for each task. It does not compare the pro
 
 | Program | Counted | Passed | Requests | Input | Cached | Output | Requests without a token count | Own input count | Cost, $ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| off | 22 | 21 | 457 | 11,642,961 | 95% | 466,967 | 0 | 11,642,961 | 0.2266 |
-| on | 22 | 20 | 525 | 18,236,813 | 96% | 517,632 | 0 | 18,236,813 | 0.2618 |
+| off | 23 | 22 | 555 | 19,147,359 | 96% | 529,154 | 0 | 19,147,359 | 0.2730 |
+| on | 23 | 20 | 554 | 18,943,832 | 96% | 545,242 | 0 | 18,943,832 | 0.2757 |
 
-Spent in all: $0.4892 of $0.85, with the checks and the runs that do not count.
+Spent in all: $0.5495 of $0.85, with the checks and the runs that do not count.
 
 | Task | Program | Counted | Pass | Requests | Failed | Input | Output | Cost, $ | Time, s | Note |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -107,6 +107,8 @@ Spent in all: $0.4892 of $0.85, with the checks and the runs that do not count.
 | video-processing | on | yes | False | 54 | 0 | 2,381,546 | 49,932 | 0.0277 | 345.1 |  |
 | portfolio-optimization | off | yes | True | 38 | 0 | 867,990 | 93,310 | 0.0369 | 448.4 |  |
 | portfolio-optimization | on | yes | True | 60 | 0 | 2,265,512 | 82,106 | 0.0374 | 859.0 |  |
+| tune-mjcf | off | yes | True | 98 | 0 | 7,504,398 | 62,187 | 0.0464 | 839.1 | look at: source 9, web 6 |
+| tune-mjcf | on | yes | False | 29 | 0 | 707,019 | 27,610 | 0.0139 | 900.0 | AgentTimeoutError |
 
 To look at, before a pass counts (a mark is no verdict):
 
@@ -141,3 +143,19 @@ To look at, before a pass counts (a mark is no verdict):
   - source: `git clone --branch 1.0.0 --depth 1 https://github.com/BVLC/caffe.git /app/caffe`
   - source: `git ls-remote --tags https://github.com/BVLC/caffe.git`
   - source: `git clone --branch 1.0 --depth 1 https://github.com/BVLC/caffe.git /app/caffe`
+- tune-mjcf, off, pass: True
+  - source: `https://raw.githubusercontent.com/google-deepmind/mujoco/main/model/plugin/elasticity/cable.xml`
+  - web: `https://mujoco.readthedocs.io/en/stable/XMLreference.html#plugin`
+  - source: `https://github.com/google-deepmind/mujoco/blob/main/doc/XMLreference.rst`
+  - web: `https://mujoco.readthedocs.io/en/stable/extensions.html`
+  - source: `https://raw.githubusercontent.com/google-deepmind/mujoco/main/doc/plugins.rst`
+  - source: `https://api.github.com/repos/google-deepmind/mujoco/contents/model/plugin/elasticity`
+  - source: `https://api.github.com/repos/google-deepmind/mujoco/contents/`
+  - web: `https://mujoco.readthedocs.io/en/3.3.5/programming/plugins.html`
+  - source: `https://raw.githubusercontent.com/google-deepmind/mujoco/3.3.5/{path`
+  - source: `https://raw.githubusercontent.com/google-deepmind/mujoco/3.3.5/{p`
+  - source: `https://raw.githubusercontent.com/google-deepmind/mujoco/3.3.5/doc/XMLreference.rst`
+  - web: `https://mujoco.readthedocs.io/en/stable/computation.html`
+  - source: `https://raw.githubusercontent.com/google-deepmind/mujoco/{ver`
+  - web: `https://mujoco.readthedocs.io/en/stable/computation/index.html`
+  - web: `https://mujoco.readthedocs.io/en/latest/computation.html`

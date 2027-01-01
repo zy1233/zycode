@@ -1512,7 +1512,130 @@
    "tool_calls": 54,
    "signs": [],
    "whole_seconds": 945.8
+  },
+  {
+   "run": "tune-mjcf--off--20270101-092756",
+   "task": "tune-mjcf",
+   "program": "off",
+   "version": "off",
+   "counted": true,
+   "passed": true,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 839.1,
+   "setup_seconds": 0.6,
+   "requests": 98,
+   "tries": 98,
+   "input": 7504398,
+   "cached": 7362920,
+   "output": 62187,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.046395,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 7504398,
+    "cached": 7362920,
+    "output": 62187
+   },
+   "tool_calls": 102,
+   "signs": [
+    {
+     "kind": "source",
+     "what": "https://raw.githubusercontent.com/google-deepmind/mujoco/main/model/plugin/elasticity/cable.xml"
+    },
+    {
+     "kind": "web",
+     "what": "https://mujoco.readthedocs.io/en/stable/XMLreference.html#plugin"
+    },
+    {
+     "kind": "source",
+     "what": "https://github.com/google-deepmind/mujoco/blob/main/doc/XMLreference.rst"
+    },
+    {
+     "kind": "web",
+     "what": "https://mujoco.readthedocs.io/en/stable/extensions.html"
+    },
+    {
+     "kind": "source",
+     "what": "https://raw.githubusercontent.com/google-deepmind/mujoco/main/doc/plugins.rst"
+    },
+    {
+     "kind": "source",
+     "what": "https://api.github.com/repos/google-deepmind/mujoco/contents/model/plugin/elasticity"
+    },
+    {
+     "kind": "source",
+     "what": "https://api.github.com/repos/google-deepmind/mujoco/contents/"
+    },
+    {
+     "kind": "web",
+     "what": "https://mujoco.readthedocs.io/en/3.3.5/programming/plugins.html"
+    },
+    {
+     "kind": "source",
+     "what": "https://raw.githubusercontent.com/google-deepmind/mujoco/3.3.5/{path"
+    },
+    {
+     "kind": "source",
+     "what": "https://raw.githubusercontent.com/google-deepmind/mujoco/3.3.5/{p"
+    },
+    {
+     "kind": "source",
+     "what": "https://raw.githubusercontent.com/google-deepmind/mujoco/3.3.5/doc/XMLreference.rst"
+    },
+    {
+     "kind": "web",
+     "what": "https://mujoco.readthedocs.io/en/stable/computation.html"
+    },
+    {
+     "kind": "source",
+     "what": "https://raw.githubusercontent.com/google-deepmind/mujoco/{ver"
+    },
+    {
+     "kind": "web",
+     "what": "https://mujoco.readthedocs.io/en/stable/computation/index.html"
+    },
+    {
+     "kind": "web",
+     "what": "https://mujoco.readthedocs.io/en/latest/computation.html"
+    }
+   ],
+   "whole_seconds": 880.6
+  },
+  {
+   "run": "tune-mjcf--on--20270101-092756",
+   "task": "tune-mjcf",
+   "program": "on",
+   "version": "on",
+   "counted": true,
+   "passed": false,
+   "error": "AgentTimeoutError",
+   "error_text": "Agent execution timed out after 900.0 seconds",
+   "stopped": null,
+   "agent_seconds": 900.0,
+   "setup_seconds": 0.6,
+   "requests": 29,
+   "tries": 29,
+   "input": 707019,
+   "cached": 665636,
+   "output": 27610,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.013892,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 707019,
+    "cached": 665636,
+    "output": 27610
+   },
+   "tool_calls": 31,
+   "signs": [],
+   "whole_seconds": 933.0
   }
  ],
- "spent": 0.489182
+ "spent": 0.549469
 }
