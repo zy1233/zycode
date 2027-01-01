@@ -56,12 +56,14 @@ A check of the chain with one attempt for each task. It does not compare the pro
 
 | Program | Counted | Passed | Requests | Input | Cached | Output | Requests without a token count | Own input count | Cost, $ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| on | 1 | 1 | 12 | 94,708 | 91% | 3,569 | 0 | 94,708 | 0.0020 |
-| off | 1 | 1 | 8 | 57,080 | 86% | 2,876 | 0 | 57,080 | 0.0016 |
+| on | 2 | 2 | 21 | 166,514 | 88% | 7,155 | 0 | 166,514 | 0.0042 |
+| off | 2 | 2 | 12 | 75,002 | 87% | 3,917 | 0 | 75,002 | 0.0022 |
 
-Spent in all: $0.0038 of $0.85, with the checks and the runs that do not count.
+Spent in all: $0.0066 of $0.85, with the checks and the runs that do not count.
 
 | Task | Program | Counted | Pass | Requests | Failed | Input | Output | Cost, $ | Time, s | Note |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
 | fix-git | on | yes | True | 12 | 0 | 94,708 | 3,569 | 0.0020 | 17.9 |  |
 | fix-git | off | yes | True | 8 | 0 | 57,080 | 2,876 | 0.0016 | 13.5 |  |
+| code-from-image | on | yes | True | 9 | 0 | 71,806 | 3,586 | 0.0022 | 18.6 |  |
+| code-from-image | off | yes | True | 4 | 0 | 17,922 | 1,041 | 0.0006 | 5.4 |  |

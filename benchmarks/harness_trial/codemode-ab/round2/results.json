@@ -110,7 +110,69 @@
    "tool_calls": 7,
    "signs": [],
    "whole_seconds": 34.9
+  },
+  {
+   "run": "code-from-image--on--20270101-095203",
+   "task": "code-from-image",
+   "program": "on",
+   "version": "on",
+   "counted": true,
+   "passed": true,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 18.6,
+   "setup_seconds": 0.6,
+   "requests": 9,
+   "tries": 9,
+   "input": 71806,
+   "cached": 60052,
+   "output": 3586,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.002198,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 71806,
+    "cached": 60052,
+    "output": 3586
+   },
+   "tool_calls": 9,
+   "signs": [],
+   "whole_seconds": 40.8
+  },
+  {
+   "run": "code-from-image--off--20270101-095203",
+   "task": "code-from-image",
+   "program": "off",
+   "version": "off",
+   "counted": true,
+   "passed": true,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 5.4,
+   "setup_seconds": 0.6,
+   "requests": 4,
+   "tries": 4,
+   "input": 17922,
+   "cached": 15568,
+   "output": 1041,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.00056,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 17922,
+    "cached": 15568,
+    "output": 1041
+   },
+   "tool_calls": 3,
+   "signs": [],
+   "whole_seconds": 28.1
   }
  ],
- "spent": 0.003834
+ "spent": 0.006593
 }
