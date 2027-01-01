@@ -1,0 +1,844 @@
+{
+ "rounds": [
+  "round1",
+  "round2"
+ ],
+ "left_out": [],
+ "passes_taken_away": [],
+ "not_complete": [],
+ "programs": {
+  "on": {
+   "runs": 48,
+   "passes": 41,
+   "pass_rate": 0.8541666666666666,
+   "cost_per_pass": 0.014288682926829268,
+   "weighted_tokens": 12317110.0,
+   "upper_limits": 0,
+   "timeouts": 3,
+   "by_round": {
+    "1": {
+     "passes": 21,
+     "runs": 24,
+     "cost": 0.324034
+    },
+    "2": {
+     "passes": 20,
+     "runs": 24,
+     "cost": 0.261802
+    }
+   },
+   "cost": 0.585836,
+   "requests": 1115,
+   "input": 31564898,
+   "cached": 30236860,
+   "output": 1235425,
+   "agent_seconds": 14020.8
+  },
+  "off": {
+   "runs": 48,
+   "passes": 45,
+   "pass_rate": 0.9375,
+   "cost_per_pass": 0.012340733333333333,
+   "weighted_tokens": 12466851.200000001,
+   "upper_limits": 0,
+   "timeouts": 0,
+   "by_round": {
+    "1": {
+     "passes": 23,
+     "runs": 24,
+     "cost": 0.294885
+    },
+    "2": {
+     "passes": 22,
+     "runs": 24,
+     "cost": 0.260448
+    }
+   },
+   "cost": 0.555333,
+   "requests": 1096,
+   "input": 34371436,
+   "cached": 32991776,
+   "output": 1122209,
+   "agent_seconds": 13321.9
+  }
+ },
+ "pairs": {
+  "on/off": {
+   "cost": {
+    "value": 1.0549274039180097,
+    "interval": [
+     0.7952912555996144,
+     1.394904615881938
+    ]
+   },
+   "requests": {
+    "value": 1.0173357664233578,
+    "interval": [
+     0.7770167427701674,
+     1.3249475890985325
+    ]
+   },
+   "cost_per_pass": {
+    "value": 1.1578471506417178,
+    "interval": [
+     0.9060679002954514,
+     1.4953739042167729
+    ]
+   },
+   "weighted_per_pass": {
+    "value": 1.0843780078399172,
+    "interval": [
+     0.7251301531486811,
+     1.6426983693336403
+    ]
+   },
+   "pass_rate_gap": {
+    "value": -0.08333333333333337,
+    "interval": [
+     -0.1875,
+     0.0
+    ]
+   },
+   "verdict": "no difference shown",
+   "influence": [
+    [
+     "tune-mjcf",
+     1.1614136560911934
+    ],
+    [
+     "dna-insert",
+     0.9553044993395723
+    ]
+   ]
+  }
+ },
+ "all_passed": {
+  "runs_each": 41,
+  "cost": {
+   "on": 0.457685,
+   "off": 0.39468600000000004
+  }
+ },
+ "tasks": {
+  "caffe-cifar-10": {
+   "on": {
+    "passes": 2,
+    "runs": 2,
+    "passed": [
+     true,
+     true
+    ],
+    "cost": 0.021923500000000002,
+    "requests": 50.0,
+    "input": 2662262.5,
+    "cached": 2579560.0,
+    "output": 31358.0,
+    "agent_seconds": 1362.6
+   },
+   "off": {
+    "passes": 2,
+    "runs": 2,
+    "passed": [
+     true,
+     true
+    ],
+    "cost": 0.020854499999999998,
+    "requests": 59.5,
+    "input": 2690381.5,
+    "cached": 2602294.0,
+    "output": 27097.0,
+    "agent_seconds": 1421.8
+   }
+  },
+  "chess-best-move": {
+   "on": {
+    "passes": 2,
+    "runs": 2,
+    "passed": [
+     true,
+     true
+    ],
+    "cost": 0.007973000000000001,
+    "requests": 11.5,
+    "input": 78333.5,
+    "cached": 69686.0,
+    "output": 20652.5,
+    "agent_seconds": 105.0
+   },
+   "off": {
+    "passes": 2,
+    "runs": 2,
+    "passed": [
+     true,
+     true
+    ],
+    "cost": 0.0122605,
+    "requests": 11.0,
+    "input": 69606.5,
+    "cached": 63612.0,
+    "output": 33468.5,
+    "agent_seconds": 103.9
+   }
+  },
+  "code-from-image": {
+   "on": {
+    "passes": 2,
+    "runs": 2,
+    "passed": [
+     true,
+     true
+    ],
+    "cost": 0.0017764999999999999,
+    "requests": 8.5,
+    "input": 61463.0,
+    "cached": 52314.0,
+    "output": 2947.0,
+    "agent_seconds": 15.600000000000001
+   },
+   "off": {
+    "passes": 2,
+    "runs": 2,
+    "passed": [
+     true,
+     true
+    ],
+    "cost": 0.0005644999999999999,
+    "requests": 4.0,
+    "input": 17737.5,
+    "cached": 15376.0,
+    "output": 1053.0,
+    "agent_seconds": 5.4
+   }
+  },
+  "constraints-scheduling": {
+   "on": {
+    "passes": 2,
+    "runs": 2,
+    "passed": [
+     true,
+     true
+    ],
+    "cost": 0.0026544999999999997,
+    "requests": 5.0,
+    "input": 32946.0,
+    "cached": 27716.0,
+    "output": 6379.5,
+    "agent_seconds": 17.950000000000003
+   },
+   "off": {
+    "passes": 2,
+    "runs": 2,
+    "passed": [
+     true,
+     true
+    ],
+    "cost": 0.00232,
+    "requests": 4.5,
+    "input": 27403.5,
+    "cached": 22538.0,
+    "output": 5526.0,
+    "agent_seconds": 16.0
+   }
+  },
+  "dna-insert": {
+   "on": {
+    "passes": 1,
+    "runs": 2,
+    "passed": [
+     true,
+     false
+    ],
+    "cost": 0.0379735,
+    "requests": 50.0,
+    "input": 2867215.0,
+    "cached": 2774056.0,
+    "output": 74013.0,
+    "agent_seconds": 314.85
+   },
+   "off": {
+    "passes": 1,
+    "runs": 2,
+    "passed": [
+     true,
+     false
+    ],
+    "cost": 0.010794,
+    "requests": 15.0,
+    "input": 216868.0,
+    "cached": 193676.0,
+    "output": 25094.5,
+    "agent_seconds": 118.75
+   }
+  },
+  "fix-code-vulnerability": {
+   "on": {
+    "passes": 2,
+    "runs": 2,
+    "passed": [
+     true,
+     true
+    ],
+    "cost": 0.0059759999999999995,
+    "requests": 22.0,
+    "input": 381603.0,
+    "cached": 356408.0,
+    "output": 9998.5,
+    "agent_seconds": 45.1
+   },
+   "off": {
+    "passes": 2,
+    "runs": 2,
+    "passed": [
+     true,
+     true
+    ],
+    "cost": 0.0037194999999999997,
+    "requests": 19.0,
+    "input": 225954.5,
+    "cached": 209884.0,
+    "output": 6214.0,
+    "agent_seconds": 30.6
+   }
+  },
+  "fix-git": {
+   "on": {
+    "passes": 2,
+    "runs": 2,
+    "passed": [
+     true,
+     true
+    ],
+    "cost": 0.002018,
+    "requests": 9.5,
+    "input": 71364.0,
+    "cached": 63438.0,
+    "output": 3818.0,
+    "agent_seconds": 17.5
+   },
+   "off": {
+    "passes": 2,
+    "runs": 2,
+    "passed": [
+     true,
+     true
+    ],
+    "cost": 0.0017785000000000001,
+    "requests": 8.5,
+    "input": 55329.0,
+    "cached": 47322.0,
+    "output": 3209.5,
+    "agent_seconds": 14.35
+   }
+  },
+  "hf-model-inference": {
+   "on": {
+    "passes": 2,
+    "runs": 2,
+    "passed": [
+     true,
+     true
+    ],
+    "cost": 0.0018115,
+    "requests": 11.0,
+    "input": 66540.5,
+    "cached": 60476.0,
+    "output": 3617.0,
+    "agent_seconds": 32.0
+   },
+   "off": {
+    "passes": 2,
+    "runs": 2,
+    "passed": [
+     true,
+     true
+    ],
+    "cost": 0.001764,
+    "requests": 11.0,
+    "input": 58404.5,
+    "cached": 52860.0,
+    "output": 3629.0,
+    "agent_seconds": 34.45
+   }
+  },
+  "kv-store-grpc": {
+   "on": {
+    "passes": 2,
+    "runs": 2,
+    "passed": [
+     true,
+     true
+    ],
+    "cost": 0.0037025,
+    "requests": 12.5,
+    "input": 81714.0,
+    "cached": 75050.0,
+    "output": 8817.0,
+    "agent_seconds": 43.05
+   },
+   "off": {
+    "passes": 2,
+    "runs": 2,
+    "passed": [
+     true,
+     true
+    ],
+    "cost": 0.0035025,
+    "requests": 16.5,
+    "input": 128601.5,
+    "cached": 119802.0,
+    "output": 7563.5,
+    "agent_seconds": 42.55
+   }
+  },
+  "large-scale-text-editing": {
+   "on": {
+    "passes": 1,
+    "runs": 2,
+    "passed": [
+     true,
+     false
+    ],
+    "cost": 0.0176025,
+    "requests": 26.5,
+    "input": 356165.5,
+    "cached": 337474.0,
+    "output": 44626.5,
+    "agent_seconds": 726.0500000000001
+   },
+   "off": {
+    "passes": 2,
+    "runs": 2,
+    "passed": [
+     true,
+     true
+    ],
+    "cost": 0.014881499999999999,
+    "requests": 27.5,
+    "input": 914182.5,
+    "cached": 871862.0,
+    "output": 29072.0,
+    "agent_seconds": 464.05
+   }
+  },
+  "log-summary-date-ranges": {
+   "on": {
+    "passes": 2,
+    "runs": 2,
+    "passed": [
+     true,
+     true
+    ],
+    "cost": 0.0017465,
+    "requests": 9.0,
+    "input": 69398.0,
+    "cached": 61780.0,
+    "output": 3114.0,
+    "agent_seconds": 15.0
+   },
+   "off": {
+    "passes": 2,
+    "runs": 2,
+    "passed": [
+     true,
+     true
+    ],
+    "cost": 0.0021939999999999998,
+    "requests": 7.5,
+    "input": 62111.5,
+    "cached": 52582.0,
+    "output": 4062.0,
+    "agent_seconds": 15.55
+   }
+  },
+  "model-extraction-relu-logits": {
+   "on": {
+    "passes": 2,
+    "runs": 2,
+    "passed": [
+     true,
+     true
+    ],
+    "cost": 0.039397,
+    "requests": 49.5,
+    "input": 1650464.0,
+    "cached": 1588206.0,
+    "output": 91035.0,
+    "agent_seconds": 394.2
+   },
+   "off": {
+    "passes": 2,
+    "runs": 2,
+    "passed": [
+     true,
+     true
+    ],
+    "cost": 0.023716,
+    "requests": 20.0,
+    "input": 260495.5,
+    "cached": 238928.0,
+    "output": 62081.0,
+    "agent_seconds": 519.6
+   }
+  },
+  "nginx-request-logging": {
+   "on": {
+    "passes": 2,
+    "runs": 2,
+    "passed": [
+     true,
+     true
+    ],
+    "cost": 0.0037525,
+    "requests": 8.5,
+    "input": 67396.5,
+    "cached": 59482.0,
+    "output": 8798.0,
+    "agent_seconds": 33.0
+   },
+   "off": {
+    "passes": 2,
+    "runs": 2,
+    "passed": [
+     true,
+     true
+    ],
+    "cost": 0.003463,
+    "requests": 8.5,
+    "input": 68060.0,
+    "cached": 59418.0,
+    "output": 7826.0,
+    "agent_seconds": 29.6
+   }
+  },
+  "polyglot-c-py": {
+   "on": {
+    "passes": 2,
+    "runs": 2,
+    "passed": [
+     true,
+     true
+    ],
+    "cost": 0.0140865,
+    "requests": 13.0,
+    "input": 77243.5,
+    "cached": 70628.0,
+    "output": 38521.0,
+    "agent_seconds": 138.45
+   },
+   "off": {
+    "passes": 2,
+    "runs": 2,
+    "passed": [
+     true,
+     true
+    ],
+    "cost": 0.011078000000000001,
+    "requests": 16.5,
+    "input": 120272.5,
+    "cached": 109626.0,
+    "output": 28895.5,
+    "agent_seconds": 428.55
+   }
+  },
+  "portfolio-optimization": {
+   "on": {
+    "passes": 2,
+    "runs": 2,
+    "passed": [
+     true,
+     true
+    ],
+    "cost": 0.027833,
+    "requests": 44.0,
+    "input": 1381351.0,
+    "cached": 1338032.0,
+    "output": 63214.0,
+    "agent_seconds": 562.5
+   },
+   "off": {
+    "passes": 2,
+    "runs": 2,
+    "passed": [
+     true,
+     true
+    ],
+    "cost": 0.029583,
+    "requests": 29.5,
+    "input": 566031.5,
+    "cached": 538270.0,
+    "output": 75893.5,
+    "agent_seconds": 386.45
+   }
+  },
+  "prove-plus-comm": {
+   "on": {
+    "passes": 2,
+    "runs": 2,
+    "passed": [
+     true,
+     true
+    ],
+    "cost": 0.001209,
+    "requests": 8.0,
+    "input": 35381.0,
+    "cached": 33120.0,
+    "output": 2812.5,
+    "agent_seconds": 13.55
+   },
+   "off": {
+    "passes": 2,
+    "runs": 2,
+    "passed": [
+     true,
+     true
+    ],
+    "cost": 0.0012105,
+    "requests": 9.0,
+    "input": 36162.0,
+    "cached": 33876.0,
+    "output": 2806.5,
+    "agent_seconds": 13.95
+   }
+  },
+  "pypi-server": {
+   "on": {
+    "passes": 2,
+    "runs": 2,
+    "passed": [
+     true,
+     true
+    ],
+    "cost": 0.0030155,
+    "requests": 15.0,
+    "input": 116559.5,
+    "cached": 106380.0,
+    "output": 5971.5,
+    "agent_seconds": 43.8
+   },
+   "off": {
+    "passes": 2,
+    "runs": 2,
+    "passed": [
+     true,
+     true
+    ],
+    "cost": 0.0037524999999999998,
+    "requests": 17.0,
+    "input": 134814.0,
+    "cached": 123444.0,
+    "output": 7742.5,
+    "agent_seconds": 44.95
+   }
+  },
+  "pytorch-model-cli": {
+   "on": {
+    "passes": 0,
+    "runs": 2,
+    "passed": [
+     false,
+     false
+    ],
+    "cost": 0.013049999999999999,
+    "requests": 31.0,
+    "input": 643809.5,
+    "cached": 611596.0,
+    "output": 27347.5,
+    "agent_seconds": 226.14999999999998
+   },
+   "off": {
+    "passes": 1,
+    "runs": 2,
+    "passed": [
+     true,
+     false
+    ],
+    "cost": 0.01111,
+    "requests": 26.0,
+    "input": 479338.0,
+    "cached": 449160.0,
+    "output": 23141.0,
+    "agent_seconds": 141.35
+   }
+  },
+  "rstan-to-pystan": {
+   "on": {
+    "passes": 2,
+    "runs": 2,
+    "passed": [
+     true,
+     true
+    ],
+    "cost": 0.012779,
+    "requests": 35.5,
+    "input": 806046.5,
+    "cached": 768022.0,
+    "output": 24516.5,
+    "agent_seconds": 1316.2
+   },
+   "off": {
+    "passes": 2,
+    "runs": 2,
+    "passed": [
+     true,
+     true
+    ],
+    "cost": 0.0215885,
+    "requests": 44.5,
+    "input": 1494452.5,
+    "cached": 1433898.0,
+    "output": 41377.5,
+    "agent_seconds": 1260.0500000000002
+   }
+  },
+  "sparql-university": {
+   "on": {
+    "passes": 2,
+    "runs": 2,
+    "passed": [
+     true,
+     true
+    ],
+    "cost": 0.008548,
+    "requests": 10.5,
+    "input": 98384.0,
+    "cached": 87746.0,
+    "output": 21794.0,
+    "agent_seconds": 81.05
+   },
+   "off": {
+    "passes": 2,
+    "runs": 2,
+    "passed": [
+     true,
+     true
+    ],
+    "cost": 0.0113025,
+    "requests": 20.0,
+    "input": 382649.0,
+    "cached": 361552.0,
+    "output": 26007.5,
+    "agent_seconds": 137.1
+   }
+  },
+  "sqlite-db-truncate": {
+   "on": {
+    "passes": 2,
+    "runs": 2,
+    "passed": [
+     true,
+     true
+    ],
+    "cost": 0.005238,
+    "requests": 8.5,
+    "input": 88666.0,
+    "cached": 73434.0,
+    "output": 11499.5,
+    "agent_seconds": 36.15
+   },
+   "off": {
+    "passes": 2,
+    "runs": 2,
+    "passed": [
+     true,
+     true
+    ],
+    "cost": 0.005386,
+    "requests": 11.0,
+    "input": 117667.0,
+    "cached": 103164.0,
+    "output": 11899.0,
+    "agent_seconds": 38.95
+   }
+  },
+  "sqlite-with-gcov": {
+   "on": {
+    "passes": 2,
+    "runs": 2,
+    "passed": [
+     true,
+     true
+    ],
+    "cost": 0.017725499999999998,
+    "requests": 41.0,
+    "input": 1131665.5,
+    "cached": 1085012.0,
+    "output": 35114.0,
+    "agent_seconds": 220.85000000000002
+   },
+   "off": {
+    "passes": 2,
+    "runs": 2,
+    "passed": [
+     true,
+     true
+    ],
+    "cost": 0.0145985,
+    "requests": 32.5,
+    "input": 1006743.0,
+    "cached": 955898.0,
+    "output": 26078.5,
+    "agent_seconds": 156.55
+   }
+  },
+  "tune-mjcf": {
+   "on": {
+    "passes": 0,
+    "runs": 2,
+    "passed": [
+     false,
+     false
+    ],
+    "cost": 0.0142095,
+    "requests": 29.0,
+    "input": 701750.0,
+    "cached": 662052.0,
+    "output": 28875.5,
+    "agent_seconds": 900.0
+   },
+   "off": {
+    "passes": 2,
+    "runs": 2,
+    "passed": [
+     true,
+     true
+    ],
+    "cost": 0.037693,
+    "requests": 83.0,
+    "input": 5651111.0,
+    "cached": 5525468.0,
+    "output": 50991.0,
+    "agent_seconds": 731.35
+   }
+  },
+  "video-processing": {
+   "on": {
+    "passes": 1,
+    "runs": 2,
+    "passed": [
+     false,
+     true
+    ],
+    "cost": 0.0269165,
+    "requests": 48.5,
+    "input": 2254727.0,
+    "cached": 2176762.0,
+    "output": 48872.5,
+    "agent_seconds": 349.8
+   },
+   "off": {
+    "passes": 1,
+    "runs": 2,
+    "passed": [
+     false,
+     true
+    ],
+    "cost": 0.0285515,
+    "requests": 46.5,
+    "input": 2401341.5,
+    "cached": 2311378.0,
+    "output": 50376.0,
+    "agent_seconds": 505.1
+   }
+  }
+ }
+}
