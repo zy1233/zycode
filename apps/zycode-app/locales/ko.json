@@ -1247,7 +1247,9 @@
       "working": "작업 중",
       "waitingApproval": "확인 대기",
       "done": "완료",
-      "error": "오류 발생"
+      "error": "오류 발생",
+      "offline": "오프라인",
+      "connecting": "연결 중"
     },
     "activity": {
       "offline": "데몬에 연결하면 코딩 세션을 시작할 수 있습니다.",
@@ -1259,14 +1261,15 @@
       "approval": "%{count}개의 승인이 결정을 기다리고 있습니다",
       "question": "%{count}개의 질문이 답변을 기다리고 있습니다",
       "done": "이전 턴을 깔끔하게 완료했습니다.",
-      "error": "이전 턴에서 오류가 발생했습니다."
+      "error": "이전 턴에서 오류가 발생했습니다.",
+      "connecting": "데몬에 연결하는 중…"
     },
     "popover": {
       "reviewPending": "대기 중인 항목 검토",
       "inspectSwarm": "실행 중인 Swarm 보기",
       "quickSwitch": "빠른 전환",
       "openStudio": "아바타 스튜디오 열기…",
-      "dressUp": "의상 변경"
+      "importMedia": "미디어 가져오기"
     },
     "presets": {
       "sectionTitle": "기본 제공 동반자",
@@ -1283,54 +1286,27 @@
         "tagline": "호박색 안경을 쓴 스튜디오 검은 고양이"
       }
     },
-    "styles": {
-      "plush3d": "3D 플러시",
-      "studioAnime": "스튜디오 애니",
-      "pixelCraft": "픽셀 아트",
-      "watercolor": "수채화",
-      "minimalFlat": "미니멀 플랫",
-      "photoreal": "실사풍"
-    },
-    "inspirations": {
-      "shiba": {
-        "label": "개발자 시바견",
-        "prompt": "테라코타 오버핏 후드티와 동그란 안경을 쓴 친근한 시바견 개발자"
-      },
-      "cat": {
-        "label": "헤드폰 고양이",
-        "prompt": "따뜻한 색감의 스튜디오 헤드폰과 니트 가디건을 입은 턱시도 고양이"
-      },
-      "bot": {
-        "label": "세라믹 미니봇",
-        "prompt": "따뜻한 도자기와 브러시드 황동으로 만든 명랑한 데스크 미니 로봇"
-      },
-      "owl": {
-        "label": "올빼미 학자",
-        "prompt": "작은 안경을 쓰고 따뜻한 차 머그잔을 든 지적인 올빼미"
-      }
-    },
     "studio": {
       "title": "아바타 스튜디오",
-      "subtitle": "기본 동반자를 선택하거나, 본인 API 키로 AI 캐릭터를 생성하거나, 로컬 이미지·영상을 가져오세요.",
+      "subtitle": "내장 컴패니언을 선택하거나 로컬 이미지·영상을 가져오고, 별도 페르소나를 선택적으로 설정하세요.",
       "nameLabel": "이름",
       "namePlaceholder": "Pipi",
       "saveName": "저장",
       "shownInChat": "채팅에 표시 중",
       "hiddenInChat": "채팅에서 숨김",
       "savedNotice": "아바타 설정을 저장했습니다.",
-      "saveFailed": "아바타 설정을 저장할 수 없습니다."
+      "saveFailed": "아바타 설정을 저장할 수 없습니다.",
+      "displayOnlyHint": "표시 이름과 아바타 외형은 화면 표시 전용이며 시스템 프롬프트를 변경하지 않습니다."
     },
     "tabs": {
       "presets": "동반자 및 페르소나",
-      "generate": "AI 생성 및 의상 변경",
       "import": "로컬 미디어"
     },
     "custom": {
       "sectionTitle": "저장된 커스텀 아바타",
       "count": "%{count}개 저장됨",
-      "empty": "아직 커스텀 아바타가 없습니다. 이미지 API 키로 생성하거나 로컬 이미지·GIF·짧은 영상을 가져오세요.",
+      "empty": "저장된 커스텀 아바타가 없습니다. 로컬 이미지, GIF 또는 짧은 반복 영상을 가져오세요.",
       "meta": "%{source} · %{moods}/6 표정",
-      "sourceGenerated": "AI 스튜디오",
       "sourceImported": "가져옴",
       "useBtn": "사용",
       "activeBadge": "사용 중",
@@ -1339,62 +1315,15 @@
     },
     "persona": {
       "title": "어시스턴트 페르소나 (선택 사항)",
-      "description": "말투나 캐릭터 성격을 선택적으로 안내합니다. 비워 두면 기본 시스템 프롬프트가 그대로 유지됩니다.",
+      "description": "직접 켤 때만 시스템 프롬프트에 추가되는 별도 설정입니다. 아바타 표시 여부·프리셋·이름과 무관합니다.",
       "placeholder": "예: 숙련된 페어 프로그래밍 파트너처럼 따뜻하고 간결하게 답해 주세요.",
-      "hint": "agent.toml의 [avatar] 섹션에 저장되며 비밀 키는 저장되지 않습니다.",
+      "hint": "기본적으로 꺼져 있습니다. agent.toml의 [avatar]에 저장되며 표시 이름은 포함되지 않습니다.",
       "saveBtn": "페르소나 저장",
-      "savedNotice": "어시스턴트 페르소나를 저장했습니다."
-    },
-    "generate": {
-      "modeNew": "새 캐릭터",
-      "modeDressUp": "현재 모습 의상 변경 / 편집",
-      "inspirationsLabel": "추천 아이디어",
-      "descriptionLabel": "원하는 동반자를 설명하세요",
-      "descriptionPlaceholder": "외모, 의상, 분위기, 색감 등을 입력…",
-      "dressUpLabel": "새로운 의상이나 스타일 변경 설명",
-      "dressUpPlaceholder": "예: 현재 캐릭터에 사이버 바이저와 레인 재킷 입히기…",
-      "styleLabel": "비주얼 스타일",
-      "refImageLabel": "참조 이미지 경로",
-      "refImagePlaceholder": "선택 참조 이미지 경로 (PNG / JPG / WebP)",
-      "pickRefBtn": "참조 이미지…",
-      "drawFourBtn": "후보 4장 생성",
-      "generatingBtn": "후보 4장 생성 중…",
-      "pickOneTitle": "마음에 드는 후보를 선택하세요",
-      "adoptBtn": "채택",
-      "promptRequired": "먼저 캐릭터나 의상 설명을 입력해 주세요.",
-      "failed": "이미지 생성에 실패했습니다.",
-      "readyNotice": "후보 %{count}장을 생성했습니다. 하나를 골라 채택하세요.",
-      "partialNotice": "후보 %{count}장을 생성했습니다 (%{warnings}개 건너뜀).",
-      "adoptedNotice": "%{name}을(를) 채택했습니다! 이제 5가지 상태 표정을 추가로 생성할 수 있습니다.",
-      "adoptFailed": "후보를 채택할 수 없습니다.",
-      "needProviderHint": "프롬프트가 준비되었습니다. 아래에서 이미지 제공자 API 키를 설정한 뒤 생성하세요."
-    },
-    "provider": {
-      "auto": "자동",
-      "openai": "OpenAI",
-      "gemini": "Gemini",
-      "dashscope": "DashScope (Qwen-Image)",
-      "openaiCompatible": "OpenAI 호환",
-      "readySummary": "이미지 제공자: %{provider} · %{model}",
-      "missingSummary": "API 키 없음: 설정에서 %{env}를 등록하세요",
-      "openApiKeys": "API 키 설정…",
-      "configureBtn": "제공자 설정",
-      "modelLabel": "이미지 모델",
-      "keyEnvLabel": "API 키 환경 변수명",
-      "baseUrlLabel": "기본 URL (선택)",
-      "secretSafeHint": "agent.toml에는 환경 변수 이름만 저장되며 키는 OS 키체인 / local.env에 안전하게 보관됩니다.",
-      "saveBtn": "제공자 저장",
-      "savedNotice": "이미지 제공자 설정을 저장했습니다."
-    },
-    "poses": {
-      "bannerTitle": "%{name}의 나머지 5가지 상태 표정 완성하기",
-      "bannerDesc": "현재 모습을 참조해 생각, 작업, 확인 대기, 완료, 오류 상태의 표정을 일관되게 생성합니다.",
-      "generateFiveBtn": "5가지 상태 표정 생성",
-      "generateBtn": "5가지 표정",
-      "generating": "표정 생성 중…",
-      "doneNotice": "%{generated}가지 상태 표정을 생성했습니다.",
-      "partialNotice": "%{generated}가지 생성됨 (%{failed}가지 실패: 기본 대기 이미지로 대체됩니다).",
-      "failed": "상태 표정을 생성할 수 없습니다."
+      "savedNotice": "어시스턴트 페르소나를 저장했습니다.",
+      "enableToggleOn": "시스템 프롬프트: 켜짐",
+      "enableToggleOff": "시스템 프롬프트: 꺼짐",
+      "enabledNotice": "커스텀 페르소나를 켰습니다.",
+      "disabledNotice": "커스텀 페르소나를 껐습니다. 기본 시스템 프롬프트가 유지됩니다."
     },
     "import": {
       "title": "로컬 이미지, GIF 또는 짧은 동영상 가져오기",

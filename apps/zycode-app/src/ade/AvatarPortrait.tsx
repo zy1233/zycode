@@ -1,11 +1,12 @@
 // Reusable stateful agent portrait renderer supporting built-in 6-mood SVG mascots,
-// custom imported/AI-generated images (`data:` URI), and short looping video clips (`<Video>`).
+// custom imported images (`data:` URI), and short looping video clips (`<Video>`).
 // Never destructure `props` so NSH preserves fine-grained reactive signal tracking.
 
 import { Image, reduceMotion, Video, View } from "nsh";
 import {
   type AvatarMood,
   type AvatarResolvedMedia,
+  type CompanionActivity,
   moodDotClass,
   moodRingClass,
   presetIdFromActiveId,
@@ -17,6 +18,7 @@ export interface AvatarPortraitProps {
   store: AdeStore;
   activeId?: string;
   mood: AvatarMood;
+  activity?: CompanionActivity;
   size?: number;
   showRing?: boolean;
   showMoodDot?: boolean;
@@ -27,11 +29,12 @@ export function AvatarPortrait(props: AvatarPortraitProps) {
   const effectiveSize = () => props.size ?? 36;
   const effectiveActiveId = () => props.activeId ?? props.store.avatarConfig().active_id;
   const effectiveMood = () => props.mood;
+  const effectiveActivity = () => props.activity;
 
   const resolvedMedia = (): AvatarResolvedMedia | null => {
     const id = effectiveActiveId();
     if (!id || id.startsWith("preset:")) return null;
-    // Touch reactive version signal so imports/edits/pose updates trigger re-resolution.
+    // Touch reactive version signal so imports/deletes trigger re-resolution.
     void props.store.avatarMediaVersion();
     return props.store.resolveAvatarMedia(id, effectiveMood());
   };
@@ -80,7 +83,7 @@ export function AvatarPortrait(props: AvatarPortraitProps) {
       style={{ width: effectiveSize(), height: effectiveSize() }}
       class={
         showRing()
-          ? `relative shrink-0 items-center justify-center overflow-hidden border p-0.5 ${frameRadius()} ${moodRingClass(effectiveMood())}`
+          ? `relative shrink-0 items-center justify-center overflow-hidden border p-0.5 ${frameRadius()} ${moodRingClass(effectiveMood(), effectiveActivity())}`
           : `relative shrink-0 items-center justify-center overflow-hidden ${frameRadius()}`
       }
     >
@@ -109,7 +112,7 @@ export function AvatarPortrait(props: AvatarPortraitProps) {
       )}
       {showDot() ? (
         <View
-          class={`absolute bottom-0.5 right-0.5 h-2.5 w-2.5 rounded-full border border-background ${moodDotClass(effectiveMood())}`}
+          class={`absolute bottom-0.5 right-0.5 h-2.5 w-2.5 rounded-full border border-background ${moodDotClass(effectiveMood(), effectiveActivity())}`}
         />
       ) : null}
     </View>

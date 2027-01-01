@@ -1247,7 +1247,9 @@
       "working": "Working",
       "waitingApproval": "Waiting on you",
       "done": "All done",
-      "error": "Hit a snag"
+      "error": "Hit a snag",
+      "offline": "Offline",
+      "connecting": "Connecting"
     },
     "activity": {
       "offline": "Connect to the daemon to start a coding session.",
@@ -1259,14 +1261,15 @@
       "approval": "%{count} approval waiting for your decision",
       "question": "%{count} question waiting for your reply",
       "done": "Finished the last turn cleanly.",
-      "error": "The last turn ran into an error."
+      "error": "The last turn ran into an error.",
+      "connecting": "Connecting to the daemon…"
     },
     "popover": {
       "reviewPending": "Review pending items",
       "inspectSwarm": "Inspect running Swarm",
       "quickSwitch": "Quick switch",
       "openStudio": "Open Avatar Studio…",
-      "dressUp": "Dress Up"
+      "importMedia": "Import Media"
     },
     "presets": {
       "sectionTitle": "Built-in Companions",
@@ -1283,54 +1286,27 @@
         "tagline": "Studio cat with amber glasses"
       }
     },
-    "styles": {
-      "plush3d": "3D Plush",
-      "studioAnime": "Studio Anime",
-      "pixelCraft": "Pixel Craft",
-      "watercolor": "Watercolor",
-      "minimalFlat": "Minimal Flat",
-      "photoreal": "Photoreal"
-    },
-    "inspirations": {
-      "shiba": {
-        "label": "Coder Shiba",
-        "prompt": "A friendly Shiba Inu developer wearing an oversized terracotta hoodie and round glasses"
-      },
-      "cat": {
-        "label": "Studio Cat",
-        "prompt": "A cozy tuxedo cat wearing warm studio headphones and a knit cardigan"
-      },
-      "bot": {
-        "label": "Paper-Craft Bot",
-        "prompt": "A cheerful miniature desk robot made of warm ceramic and brushed brass"
-      },
-      "owl": {
-        "label": "Night Owl",
-        "prompt": "A scholarly barn owl with tiny spectacles holding a steaming mug of tea"
-      }
-    },
     "studio": {
       "title": "Avatar Studio",
-      "subtitle": "Pick a built-in companion, generate a custom character with your own API key, or import local media.",
+      "subtitle": "Pick a built-in companion, import local images or clips, and optionally configure a separate system prompt persona.",
       "nameLabel": "Name",
       "namePlaceholder": "Pipi",
       "saveName": "Save",
       "shownInChat": "Shown in Chat",
       "hiddenInChat": "Hidden in Chat",
       "savedNotice": "Avatar settings saved.",
-      "saveFailed": "Could not save avatar settings."
+      "saveFailed": "Could not save avatar settings.",
+      "displayOnlyHint": "Display name and companion appearance are visual only and never change the system prompt."
     },
     "tabs": {
       "presets": "Companions & Persona",
-      "generate": "AI Studio & Dress-Up",
       "import": "Local Media"
     },
     "custom": {
       "sectionTitle": "Your Saved Avatars",
       "count": "%{count} saved",
-      "empty": "No custom avatars yet. Generate one with your image API key or import an image, GIF, or short video.",
+      "empty": "No custom avatars yet. Import a local image, GIF, or short looping video.",
       "meta": "%{source} · %{moods}/6 moods",
-      "sourceGenerated": "AI Studio",
       "sourceImported": "Imported",
       "useBtn": "Use",
       "activeBadge": "Active",
@@ -1339,62 +1315,15 @@
     },
     "persona": {
       "title": "Assistant Persona (Optional)",
-      "description": "Optionally guide tone or display identity across sessions. Leave blank to keep the default system prompt unchanged.",
+      "description": "Separate opt-in instruction appended to the system prompt. Independent of avatar visibility, preset, and display name.",
       "placeholder": "Example: Speak warmly and concisely like a seasoned pair-programming partner.",
-      "hint": "Saved in agent.toml under [avatar]. Never sends secrets.",
+      "hint": "Off by default. Stored in agent.toml under [avatar]. Never includes the display name.",
       "saveBtn": "Save Persona",
-      "savedNotice": "Assistant persona saved."
-    },
-    "generate": {
-      "modeNew": "New Character",
-      "modeDressUp": "Dress-Up / Edit Current",
-      "inspirationsLabel": "Quick inspirations",
-      "descriptionLabel": "Describe your companion",
-      "descriptionPlaceholder": "Describe appearance, outfit, vibe, and colors…",
-      "dressUpLabel": "Describe the new outfit or look",
-      "dressUpPlaceholder": "Example: Give the current character a cyberpunk visor and rain jacket…",
-      "styleLabel": "Visual style",
-      "refImageLabel": "Reference image path",
-      "refImagePlaceholder": "Optional reference photo path (PNG / JPG / WebP)",
-      "pickRefBtn": "Reference…",
-      "drawFourBtn": "Draw 4 Candidates",
-      "generatingBtn": "Generating 4 candidates…",
-      "pickOneTitle": "Pick your favorite candidate",
-      "adoptBtn": "Adopt",
-      "promptRequired": "Describe the character or outfit first.",
-      "failed": "Image generation failed.",
-      "readyNotice": "Generated %{count} candidates. Pick one to adopt.",
-      "partialNotice": "Generated %{count} candidates (%{warnings} slot(s) skipped).",
-      "adoptedNotice": "Adopted %{name}! You can now synthesize matching mood poses.",
-      "adoptFailed": "Could not adopt candidate.",
-      "needProviderHint": "Your prompt is ready — configure an image provider API key below to generate."
-    },
-    "provider": {
-      "auto": "Auto",
-      "openai": "OpenAI",
-      "gemini": "Gemini",
-      "dashscope": "DashScope (Qwen-Image)",
-      "openaiCompatible": "OpenAI-Compatible",
-      "readySummary": "Image provider: %{provider} · %{model}",
-      "missingSummary": "API key missing: set %{env} in Settings",
-      "openApiKeys": "API Keys…",
-      "configureBtn": "Provider",
-      "modelLabel": "Image model",
-      "keyEnvLabel": "API key env var",
-      "baseUrlLabel": "Base URL (optional)",
-      "secretSafeHint": "Only the env var name is saved in agent.toml; secrets stay in your OS Keychain / local.env.",
-      "saveBtn": "Save Provider",
-      "savedNotice": "Image provider settings saved."
-    },
-    "poses": {
-      "bannerTitle": "Complete %{name} with 5 matching mood poses",
-      "bannerDesc": "Reference-edit thinking, working, waiting, done, and error portraits from this base look.",
-      "generateFiveBtn": "Generate 5 Mood Poses",
-      "generateBtn": "5 Mood Poses",
-      "generating": "Synthesizing moods…",
-      "doneNotice": "Generated %{generated} mood poses.",
-      "partialNotice": "Generated %{generated} mood poses (%{failed} failed; idle will be used as fallback).",
-      "failed": "Could not generate mood poses."
+      "savedNotice": "Assistant persona saved.",
+      "enableToggleOn": "System Prompt: On",
+      "enableToggleOff": "System Prompt: Off",
+      "enabledNotice": "Custom persona enabled for new turns.",
+      "disabledNotice": "Custom persona disabled. System prompt stays default."
     },
     "import": {
       "title": "Import Local Image, GIF, or Short Video",

@@ -15,7 +15,6 @@ import {
 import { AlertDialog } from "nsh/base";
 import { ZycodeEnv, type ZycodeEnvModule, ZycodeNativeClient } from "zycode-nshm";
 import {
-  type AdoptCandidateRequest,
   type AvatarConfig,
   type AvatarFaceManifest,
   type AvatarMood,
@@ -24,14 +23,9 @@ import {
   type AvatarStudioLaunchOptions,
   type AvatarStudioTab,
   BUILTIN_AVATAR_PRESETS,
-  type CandidateBatchResult,
   DEFAULT_AVATAR_CONFIG,
-  type GenerateCandidatesRequest,
-  type GenerateMoodPosesRequest,
-  type MoodPoseGenerationResult,
   parseChatAvatarIntent,
   presetIdFromActiveId,
-  type ResolvedImageProvider,
 } from "./avatarModel";
 import {
   buildContextCard,
@@ -186,9 +180,6 @@ export type AvatarEnvBridge = Pick<
   | "deleteAvatarFace"
   | "importAvatarMedia"
   | "pickAvatarMedia"
-  | "generateAvatarCandidates"
-  | "adoptAvatarCandidate"
-  | "generateAvatarMoodPoses"
 >;
 
 export interface AdeStoreDeps {
@@ -224,18 +215,6 @@ export function createAdeStore(deps?: AdeStoreDeps) {
       deps?.avatarEnv?.pickAvatarMedia
         ? deps.avatarEnv.pickAvatarMedia()
         : ZycodeEnv.pickAvatarMedia(),
-    generateAvatarCandidates: (reqJson, home) =>
-      deps?.avatarEnv?.generateAvatarCandidates
-        ? deps.avatarEnv.generateAvatarCandidates(reqJson, home)
-        : ZycodeEnv.generateAvatarCandidates(reqJson, home),
-    adoptAvatarCandidate: (reqJson, home) =>
-      deps?.avatarEnv?.adoptAvatarCandidate
-        ? deps.avatarEnv.adoptAvatarCandidate(reqJson, home)
-        : ZycodeEnv.adoptAvatarCandidate(reqJson, home),
-    generateAvatarMoodPoses: (reqJson, home) =>
-      deps?.avatarEnv?.generateAvatarMoodPoses
-        ? deps.avatarEnv.generateAvatarMoodPoses(reqJson, home)
-        : ZycodeEnv.generateAvatarMoodPoses(reqJson, home),
   };
   const mcpApps = createMcpApps({
     open: async (r) => {
@@ -280,13 +259,9 @@ export function createAdeStore(deps?: AdeStoreDeps) {
 
   const avatarConfig = signal<AvatarConfig>({ ...DEFAULT_AVATAR_CONFIG });
   const avatarFaces = signal<AvatarFaceManifest[]>([]);
-  const avatarProvider = signal<ResolvedImageProvider | null>(null);
   const avatarMediaVersion = signal(0);
   const avatarStudioOpen = signal(false);
   const avatarStudioTab = signal<AvatarStudioTab>("presets");
-  const avatarStudioPrompt = signal("");
-  const avatarStudioEditMode = signal(false);
-  const avatarStudioAutoGenerate = signal(false);
   const avatarStudioRequestSeq = signal(0);
   const avatarMediaCache = new Map<string, AvatarResolvedMedia | null>();
 
@@ -639,7 +614,6 @@ export function createAdeStore(deps?: AdeStoreDeps) {
         ...snap.config,
       });
       avatarFaces.set(Array.isArray(snap.faces) ? snap.faces : []);
-      avatarProvider.set(snap.provider ?? null);
     });
   };
 
@@ -775,81 +749,17 @@ export function createAdeStore(deps?: AdeStoreDeps) {
     }
   };
 
-  const generateAvatarCandidates = async (
-    req: GenerateCandidatesRequest,
-  ): Promise<{ ok: boolean; batch?: CandidateBatchResult; error?: string }> => {
-    try {
-      const raw = await avatarEnv.generateAvatarCandidates(
-        JSON.stringify(req),
-        homeOverride() || null,
-      );
-      const parsed = JSON.parse(raw) as CandidateBatchResult;
-      return { ok: true, batch: parsed };
-    } catch (err) {
-      const msg = errorMessage(err);
-      pushLog(`generate avatar candidates error: ${msg}`);
-      return { ok: false, error: msg };
-    }
-  };
-
-  const adoptAvatarCandidate = (
-    req: AdoptCandidateRequest,
-  ): { ok: boolean; face?: AvatarFaceManifest; error?: string } => {
-    try {
-      const raw = avatarEnv.adoptAvatarCandidate(JSON.stringify(req), homeOverride() || null);
-      const parsed = JSON.parse(raw) as {
-        face: AvatarFaceManifest;
-        state: AvatarStateSnapshot;
-      };
-      bumpAvatarMediaVersion();
-      applyAvatarStateSnapshot(parsed.state);
-      return { ok: true, face: parsed.face };
-    } catch (err) {
-      const msg = errorMessage(err);
-      pushLog(`adopt avatar candidate error: ${msg}`);
-      return { ok: false, error: msg };
-    }
-  };
-
-  const generateAvatarMoodPoses = async (
-    req: GenerateMoodPosesRequest,
-  ): Promise<{ ok: boolean; result?: MoodPoseGenerationResult; error?: string }> => {
-    try {
-      const raw = await avatarEnv.generateAvatarMoodPoses(
-        JSON.stringify(req),
-        homeOverride() || null,
-      );
-      const parsed = JSON.parse(raw) as {
-        result: MoodPoseGenerationResult;
-        state: AvatarStateSnapshot;
-      };
-      bumpAvatarMediaVersion();
-      applyAvatarStateSnapshot(parsed.state);
-      return { ok: true, result: parsed.result };
-    } catch (err) {
-      const msg = errorMessage(err);
-      pushLog(`generate avatar mood poses error: ${msg}`);
-      return { ok: false, error: msg };
-    }
-  };
-
   const openAvatarStudio = (opts?: AvatarStudioLaunchOptions) => {
     refreshAvatarState();
     batch(() => {
       avatarStudioTab.set(opts?.tab ?? "presets");
-      avatarStudioPrompt.set(opts?.prompt ?? "");
-      avatarStudioEditMode.set(Boolean(opts?.editMode));
-      avatarStudioAutoGenerate.set(Boolean(opts?.autoGenerate));
       avatarStudioRequestSeq.update((n) => n + 1);
       avatarStudioOpen.set(true);
     });
   };
 
   const closeAvatarStudio = () => {
-    batch(() => {
-      avatarStudioOpen.set(false);
-      avatarStudioAutoGenerate.set(false);
-    });
+    avatarStudioOpen.set(false);
   };
 
   const refreshEnvInfo = (overridePath?: string) => {
@@ -2795,13 +2705,9 @@ export function createAdeStore(deps?: AdeStoreDeps) {
     configSummary,
     avatarConfig,
     avatarFaces,
-    avatarProvider,
     avatarMediaVersion,
     avatarStudioOpen,
     avatarStudioTab,
-    avatarStudioPrompt,
-    avatarStudioEditMode,
-    avatarStudioAutoGenerate,
     avatarStudioRequestSeq,
     refreshAvatarState,
     saveAvatarConfig,
@@ -2810,9 +2716,6 @@ export function createAdeStore(deps?: AdeStoreDeps) {
     resolveAvatarMedia,
     importAvatarMedia,
     pickAvatarMedia,
-    generateAvatarCandidates,
-    adoptAvatarCandidate,
-    generateAvatarMoodPoses,
     openAvatarStudio,
     closeAvatarStudio,
     fullConfig,

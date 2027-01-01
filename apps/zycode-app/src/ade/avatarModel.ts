@@ -1,8 +1,9 @@
 // Agent Avatar & Companion domain model, built-in Paper & Ink SVG mascots,
-// live mood derivation from zycode session/tool/Swarm/approval state, and
-// chat intent parser for `/avatar` and natural-language triggers.
+// live mood derivation via `zycode-client` (`ZycodeEnv.deriveCompanionState`),
+// and `/avatar` slash command parser.
 
 import type { TranslationKey } from "nsh/i18n";
+import { ZycodeEnv } from "zycode-nshm";
 import type { SwarmRunView } from "./swarmModel";
 import type { SessionStateSnapshot } from "./types";
 
@@ -61,79 +62,31 @@ export const BUILTIN_AVATAR_PRESETS: readonly BuiltinAvatarPreset[] = [
   },
 ] as const;
 
-export type AvatarStyleId =
-  | "plush-3d"
-  | "studio-anime"
-  | "pixel-craft"
-  | "watercolor"
-  | "minimal-flat"
-  | "photoreal";
-
-export const AVATAR_STYLES: readonly { id: AvatarStyleId; labelKey: TranslationKey }[] = [
-  { id: "plush-3d", labelKey: "avatar.styles.plush3d" },
-  { id: "studio-anime", labelKey: "avatar.styles.studioAnime" },
-  { id: "pixel-craft", labelKey: "avatar.styles.pixelCraft" },
-  { id: "watercolor", labelKey: "avatar.styles.watercolor" },
-  { id: "minimal-flat", labelKey: "avatar.styles.minimalFlat" },
-  { id: "photoreal", labelKey: "avatar.styles.photoreal" },
-] as const;
-
-export const AVATAR_INSPIRATION_KEYS: readonly {
-  id: string;
-  labelKey: TranslationKey;
-  promptKey: TranslationKey;
-}[] = [
-  {
-    id: "shiba",
-    labelKey: "avatar.inspirations.shiba.label",
-    promptKey: "avatar.inspirations.shiba.prompt",
-  },
-  {
-    id: "cat",
-    labelKey: "avatar.inspirations.cat.label",
-    promptKey: "avatar.inspirations.cat.prompt",
-  },
-  {
-    id: "bot",
-    labelKey: "avatar.inspirations.bot.label",
-    promptKey: "avatar.inspirations.bot.prompt",
-  },
-  {
-    id: "owl",
-    labelKey: "avatar.inspirations.owl.label",
-    promptKey: "avatar.inspirations.owl.prompt",
-  },
-] as const;
-
 export interface AvatarConfig {
   enabled: boolean;
+  /** Display-only companion name (never injected into agent system prompt). */
   name: string;
+  /** Explicit opt-in switch controlling whether `persona` is appended to the system prompt. */
+  persona_enabled: boolean;
   persona: string;
   active_id: string;
-  image_provider?: string | null;
-  image_model?: string | null;
-  image_base_url?: string | null;
-  image_api_key_env?: string | null;
 }
 
 export const DEFAULT_AVATAR_CONFIG: AvatarConfig = {
   enabled: true,
   name: "Pipi",
+  persona_enabled: false,
   persona: "",
   active_id: "preset:pipi",
-  image_provider: null,
-  image_model: null,
-  image_base_url: null,
-  image_api_key_env: null,
 };
 
 export type AvatarMediaKind = "image" | "video";
 
 export interface AvatarMoodAsset {
-  file: string;
+  file_name: string;
   mime_type: string;
   media_kind: AvatarMediaKind;
-  updated_at_ms: number;
+  byte_size: number;
 }
 
 export interface AvatarFaceManifest {
@@ -143,8 +96,6 @@ export interface AvatarFaceManifest {
   style: string;
   source: string;
   created_at_ms: number;
-  provider?: string | null;
-  model?: string | null;
   moods: Record<string, AvatarMoodAsset>;
 }
 
@@ -158,93 +109,15 @@ export interface AvatarResolvedMedia {
   file_url: string;
 }
 
-export interface ResolvedImageProvider {
-  configured: boolean;
-  provider: string;
-  model: string;
-  base_url: string;
-  api_key_env: string;
-  key_configured: boolean;
-  inferred_from_chat_model: boolean;
-  reason?: string | null;
-}
-
 export interface AvatarStateSnapshot {
   config: AvatarConfig;
   faces: AvatarFaceManifest[];
-  provider: ResolvedImageProvider;
 }
 
-export interface ImageProviderOverride {
-  image_provider?: string | null;
-  image_model?: string | null;
-  image_base_url?: string | null;
-  image_api_key_env?: string | null;
-}
-
-export interface GenerateCandidatesRequest {
-  description: string;
-  style?: string | null;
-  count?: number;
-  reference_image_path?: string | null;
-  reference_face_id?: string | null;
-  edit_mode?: boolean;
-  provider_override?: ImageProviderOverride | null;
-}
-
-export interface AvatarCandidate {
-  index: number;
-  variation_label: string;
-  mime_type: string;
-  file_name: string;
-  data_uri: string;
-}
-
-export interface CandidateBatchResult {
-  batch_id: string;
-  provider: string;
-  model: string;
-  description: string;
-  style: string;
-  candidates: AvatarCandidate[];
-  warnings: string[];
-}
-
-export interface AdoptCandidateRequest {
-  batch_id: string;
-  candidate_index: number;
-  name?: string | null;
-  description?: string;
-  style?: string;
-  provider?: string | null;
-  model?: string | null;
-  activate?: boolean;
-}
-
-export interface GenerateMoodPosesRequest {
-  face_id: string;
-  moods?: AvatarMood[] | null;
-  provider_override?: ImageProviderOverride | null;
-}
-
-export interface FailedMoodPose {
-  mood: AvatarMood;
-  error: string;
-}
-
-export interface MoodPoseGenerationResult {
-  manifest: AvatarFaceManifest;
-  generated_moods: AvatarMood[];
-  failed_moods: FailedMoodPose[];
-}
-
-export type AvatarStudioTab = "presets" | "generate" | "import";
+export type AvatarStudioTab = "presets" | "import";
 
 export interface AvatarStudioLaunchOptions {
   tab?: AvatarStudioTab;
-  prompt?: string;
-  editMode?: boolean;
-  autoGenerate?: boolean;
 }
 
 export function presetIdFromActiveId(activeId: string): AvatarPresetId | null {
@@ -260,9 +133,12 @@ export function isCustomFaceId(activeId: string): boolean {
   return trimmed.length > 0 && !trimmed.startsWith("preset:");
 }
 
-export type CompanionActivityKind =
-  | "offline"
+export type CompanionLinkState = "offline" | "connecting" | "online";
+
+export type CompanionActivity =
   | "idle"
+  | "offline"
+  | "connecting"
   | "thinking"
   | "responding"
   | "tool"
@@ -274,15 +150,15 @@ export type CompanionActivityKind =
 
 export interface CompanionState {
   mood: AvatarMood;
-  activityKind: CompanionActivityKind;
-  toolName?: string;
-  swarmDone?: number;
-  swarmTotal?: number;
-  waitingCount?: number;
+  activity: CompanionActivity;
+  tool_name?: string;
+  swarm_done?: number;
+  swarm_total?: number;
+  waiting_count?: number;
 }
 
 export interface CompanionDerivationInput {
-  connected: boolean;
+  link: CompanionLinkState;
   snapshot: SessionStateSnapshot | null;
   pendingApprovalsCount: number;
   pendingQuestionsCount: number;
@@ -292,162 +168,66 @@ export interface CompanionDerivationInput {
 }
 
 /**
- * Pure state-machine projection mapping zycode's live session, tools, Swarm runs,
- * pending approvals/questions, and errors into the companion's canonical 6-mood state.
+ * Delegates companion mood & activity calculation to the single authoritative
+ * Rust state machine in `zycode-client` (`derive_companion_state`) shared with mobile.
  */
 export function deriveCompanionState(input: CompanionDerivationInput): CompanionState {
-  const waitingTotal = input.pendingApprovalsCount + input.pendingQuestionsCount;
-  if (waitingTotal > 0) {
-    return {
-      mood: "waiting_approval",
-      activityKind:
-        input.pendingQuestionsCount > 0 && input.pendingApprovalsCount === 0
-          ? "question"
-          : "approval",
-      waitingCount: waitingTotal,
-    };
-  }
-
   const snap = input.snapshot;
-  const status = snap?.session_meta.status ?? "idle";
-  const isBusy = status === "busy" || status === "aborting";
+  const leadSwarm = input.runningSwarms[0];
+  const runningTool = snap?.running_tools?.[0];
+  const activeTool = (snap?.active_tool_calls ?? []).find(
+    (tc) => tc.status === "running" || tc.status === "in_progress" || tc.status === "pending",
+  );
+  const activeToolName =
+    runningTool?.name?.trim() ||
+    activeTool?.tool_name?.trim() ||
+    activeTool?.title?.trim() ||
+    null;
 
-  if (isBusy) {
-    if (input.runningSwarms.length > 0) {
-      const lead = input.runningSwarms[0];
-      return {
-        mood: "working",
-        activityKind: "swarm",
-        swarmDone: lead.counts.done,
-        swarmTotal: Math.max(lead.counts.total, lead.tasks.length),
-      };
-    }
+  const inFlight = snap?.in_flight_assistant;
+  const payload = {
+    link: input.link,
+    session_status: snap?.session_meta.status ?? null,
+    pending_approvals_count: input.pendingApprovalsCount,
+    pending_questions_count: input.pendingQuestionsCount,
+    running_swarm_done: leadSwarm ? leadSwarm.counts.done : null,
+    running_swarm_total: leadSwarm
+      ? Math.max(leadSwarm.counts.total, leadSwarm.tasks.length)
+      : null,
+    active_tool_name: activeToolName,
+    has_in_flight_thinking: Boolean(inFlight && inFlight.thinking.trim().length > 0),
+    has_in_flight_text: Boolean(inFlight && inFlight.text.trim().length > 0),
+    session_error: input.sessionError?.trim() || snap?.session_meta.last_error?.trim() || null,
+    last_stop_reason: snap?.session_meta.last_stop_reason ?? null,
+    recently_completed: input.recentlyCompleted,
+  };
 
-    const runningTool = snap?.running_tools?.[0];
-    if (runningTool) {
-      return {
-        mood: "working",
-        activityKind: "tool",
-        toolName: runningTool.name,
-      };
-    }
-
-    const activeTool = (snap?.active_tool_calls ?? []).find(
-      (tc) => tc.status === "running" || tc.status === "in_progress" || tc.status === "pending",
-    );
-    if (activeTool) {
-      return {
-        mood: "working",
-        activityKind: "tool",
-        toolName: activeTool.tool_name || activeTool.title,
-      };
-    }
-
-    const inFlight = snap?.in_flight_assistant;
-    if (inFlight && inFlight.thinking.trim().length > 0 && inFlight.text.trim().length === 0) {
-      return { mood: "thinking", activityKind: "thinking" };
-    }
-    if (inFlight && inFlight.text.trim().length > 0) {
-      return { mood: "working", activityKind: "responding" };
-    }
-    return { mood: "thinking", activityKind: "thinking" };
-  }
-
-  const hasError =
-    Boolean(input.sessionError?.trim()) ||
-    Boolean(snap?.session_meta.last_error?.trim()) ||
-    snap?.session_meta.last_stop_reason === "error";
-  if (hasError) {
-    return { mood: "error", activityKind: "error" };
-  }
-
-  if (input.recentlyCompleted && snap?.session_meta.last_stop_reason !== "cancelled") {
-    return { mood: "done", activityKind: "done" };
-  }
-
-  if (!input.connected) {
-    return { mood: "idle", activityKind: "offline" };
-  }
-
-  return { mood: "idle", activityKind: "idle" };
+  return JSON.parse(ZycodeEnv.deriveCompanionState(JSON.stringify(payload))) as CompanionState;
 }
 
 /**
- * Parses `/avatar` slash commands and explicit Chinese/English chat requests for
- * avatar customization or dress-up, returning null for ordinary chat prompts.
+ * Parses ONLY the explicit `/avatar` slash command (`/avatar`, `/avatar presets`,
+ * `/avatar import`). Ordinary chat text is never intercepted.
  */
 export function parseChatAvatarIntent(rawText: string): AvatarStudioLaunchOptions | null {
   const trimmed = rawText.trim();
   if (!trimmed) return null;
 
-  // Slash command: `/avatar`, `/avatar dress <desc>`, `/avatar <desc>`
   const slashMatch = /^\/avatar(?:\s+([\s\S]*))?$/i.exec(trimmed);
-  if (slashMatch) {
-    const rest = (slashMatch[1] ?? "").trim();
-    if (!rest) {
-      return { tab: "presets", prompt: "", editMode: false, autoGenerate: false };
-    }
-    const dressSub = /^(?:dress(?:-up)?|outfit|换装)(?:\s*[:：]\s*|\s+)?([\s\S]*)$/i.exec(rest);
-    if (dressSub) {
-      const prompt = (dressSub[1] ?? "").trim();
-      return { tab: "generate", prompt, editMode: true, autoGenerate: prompt.length > 0 };
-    }
-    return { tab: "generate", prompt: rest, editMode: false, autoGenerate: true };
-  }
+  if (!slashMatch) return null;
 
-  // Chinese dress-up triggers
-  const zhDress =
-    /^(?:给(?:形象|助手|头像)换装|换装|换身衣服|换套衣服)(?:\s*[:：]\s*|\s+)?([\s\S]*)$/.exec(
-      trimmed,
-    );
-  if (zhDress) {
-    const prompt = (zhDress[1] ?? "").trim();
-    return { tab: "generate", prompt, editMode: true, autoGenerate: prompt.length > 0 };
+  const arg = (slashMatch[1] ?? "").trim().toLowerCase();
+  if (arg === "import") {
+    return { tab: "import" };
   }
-
-  // Chinese new-character triggers
-  const zhCreate =
-    /^(?:换个形象|更换形象|换一个形象|换形象|生成形象|新形象|定制形象)(?:\s*[:：]\s*|\s+)?([\s\S]*)$/.exec(
-      trimmed,
-    );
-  if (zhCreate) {
-    const prompt = (zhCreate[1] ?? "").trim();
-    return {
-      tab: prompt.length > 0 ? "generate" : "presets",
-      prompt,
-      editMode: false,
-      autoGenerate: prompt.length > 0,
-    };
-  }
-
-  // English triggers: require exact phrase or explicit colon to avoid false positives on code prompts
-  const enDress = /^(?:change outfit|dress up avatar|dress-up avatar)(?:\s*[:：]\s*([\s\S]*))?$/i.exec(
-    trimmed,
-  );
-  if (enDress) {
-    const prompt = (enDress[1] ?? "").trim();
-    return { tab: "generate", prompt, editMode: true, autoGenerate: prompt.length > 0 };
-  }
-
-  const enCreate =
-    /^(?:change avatar|new avatar|create avatar|customize avatar)(?:\s*[:：]\s*([\s\S]*))?$/i.exec(
-      trimmed,
-    );
-  if (enCreate) {
-    const prompt = (enCreate[1] ?? "").trim();
-    return {
-      tab: prompt.length > 0 ? "generate" : "presets",
-      prompt,
-      editMode: false,
-      autoGenerate: prompt.length > 0,
-    };
-  }
-
-  return null;
+  return { tab: "presets" };
 }
 
-/** Semantic Tailwind border ring class matching each mood in Paper & Ink theme. */
-export function moodRingClass(mood: AvatarMood): string {
+/** Semantic Tailwind border ring class matching each mood & connection activity. */
+export function moodRingClass(mood: AvatarMood, activity?: CompanionActivity): string {
+  if (activity === "offline") {
+    return "border-border/70 bg-muted/40";
+  }
   switch (mood) {
     case "thinking":
       return "border-primary/55 bg-accent";
@@ -464,8 +244,11 @@ export function moodRingClass(mood: AvatarMood): string {
   }
 }
 
-/** Semantic dot background class matching each mood. */
-export function moodDotClass(mood: AvatarMood): string {
+/** Semantic dot background class matching each mood & connection activity. */
+export function moodDotClass(mood: AvatarMood, activity?: CompanionActivity): string {
+  if (activity === "offline") {
+    return "bg-muted-foreground/50";
+  }
   switch (mood) {
     case "thinking":
       return "bg-primary/75";
@@ -496,7 +279,6 @@ function moodOverlaySvg(mood: AvatarMood): string {
       );
     case "working":
       return (
-        // Studio headphone band + ear cups + mini glowing laptop badge
         '<path d="M22 44 C22 20 74 20 74 44" fill="none" stroke="#2D2A26" stroke-width="4" stroke-linecap="round"/>' +
         '<rect x="16" y="40" width="8" height="16" rx="4" fill="#D97757" stroke="#2D2A26" stroke-width="2"/>' +
         '<rect x="72" y="40" width="8" height="16" rx="4" fill="#D97757" stroke="#2D2A26" stroke-width="2"/>' +
@@ -505,21 +287,18 @@ function moodOverlaySvg(mood: AvatarMood): string {
       );
     case "waiting_approval":
       return (
-        // Amber attention badge with exclamation mark
         '<circle cx="78" cy="20" r="13" fill="#F2B84B" stroke="#2D2A26" stroke-width="2.2"/>' +
         '<line x1="78" y1="13" x2="78" y2="21" stroke="#2D2A26" stroke-width="3" stroke-linecap="round"/>' +
         '<circle cx="78" cy="26" r="1.8" fill="#2D2A26"/>'
       );
     case "done":
       return (
-        // Golden 4-point star + cheerful confetti dots
         '<path d="M79 9 L81.8 16.2 L89 19 L81.8 21.8 L79 29 L76.2 21.8 L69 19 L76.2 16.2 Z" fill="#F2C14E" stroke="#2D2A26" stroke-width="1.5" stroke-linejoin="round"/>' +
         '<circle cx="19" cy="22" r="3" fill="#5CB88A"/>' +
         '<circle cx="24" cy="14" r="2" fill="#D97757"/>'
       );
     case "error":
       return (
-        // Blue sweat drop + small wrench/warning badge
         '<path d="M76 16 C76 16 83 25 83 29 A7 7 0 0 1 69 29 C69 25 76 16 76 16 Z" fill="#6BA8E5" stroke="#2D2A26" stroke-width="1.8"/>' +
         '<circle cx="77" cy="74" r="11" fill="#D9534F" stroke="#F4EFE6" stroke-width="2"/>' +
         '<path d="M73 70 L81 78 M81 70 L73 78" stroke="#FFFDF8" stroke-width="2.5" stroke-linecap="round"/>'
@@ -562,14 +341,10 @@ function pipiSvg(mood: AvatarMood): string {
   return (
     `<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 96 96">` +
     `<rect width="96" height="96" rx="22" fill="${bg}"/>` +
-    // Antenna / studio spark
     `<line x1="48" y1="22" x2="48" y2="12" stroke="#2D2A26" stroke-width="3" stroke-linecap="round"/>` +
     `<circle cx="48" cy="11" r="4.5" fill="#F2B84B" stroke="#2D2A26" stroke-width="2"/>` +
-    // Round terracotta hood / body
     `<circle cx="48" cy="53" r="28" fill="#D97757" stroke="#2D2A26" stroke-width="2.5"/>` +
-    // Cream face inset
     `<ellipse cx="48" cy="54" rx="21" ry="18" fill="#FFF9F0"/>` +
-    // Rosy cheeks
     `<ellipse cx="32" cy="55" rx="3.8" ry="2.4" fill="#F2A48B" opacity="0.75"/>` +
     `<ellipse cx="64" cy="55" rx="3.8" ry="2.4" fill="#F2A48B" opacity="0.75"/>` +
     eyes +
@@ -614,11 +389,8 @@ function mochiSvg(mood: AvatarMood): string {
     `<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 96 96">` +
     `<rect width="96" height="96" rx="22" fill="${bg}"/>` +
     sprout +
-    // Soft mochi cushion silhouette
     `<path d="M21 62 C20 40 31 28 48 28 C65 28 76 40 75 62 C74 75 64 81 48 81 C32 81 22 75 21 62 Z" fill="#FFFDF7" stroke="#2D2A26" stroke-width="2.5"/>` +
-    // Subtle sage scarf
     `<path d="M26 70 Q48 77 70 70" fill="none" stroke="#5EA27C" stroke-width="5.5" stroke-linecap="round"/>` +
-    // Cheeks
     `<ellipse cx="31" cy="58" rx="4" ry="2.4" fill="#F4B6B0" opacity="0.8"/>` +
     `<ellipse cx="65" cy="58" rx="4" ry="2.4" fill="#F4B6B0" opacity="0.8"/>` +
     eyes +
@@ -657,16 +429,12 @@ function kuroSvg(mood: AvatarMood): string {
   return (
     `<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 96 96">` +
     `<rect width="96" height="96" rx="22" fill="${bg}"/>` +
-    // Pointed cat ears
     `<polygon points="24,42 29,18 44,32" fill="#2E323A" stroke="#1E2026" stroke-width="2.2" stroke-linejoin="round"/>` +
     `<polygon points="72,42 67,18 52,32" fill="#2E323A" stroke="#1E2026" stroke-width="2.2" stroke-linejoin="round"/>` +
     `<polygon points="28,37 31,24 40,33" fill="#D98B72"/>` +
     `<polygon points="68,37 65,24 56,33" fill="#D98B72"/>` +
-    // Cat head
     `<ellipse cx="48" cy="56" rx="27" ry="24" fill="#2E323A" stroke="#1E2026" stroke-width="2.4"/>` +
-    // Nose
     `<polygon points="46,59 50,59 48,61.5" fill="#E69A83"/>` +
-    // Whiskers
     `<line x1="20" y1="56" x2="29" y2="57" stroke="#6E7480" stroke-width="1.8" stroke-linecap="round"/>` +
     `<line x1="20" y1="62" x2="29" y2="61" stroke="#6E7480" stroke-width="1.8" stroke-linecap="round"/>` +
     `<line x1="67" y1="57" x2="76" y2="56" stroke="#6E7480" stroke-width="1.8" stroke-linecap="round"/>` +

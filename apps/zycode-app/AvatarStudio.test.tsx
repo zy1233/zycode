@@ -1,4 +1,4 @@
-// Tests for Agent Companion Avatar state derivation, chat intent parsing,
+// Tests for Agent Companion Avatar state derivation (via zycode-client), /avatar-only parsing,
 // native ZycodeEnv config persistence, and headless Avatar Studio UI flows.
 
 import { describe, expect, open, test } from "nsh/test";
@@ -7,6 +7,8 @@ import {
   ALL_AVATAR_MOODS,
   BUILTIN_AVATAR_PRESETS,
   deriveCompanionState,
+  moodDotClass,
+  moodRingClass,
   parseChatAvatarIntent,
   presetSvgUri,
 } from "./src/ade/avatarModel";
@@ -14,11 +16,13 @@ import type { AvatarHarnessParams } from "./src/ade/AvatarStudioHarness";
 import type { SwarmRunView } from "./src/ade/swarmModel";
 import type { SessionStateSnapshot } from "./src/ade/types";
 
-function stubSnap(overrides: Partial<SessionStateSnapshot> & {
-  status?: "idle" | "busy" | "aborting";
-  last_error?: string | null;
-  last_stop_reason?: string | null;
-}): SessionStateSnapshot {
+function stubSnap(
+  overrides: Partial<SessionStateSnapshot> & {
+    status?: "idle" | "busy" | "aborting";
+    last_error?: string | null;
+    last_stop_reason?: string | null;
+  },
+): SessionStateSnapshot {
   return {
     snapshot_seq: 1,
     daemon_epoch: "epoch-1",
@@ -92,11 +96,28 @@ async function openHarness(params: AvatarHarnessParams = {}) {
   return { app, shows, until };
 }
 
-describe("avatarModel pure logic", () => {
-  test("derives all 6 moods with correct priority order", () => {
+describe("avatarModel & zycode-client companion state", () => {
+  test("derives offline, connecting, and all 6 online moods via zycode-client", () => {
     expect(
       deriveCompanionState({
-        connected: false,
+        link: "offline",
+        snapshot: stubSnap({ status: "busy", last_error: "stale" }),
+        pendingApprovalsCount: 0,
+        pendingQuestionsCount: 0,
+        runningSwarms: [],
+        sessionError: null,
+        recentlyCompleted: false,
+      }),
+    ).toEqual({ mood: "idle", activity: "offline" });
+
+    // Offline indicator uses neutral muted styling, never green online idle or red error.
+    expect(moodDotClass("idle", "offline")).toBe("bg-muted-foreground/50");
+    expect(moodRingClass("idle", "offline")).toBe("border-border/70 bg-muted/40");
+    expect(moodDotClass("idle", "idle")).toBe("bg-ok/80");
+
+    expect(
+      deriveCompanionState({
+        link: "connecting",
         snapshot: null,
         pendingApprovalsCount: 0,
         pendingQuestionsCount: 0,
@@ -104,11 +125,11 @@ describe("avatarModel pure logic", () => {
         sessionError: null,
         recentlyCompleted: false,
       }),
-    ).toEqual({ mood: "idle", activityKind: "offline" });
+    ).toEqual({ mood: "thinking", activity: "connecting" });
 
     expect(
       deriveCompanionState({
-        connected: true,
+        link: "online",
         snapshot: stubSnap({
           status: "busy",
           in_flight_assistant: { text: "", thinking: "planning", partial_tool_calls: [] },
@@ -119,11 +140,11 @@ describe("avatarModel pure logic", () => {
         sessionError: null,
         recentlyCompleted: false,
       }),
-    ).toEqual({ mood: "thinking", activityKind: "thinking" });
+    ).toEqual({ mood: "thinking", activity: "thinking" });
 
     expect(
       deriveCompanionState({
-        connected: true,
+        link: "online",
         snapshot: stubSnap({
           status: "busy",
           running_tools: [{ tool_call_id: "t1", name: "edit", status: "running", output_tail: "" }],
@@ -134,11 +155,11 @@ describe("avatarModel pure logic", () => {
         sessionError: null,
         recentlyCompleted: false,
       }),
-    ).toEqual({ mood: "working", activityKind: "tool", toolName: "edit" });
+    ).toEqual({ mood: "working", activity: "tool", tool_name: "edit" });
 
     expect(
       deriveCompanionState({
-        connected: true,
+        link: "online",
         snapshot: stubSnap({ status: "busy" }),
         pendingApprovalsCount: 0,
         pendingQuestionsCount: 0,
@@ -146,12 +167,12 @@ describe("avatarModel pure logic", () => {
         sessionError: null,
         recentlyCompleted: false,
       }),
-    ).toEqual({ mood: "working", activityKind: "swarm", swarmDone: 2, swarmTotal: 5 });
+    ).toEqual({ mood: "working", activity: "swarm", swarm_done: 2, swarm_total: 5 });
 
     // Approval beats busy/Swarm
     expect(
       deriveCompanionState({
-        connected: true,
+        link: "online",
         snapshot: stubSnap({ status: "busy" }),
         pendingApprovalsCount: 2,
         pendingQuestionsCount: 0,
@@ -159,12 +180,12 @@ describe("avatarModel pure logic", () => {
         sessionError: null,
         recentlyCompleted: false,
       }),
-    ).toEqual({ mood: "waiting_approval", activityKind: "approval", waitingCount: 2 });
+    ).toEqual({ mood: "waiting_approval", activity: "approval", waiting_count: 2 });
 
     // Question alone sets question activity
     expect(
       deriveCompanionState({
-        connected: true,
+        link: "online",
         snapshot: stubSnap({ status: "busy" }),
         pendingApprovalsCount: 0,
         pendingQuestionsCount: 1,
@@ -172,12 +193,12 @@ describe("avatarModel pure logic", () => {
         sessionError: null,
         recentlyCompleted: false,
       }),
-    ).toEqual({ mood: "waiting_approval", activityKind: "question", waitingCount: 1 });
+    ).toEqual({ mood: "waiting_approval", activity: "question", waiting_count: 1 });
 
     // Clean completion triggers done; cancelled suppresses done
     expect(
       deriveCompanionState({
-        connected: true,
+        link: "online",
         snapshot: stubSnap({ status: "idle", last_stop_reason: "end_turn" }),
         pendingApprovalsCount: 0,
         pendingQuestionsCount: 0,
@@ -185,11 +206,11 @@ describe("avatarModel pure logic", () => {
         sessionError: null,
         recentlyCompleted: true,
       }),
-    ).toEqual({ mood: "done", activityKind: "done" });
+    ).toEqual({ mood: "done", activity: "done" });
 
     expect(
       deriveCompanionState({
-        connected: true,
+        link: "online",
         snapshot: stubSnap({ status: "idle", last_stop_reason: "cancelled" }),
         pendingApprovalsCount: 0,
         pendingQuestionsCount: 0,
@@ -197,11 +218,11 @@ describe("avatarModel pure logic", () => {
         sessionError: null,
         recentlyCompleted: true,
       }),
-    ).toEqual({ mood: "idle", activityKind: "idle" });
+    ).toEqual({ mood: "idle", activity: "idle" });
 
     expect(
       deriveCompanionState({
-        connected: true,
+        link: "online",
         snapshot: stubSnap({ status: "idle", last_error: "500 error" }),
         pendingApprovalsCount: 0,
         pendingQuestionsCount: 0,
@@ -209,56 +230,22 @@ describe("avatarModel pure logic", () => {
         sessionError: null,
         recentlyCompleted: true,
       }),
-    ).toEqual({ mood: "error", activityKind: "error" });
+    ).toEqual({ mood: "error", activity: "error" });
   });
 
-  test("parses /avatar and explicit CN/EN chat triggers without matching ordinary coding prompts", () => {
-    expect(parseChatAvatarIntent("/avatar")).toEqual({
-      tab: "presets",
-      prompt: "",
-      editMode: false,
-      autoGenerate: false,
-    });
-    expect(parseChatAvatarIntent("/avatar cozy red panda")).toEqual({
-      tab: "generate",
-      prompt: "cozy red panda",
-      editMode: false,
-      autoGenerate: true,
-    });
-    expect(parseChatAvatarIntent("/avatar dress neon jacket")).toEqual({
-      tab: "generate",
-      prompt: "neon jacket",
-      editMode: true,
-      autoGenerate: true,
-    });
-    expect(parseChatAvatarIntent("换个形象：穿卫衣的橘猫")).toEqual({
-      tab: "generate",
-      prompt: "穿卫衣的橘猫",
-      editMode: false,
-      autoGenerate: true,
-    });
-    expect(parseChatAvatarIntent("换装：赛博护目镜")).toEqual({
-      tab: "generate",
-      prompt: "赛博护目镜",
-      editMode: true,
-      autoGenerate: true,
-    });
-    expect(parseChatAvatarIntent("change avatar: scholarly owl")).toEqual({
-      tab: "generate",
-      prompt: "scholarly owl",
-      editMode: false,
-      autoGenerate: true,
-    });
-    expect(parseChatAvatarIntent("dress up avatar: cozy cardigan")).toEqual({
-      tab: "generate",
-      prompt: "cozy cardigan",
-      editMode: true,
-      autoGenerate: true,
-    });
-    // Ordinary coding prompts must NOT open Avatar Studio
+  test("only /avatar triggers Avatar Studio; ordinary Chinese/English prompts never match", () => {
+    expect(parseChatAvatarIntent("/avatar")).toEqual({ tab: "presets" });
+    expect(parseChatAvatarIntent("/avatar import")).toEqual({ tab: "import" });
+    expect(parseChatAvatarIntent("/avatar presets")).toEqual({ tab: "presets" });
+
+    // Ordinary chat prompts — including Chinese/English avatar & dress-up phrasing — must pass through.
+    expect(parseChatAvatarIntent("换装系统的数据库表怎么设计？")).toBeNull();
+    expect(parseChatAvatarIntent("换个形象：穿卫衣的橘猫")).toBeNull();
+    expect(parseChatAvatarIntent("换装：赛博护目镜")).toBeNull();
+    expect(parseChatAvatarIntent("change avatar: scholarly owl")).toBeNull();
+    expect(parseChatAvatarIntent("dress up avatar: cozy cardigan")).toBeNull();
     expect(parseChatAvatarIntent("create avatar component in React")).toBeNull();
-    expect(parseChatAvatarIntent("fix the user avatar border radius in CSS")).toBeNull();
-    expect(parseChatAvatarIntent("change avatar size prop to 48")).toBeNull();
+    expect(parseChatAvatarIntent("/avatar-helper")).toBeNull();
   });
 
   test("built-in presets generate distinct valid SVG URIs across all 6 moods", () => {
@@ -275,7 +262,7 @@ describe("avatarModel pure logic", () => {
 });
 
 describe("ZycodeEnv native avatar persistence", () => {
-  test("saves and reloads [avatar] config in a real sandbox home", () => {
+  test("saves and reloads [avatar] config with separate opt-in persona_enabled flag", () => {
     const sandbox = JSON.parse(ZycodeEnv.createE2eSandbox("avatar-persist")) as {
       home: string;
       repo_path: string;
@@ -283,36 +270,39 @@ describe("ZycodeEnv native avatar persistence", () => {
     const initial = JSON.parse(ZycodeEnv.avatarState(sandbox.home));
     expect(initial.config.active_id).toBe("preset:pipi");
     expect(initial.config.enabled).toBe(true);
+    expect(initial.config.persona_enabled).toBe(false);
 
     const saved = JSON.parse(
       ZycodeEnv.saveAvatarConfig(
         JSON.stringify({
           enabled: true,
           name: "Kuro",
+          persona_enabled: true,
           persona: "Speak crisply like a senior Rust reviewer.",
           active_id: "preset:kuro",
-          image_provider: "gemini",
-          image_model: "gemini-2.5-flash-image",
-          image_api_key_env: "GEMINI_API_KEY",
         }),
         sandbox.home,
       ),
     );
     expect(saved.config.name).toBe("Kuro");
     expect(saved.config.active_id).toBe("preset:kuro");
+    expect(saved.config.persona_enabled).toBe(true);
     expect(saved.config.persona).toBe("Speak crisply like a senior Rust reviewer.");
-    expect(saved.provider.provider).toBe("gemini");
 
     const reloaded = JSON.parse(ZycodeEnv.avatarState(sandbox.home));
     expect(reloaded.config.name).toBe("Kuro");
     expect(reloaded.config.active_id).toBe("preset:kuro");
+    expect(reloaded.config.persona_enabled).toBe(true);
   });
 });
 
 describe("Avatar Companion & Studio headless UI", () => {
-  test("header companion reacts live to thinking, tool, approval, done, and error states", async () => {
+  test("header companion reacts live to offline, thinking, tool, approval, done, and error states", async () => {
     const { app, until } = await openHarness();
     await until("Pipi · Ready");
+
+    await app.press("id:harness-state-offline");
+    await until("Pipi · Offline");
 
     await app.press("id:harness-state-thinking");
     await until("Pipi · Thinking");
@@ -334,7 +324,7 @@ describe("Avatar Companion & Studio headless UI", () => {
     await until("Pipi · Hit a snag");
   });
 
-  test("switching presets, saving name/persona, and hiding avatar in chat work end to end", async () => {
+  test("switching presets, saving display name, opt-in persona switch, and hiding avatar work end to end", async () => {
     const { app, until, shows } = await openHarness();
     await until("Pipi · Ready");
 
@@ -345,14 +335,15 @@ describe("Avatar Companion & Studio headless UI", () => {
 
     await app.press("id:avatar-preset-card-mochi");
     await until("Mochi · Ready");
+    await until("save:preset:mochi:Mochi:true:persona=0");
 
     await app.type("id:avatar-studio-name-input", "Boba");
     await app.press("id:avatar-studio-save-name-btn");
     await until("Boba · Ready");
 
     await app.type("id:avatar-studio-persona-input", "Warm pair-programming partner.");
-    await app.press("id:avatar-studio-save-persona-btn");
-    await until("Assistant persona saved.");
+    await app.press("id:avatar-studio-persona-enabled-toggle");
+    await until("persona=1");
 
     await app.press("id:avatar-studio-enabled-toggle");
     await until("Hidden in Chat");
@@ -360,31 +351,24 @@ describe("Avatar Companion & Studio headless UI", () => {
     await app.waitUntil(() => !shows("Boba · Ready"), { timeout: 4000 });
   });
 
-  test("Chinese chat trigger opens Studio, draws 4 candidates, adopts one, and generates 5 mood poses", async () => {
-    const { app, until } = await openHarness({ providerConfigured: true });
+  test("ordinary Chinese chat prompt is sent to agent without opening Avatar Studio, while /avatar opens it", async () => {
+    const { app, until, shows } = await openHarness();
     await until("Pipi · Ready");
 
-    await app.type("id:chat-composer", "换个形象：穿卫衣的柴犬");
+    await app.type("id:chat-composer", "换装系统的数据库表怎么设计？");
     await app.press("id:chat-send-btn");
+    await until("prompt:换装系统的数据库表怎么设计？");
+    expect(shows("Avatar Studio")).toBe(false);
 
+    await app.type("id:chat-composer", "/avatar");
+    await app.press("id:chat-send-btn");
     await app.waitFor("id:avatar-studio-dialog");
-    await app.waitFor("id:avatar-candidate-grid");
-    await until("Generated 4 candidates");
-
-    await app.press("id:avatar-candidate-adopt-1");
-    await app.waitFor("id:avatar-adopted-poses-banner");
-    await until("adopt:face-1:1");
-
-    await app.press("id:avatar-generate-poses-btn");
-    await until("Generated 5 mood poses.");
-    await until("poses:face-1:5");
   });
 
-  test("/avatar dress triggers edit mode referencing active custom face, and local import activates face", async () => {
-    const { app, until } = await openHarness({ providerConfigured: true });
+  test("local media import activates custom face and survives close", async () => {
+    const { app, until } = await openHarness();
     await until("Pipi · Ready");
 
-    // Import a local mascot first so active_id is a custom face
     await app.press("id:chat-empty-customize-avatar-btn");
     await app.waitFor("id:avatar-studio-dialog");
     await app.press("id:avatar-studio-tab-import");
@@ -392,12 +376,7 @@ describe("Avatar Companion & Studio headless UI", () => {
     await app.press("id:avatar-import-pick-btn");
     await app.press("id:avatar-import-submit-btn");
     await until("Imported avatar Pixel Cat.");
+    await until("import:imported-1:idle:/tmp/picked-mascot.png");
     await app.press("id:avatar-studio-close-btn");
-
-    // Trigger dress-up via slash command in composer
-    await app.type("id:chat-composer", "/avatar dress cyberpunk visor");
-    await app.press("id:chat-send-btn");
-    await app.waitFor("id:avatar-candidate-grid");
-    await until("generate:edit=1:ref=imported-1:prompt=cyberpunk visor");
   });
 });

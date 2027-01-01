@@ -1,21 +1,15 @@
 // Test harness for AvatarStudio.test.tsx: mounts ChatWorkspace + AvatarStudioDialog
-// over a deterministic ADE store with controllable snapshots and mockable BYOK image generation.
+// over a deterministic ADE store with controllable snapshots, connection state, and local media import.
 
 import { host, mount, signal, Text, View } from "nsh";
 import { Button } from "nsh/base";
 import { AvatarStudioDialog } from "./AvatarStudio";
 import {
-  ALL_AVATAR_MOODS,
-  type AdoptCandidateRequest,
   type AvatarConfig,
   type AvatarFaceManifest,
   type AvatarMood,
   type AvatarStateSnapshot,
-  type CandidateBatchResult,
   DEFAULT_AVATAR_CONFIG,
-  type GenerateCandidatesRequest,
-  type GenerateMoodPosesRequest,
-  type MoodPoseGenerationResult,
 } from "./avatarModel";
 import { ChatWorkspace } from "./ChatWorkspace";
 import { type AvatarEnvBridge, createAdeStore } from "./store";
@@ -25,16 +19,17 @@ const SAMPLE_PNG_URI =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
 
 export interface AvatarHarnessParams {
-  providerConfigured?: boolean;
   initialHome?: string;
   useRealEnv?: boolean;
 }
 
-function makeSnapshot(overrides: Partial<SessionStateSnapshot> & {
-  status?: "idle" | "busy" | "aborting";
-  last_error?: string | null;
-  last_stop_reason?: string | null;
-}): SessionStateSnapshot {
+function makeSnapshot(
+  overrides: Partial<SessionStateSnapshot> & {
+    status?: "idle" | "busy" | "aborting";
+    last_error?: string | null;
+    last_stop_reason?: string | null;
+  },
+): SessionStateSnapshot {
   return {
     snapshot_seq: overrides.snapshot_seq ?? 1,
     daemon_epoch: "epoch-avatar-test",
@@ -60,7 +55,6 @@ function makeSnapshot(overrides: Partial<SessionStateSnapshot> & {
 
 function Harness() {
   const params = (host.params ?? {}) as AvatarHarnessParams;
-  const providerConfigured = params.providerConfigured !== false;
   const recordedCalls = signal<string[]>([]);
   const note = (entry: string) => recordedCalls.update((prev) => [...prev, entry]);
 
@@ -71,16 +65,6 @@ function Harness() {
   const currentState = (): AvatarStateSnapshot => ({
     config: { ...memConfig },
     faces: memFaces.map((f) => ({ ...f, moods: { ...f.moods } })),
-    provider: {
-      configured: providerConfigured,
-      provider: "openai",
-      model: "gpt-image-1",
-      base_url: "https://api.openai.com/v1",
-      api_key_env: "OPENAI_API_KEY",
-      key_configured: providerConfigured,
-      inferred_from_chat_model: false,
-      reason: providerConfigured ? null : "OPENAI_API_KEY is not set",
-    },
   });
 
   const mockAvatarEnv: Partial<AvatarEnvBridge> = {
@@ -88,7 +72,9 @@ function Harness() {
     saveAvatarConfig: (json) => {
       const next = JSON.parse(json) as AvatarConfig;
       memConfig = { ...DEFAULT_AVATAR_CONFIG, ...next };
-      note(`save:${memConfig.active_id}:${memConfig.name}:${memConfig.enabled}`);
+      note(
+        `save:${memConfig.active_id}:${memConfig.name}:${memConfig.enabled}:persona=${memConfig.persona_enabled ? "1" : "0"}`,
+      );
       return JSON.stringify(currentState());
     },
     avatarMediaForMood: (faceId, mood) => {
@@ -105,7 +91,7 @@ function Harness() {
         media_kind: asset.media_kind,
         mime_type: asset.mime_type,
         data_uri: SAMPLE_PNG_URI,
-        file_url: `file:///tmp/avatars/${faceId}/${asset.file}`,
+        file_url: `file:///tmp/avatars/${faceId}/${asset.file_name}`,
       });
     },
     deleteAvatarFace: (faceId) => {
@@ -133,10 +119,10 @@ function Harness() {
         memFaces = [existing, ...memFaces];
       }
       existing.moods[targetMood] = {
-        file: `${targetMood}.png`,
+        file_name: `${targetMood}.png`,
         mime_type: "image/png",
         media_kind: "image",
-        updated_at_ms: Date.now(),
+        byte_size: 68,
       };
       if (activate !== false) {
         memConfig = { ...memConfig, active_id: existing.id };
@@ -145,81 +131,17 @@ function Harness() {
       return JSON.stringify({ face: existing, state: currentState() });
     },
     pickAvatarMedia: async () => "/tmp/picked-mascot.png",
-    generateAvatarCandidates: async (reqJson) => {
-      const req = JSON.parse(reqJson) as GenerateCandidatesRequest;
-      note(
-        `generate:edit=${req.edit_mode ? "1" : "0"}:ref=${req.reference_face_id ?? ""}:prompt=${req.description}`,
-      );
-      const batch: CandidateBatchResult = {
-        batch_id: "batch-test-01",
-        provider: "openai",
-        model: "gpt-image-1",
-        description: req.description,
-        style: req.style || "plush-3d",
-        candidates: [0, 1, 2, 3].map((idx) => ({
-          index: idx,
-          variation_label: `Option ${idx + 1}`,
-          mime_type: "image/png",
-          file_name: `candidate_${idx}.png`,
-          data_uri: SAMPLE_PNG_URI,
-        })),
-        warnings: [],
-      };
-      return JSON.stringify(batch);
-    },
-    adoptAvatarCandidate: (reqJson) => {
-      const req = JSON.parse(reqJson) as AdoptCandidateRequest;
-      const face: AvatarFaceManifest = {
-        id: `face-${memFaces.length + 1}`,
-        name: req.name?.trim() || "Studio Shiba",
-        description: req.description || "",
-        style: req.style || "plush-3d",
-        source: "generated",
-        created_at_ms: Date.now(),
-        provider: req.provider ?? "openai",
-        model: req.model ?? "gpt-image-1",
-        moods: {
-          idle: {
-            file: "idle.png",
-            mime_type: "image/png",
-            media_kind: "image",
-            updated_at_ms: Date.now(),
-          },
-        },
-      };
-      memFaces = [face, ...memFaces];
-      if (req.activate !== false) {
-        memConfig = { ...memConfig, active_id: face.id };
-      }
-      note(`adopt:${face.id}:${req.candidate_index}`);
-      return JSON.stringify({ face, state: currentState() });
-    },
-    generateAvatarMoodPoses: async (reqJson) => {
-      const req = JSON.parse(reqJson) as GenerateMoodPosesRequest;
-      const face = memFaces.find((f) => f.id === req.face_id);
-      if (!face) throw new Error(`missing face ${req.face_id}`);
-      const moods = ALL_AVATAR_MOODS.filter((m) => m !== "idle");
-      for (const m of moods) {
-        face.moods[m] = {
-          file: `${m}.png`,
-          mime_type: "image/png",
-          media_kind: "image",
-          updated_at_ms: Date.now(),
-        };
-      }
-      note(`poses:${face.id}:${moods.length}`);
-      const result: MoodPoseGenerationResult = {
-        manifest: face,
-        generated_moods: moods,
-        failed_moods: [],
-      };
-      return JSON.stringify({ result, state: currentState() });
-    },
   };
 
   const store = createAdeStore({
     homeOverride: params.initialHome,
     avatarEnv: params.useRealEnv ? undefined : mockAvatarEnv,
+    native: {
+      prompt: async (_sessionId: string, text: string) => {
+        note(`prompt:${text}`);
+        return "end_turn";
+      },
+    },
   });
 
   store.connected.set(true);
@@ -227,6 +149,8 @@ function Harness() {
   store.ingestSnapshot("sess-avatar", makeSnapshot({ snapshot_seq: seq++ }));
 
   const pushState = (snap: SessionStateSnapshot) => {
+    store.connected.set(true);
+    store.connecting.set(false);
     store.sessionError.set(null);
     store.ingestSnapshot("sess-avatar", snap);
   };
@@ -234,6 +158,16 @@ function Harness() {
   return (
     <View class="flex-1 flex-col bg-background">
       <View class="flex-row flex-wrap items-center gap-1 border-b border-border bg-card px-3 py-1.5">
+        <Button
+          testID="harness-state-offline"
+          onPress={() => {
+            store.connected.set(false);
+            store.connecting.set(false);
+          }}
+          class="rounded bg-muted px-2 py-0.5"
+        >
+          <Text class="text-[11px] text-foreground">offline</Text>
+        </Button>
         <Button
           testID="harness-state-idle"
           onPress={() => pushState(makeSnapshot({ snapshot_seq: seq++, status: "idle" }))}
@@ -325,6 +259,7 @@ function Harness() {
         <Button
           testID="harness-state-error"
           onPress={() => {
+            store.connected.set(true);
             store.ingestSnapshot(
               "sess-avatar",
               makeSnapshot({

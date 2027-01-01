@@ -1,36 +1,22 @@
-// Avatar Studio modal dialog: browse built-in 6-mood mascots, customize assistant name &
-// optional persona, generate 4 BYOK AI portrait candidates & 5 reference-edited mood poses
-// (plus dress-up/outfit edits), and import local images/GIFs/short video loops.
+// Avatar Studio modal dialog: browse built-in 6-mood mascots, manage display-only name,
+// configure the separate opt-in system prompt persona setting, and import local
+// images/GIFs/short video loops.
 
-import { effect, Image, linkedSignal, Scroll, signal, Text, View } from "nsh";
+import { linkedSignal, Scroll, signal, Text, View } from "nsh";
 import { Button, Dialog } from "nsh/base";
 import { AvatarPortrait } from "./AvatarPortrait";
 import {
   ALL_AVATAR_MOODS,
-  AVATAR_INSPIRATION_KEYS,
-  AVATAR_STYLES,
-  type AvatarFaceManifest,
   type AvatarMood,
   type AvatarStudioTab,
-  type AvatarStyleId,
   BUILTIN_AVATAR_PRESETS,
-  type CandidateBatchResult,
   isCustomFaceId,
 } from "./avatarModel";
-import type { TranslationKey } from "nsh/i18n";
 import { t } from "./i18n";
 import { AppIcon } from "./icons";
 import type { AdeStore } from "./store";
 import { ThemedInput } from "./ThemedInput";
 import { GHOST_ICON_BTN } from "./uiStyles";
-
-const IMAGE_PROVIDER_OPTIONS: readonly { id: string; labelKey: TranslationKey }[] = [
-  { id: "", labelKey: "avatar.provider.auto" },
-  { id: "openai", labelKey: "avatar.provider.openai" },
-  { id: "gemini", labelKey: "avatar.provider.gemini" },
-  { id: "dashscope", labelKey: "avatar.provider.dashscope" },
-  { id: "openai-compatible", labelKey: "avatar.provider.openaiCompatible" },
-];
 
 function moodLabel(mood: AvatarMood): string {
   switch (mood) {
@@ -58,7 +44,7 @@ export function AvatarStudioDialog(props: { store: AdeStore }) {
   });
   const previewMood = signal<AvatarMood>("idle");
 
-  // Header & persona drafts follow active config & studio open requests cleanly via linkedSignal
+  // Display name & separate opt-in persona drafts follow active config cleanly via linkedSignal
   const nameDraft = linkedSignal<string>(() => {
     void store.avatarStudioRequestSeq();
     return store.avatarConfig().name || "Pipi";
@@ -66,41 +52,6 @@ export function AvatarStudioDialog(props: { store: AdeStore }) {
   const personaDraft = linkedSignal<string>(() => {
     void store.avatarStudioRequestSeq();
     return store.avatarConfig().persona || "";
-  });
-
-  // Generate / Dress-up state
-  const editMode = linkedSignal<boolean>(() => {
-    void store.avatarStudioRequestSeq();
-    return store.avatarStudioEditMode();
-  });
-  const genPrompt = linkedSignal<string>(() => {
-    void store.avatarStudioRequestSeq();
-    return store.avatarStudioPrompt();
-  });
-  const genStyle = signal<AvatarStyleId>("plush-3d");
-  const genRefPath = signal("");
-  const generating = signal(false);
-  const generatingPosesFor = signal<string | null>(null);
-  const candidateBatch = signal<CandidateBatchResult | null>(null);
-  const lastAdoptedFace = signal<AvatarFaceManifest | null>(null);
-
-  // Collapsible BYOK image provider overrides
-  const providerPanelOpen = signal(false);
-  const providerDraft = linkedSignal<string>(() => {
-    void store.avatarStudioRequestSeq();
-    return store.avatarConfig().image_provider ?? "";
-  });
-  const modelDraft = linkedSignal<string>(() => {
-    void store.avatarStudioRequestSeq();
-    return store.avatarConfig().image_model ?? "";
-  });
-  const baseUrlDraft = linkedSignal<string>(() => {
-    void store.avatarStudioRequestSeq();
-    return store.avatarConfig().image_base_url ?? "";
-  });
-  const keyEnvDraft = linkedSignal<string>(() => {
-    void store.avatarStudioRequestSeq();
-    return store.avatarConfig().image_api_key_env ?? "";
   });
 
   // Import tab state
@@ -128,124 +79,7 @@ export function AvatarStudioDialog(props: { store: AdeStore }) {
     const cfg = store.avatarConfig();
     nameDraft.set(cfg.name || "Pipi");
     personaDraft.set(cfg.persona || "");
-    providerDraft.set(cfg.image_provider ?? "");
-    modelDraft.set(cfg.image_model ?? "");
-    baseUrlDraft.set(cfg.image_base_url ?? "");
-    keyEnvDraft.set(cfg.image_api_key_env ?? "");
   };
-
-  const currentProviderOverride = () => {
-    const p = providerDraft().trim();
-    const m = modelDraft().trim();
-    const b = baseUrlDraft().trim();
-    const k = keyEnvDraft().trim();
-    if (!p && !m && !b && !k) return null;
-    return {
-      image_provider: p || null,
-      image_model: m || null,
-      image_base_url: b || null,
-      image_api_key_env: k || null,
-    };
-  };
-
-  const runGenerateCandidates = async (overridePrompt?: string) => {
-    const promptText = (overridePrompt ?? genPrompt()).trim();
-    if (!promptText) {
-      statusError.set(t("avatar.generate.promptRequired"));
-      return;
-    }
-    if (generating()) return;
-    clearFeedback();
-    generating.set(true);
-    try {
-      const cfg = store.avatarConfig();
-      const refPath = genRefPath().trim();
-      const activeCustomId = isCustomFaceId(cfg.active_id) ? cfg.active_id : null;
-      const res = await store.generateAvatarCandidates({
-        description: promptText,
-        style: genStyle(),
-        count: 4,
-        reference_image_path: refPath || null,
-        reference_face_id: editMode() && !refPath ? activeCustomId : null,
-        edit_mode: editMode(),
-        provider_override: currentProviderOverride(),
-      });
-      if (!res.ok || !res.batch) {
-        statusError.set(res.error || t("avatar.generate.failed"));
-        return;
-      }
-      candidateBatch.set(res.batch);
-      lastAdoptedFace.set(null);
-      if (res.batch.warnings.length > 0) {
-        statusNotice.set(
-          t("avatar.generate.partialNotice", {
-            count: res.batch.candidates.length,
-            warnings: res.batch.warnings.length,
-          }),
-        );
-      } else {
-        statusNotice.set(
-          t("avatar.generate.readyNotice", { count: res.batch.candidates.length }),
-        );
-      }
-    } finally {
-      generating.set(false);
-    }
-  };
-
-  const runGenerateMoodPoses = async (faceId: string) => {
-    if (generatingPosesFor()) return;
-    clearFeedback();
-    generatingPosesFor.set(faceId);
-    try {
-      const res = await store.generateAvatarMoodPoses({
-        face_id: faceId,
-        moods: null,
-        provider_override: currentProviderOverride(),
-      });
-      if (!res.ok || !res.result) {
-        statusError.set(res.error || t("avatar.poses.failed"));
-        return;
-      }
-      const okCount = res.result.generated_moods.length;
-      const failCount = res.result.failed_moods.length;
-      if (failCount > 0) {
-        statusNotice.set(
-          t("avatar.poses.partialNotice", { generated: okCount, failed: failCount }),
-        );
-      } else {
-        statusNotice.set(t("avatar.poses.doneNotice", { generated: okCount }));
-      }
-      if (lastAdoptedFace()?.id === faceId) {
-        lastAdoptedFace.set(res.result.manifest);
-      }
-    } finally {
-      generatingPosesFor.set(null);
-    }
-  };
-
-  let lastHandledSeq = 0;
-  effect(() => {
-    const open = store.avatarStudioOpen();
-    const seq = store.avatarStudioRequestSeq();
-    if (!open || seq === lastHandledSeq) return;
-    lastHandledSeq = seq;
-    const requestedPrompt = store.avatarStudioPrompt();
-    const shouldAutoGen = store.avatarStudioAutoGenerate();
-    if (shouldAutoGen && requestedPrompt.trim().length > 0) {
-      queueMicrotask(() => {
-        if (!store.avatarStudioOpen()) return;
-        store.avatarStudioAutoGenerate.set(false);
-        const prov = store.avatarProvider();
-        if (prov && prov.configured) {
-          void runGenerateCandidates(requestedPrompt);
-        } else {
-          providerPanelOpen.set(true);
-          statusNotice.set(t("avatar.generate.needProviderHint"));
-        }
-      });
-    }
-  });
 
   const handleSaveName = () => {
     clearFeedback();
@@ -269,58 +103,35 @@ export function AvatarStudioDialog(props: { store: AdeStore }) {
     }
   };
 
+  const handleTogglePersonaEnabled = () => {
+    clearFeedback();
+    const cur = store.avatarConfig();
+    const nextEnabled = !cur.persona_enabled;
+    const res = store.saveAvatarConfig({
+      ...cur,
+      persona_enabled: nextEnabled,
+      persona: personaDraft().trim(),
+    });
+    if (res.ok) {
+      statusNotice.set(
+        nextEnabled ? t("avatar.persona.enabledNotice") : t("avatar.persona.disabledNotice"),
+      );
+    } else {
+      statusError.set(res.error || t("avatar.studio.saveFailed"));
+    }
+  };
+
   const handleSavePersona = () => {
     clearFeedback();
     const cur = store.avatarConfig();
     const res = store.saveAvatarConfig({
       ...cur,
-      name: nameDraft().trim() || cur.name || "Pipi",
       persona: personaDraft().trim(),
     });
     if (res.ok) {
       statusNotice.set(t("avatar.persona.savedNotice"));
     } else {
       statusError.set(res.error || t("avatar.studio.saveFailed"));
-    }
-  };
-
-  const handleSaveProvider = () => {
-    clearFeedback();
-    const cur = store.avatarConfig();
-    const res = store.saveAvatarConfig({
-      ...cur,
-      image_provider: providerDraft().trim() || null,
-      image_model: modelDraft().trim() || null,
-      image_base_url: baseUrlDraft().trim() || null,
-      image_api_key_env: keyEnvDraft().trim() || null,
-    });
-    if (res.ok) {
-      statusNotice.set(t("avatar.provider.savedNotice"));
-    } else {
-      statusError.set(res.error || t("avatar.studio.saveFailed"));
-    }
-  };
-
-  const handleAdoptCandidate = (candidateIndex: number) => {
-    const batch = candidateBatch();
-    if (!batch) return;
-    clearFeedback();
-    const res = store.adoptAvatarCandidate({
-      batch_id: batch.batch_id,
-      candidate_index: candidateIndex,
-      name: nameDraft().trim() || null,
-      description: batch.description,
-      style: batch.style,
-      provider: batch.provider,
-      model: batch.model,
-      activate: true,
-    });
-    if (res.ok && res.face) {
-      lastAdoptedFace.set(res.face);
-      previewMood.set("idle");
-      statusNotice.set(t("avatar.generate.adoptedNotice", { name: res.face.name }));
-    } else {
-      statusError.set(res.error || t("avatar.generate.adoptFailed"));
     }
   };
 
@@ -357,14 +168,6 @@ export function AvatarStudioDialog(props: { store: AdeStore }) {
     }
   };
 
-  const handlePickRefFile = async () => {
-    const picked = await store.pickAvatarMedia();
-    if (picked) {
-      genRefPath.set(picked);
-    }
-  };
-
-  const providerSummary = () => store.avatarProvider();
   const activeCustomFaceId = () => {
     const id = store.avatarConfig().active_id;
     return isCustomFaceId(id) ? id : null;
@@ -444,48 +247,53 @@ export function AvatarStudioDialog(props: { store: AdeStore }) {
           </Button>
         </View>
 
-        {/* Identity Row: Display Name + Visibility Toggle */}
-        <View class="flex-row flex-wrap items-center gap-2">
-          <Text class="text-xs font-medium text-muted-foreground">{t("avatar.studio.nameLabel")}</Text>
-          <ThemedInput
-            testID="avatar-studio-name-input"
-            accessibilityLabel={t("avatar.studio.nameLabel")}
-            value={nameDraft()}
-            placeholder={t("avatar.studio.namePlaceholder")}
-            onChange={({ value }) => nameDraft.set(value)}
-            onSubmit={handleSaveName}
-            class="w-44 rounded-lg border border-border bg-background px-2.5 py-1 text-xs text-foreground"
-          />
-          <Button
-            testID="avatar-studio-save-name-btn"
-            onPress={handleSaveName}
-            class="min-h-7 flex-row items-center gap-1 rounded-lg border border-border bg-card px-2.5 py-1 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
-          >
-            <AppIcon name="check" size={12} class="tint-foreground" />
-            <Text class="text-xs font-medium text-foreground">{t("avatar.studio.saveName")}</Text>
-          </Button>
-          <View class="flex-1" />
-          <Button
-            testID="avatar-studio-enabled-toggle"
-            selected={store.avatarConfig().enabled}
-            onPress={handleToggleEnabled}
-            class={
-              store.avatarConfig().enabled
-                ? "min-h-7 flex-row items-center gap-1.5 rounded-lg border border-primary/40 bg-primary/12 px-2.5 py-1 hover:opacity-90 focus-visible:ring-2 focus-visible:ring-ring"
-                : "min-h-7 flex-row items-center gap-1.5 rounded-lg border border-border bg-background px-2.5 py-1 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
-            }
-          >
-            <AppIcon
-              name="eye"
-              size={12}
-              class={store.avatarConfig().enabled ? "tint-primary" : "tint-muted-foreground"}
-            />
-            <Text class="text-xs font-medium text-foreground">
-              {store.avatarConfig().enabled
-                ? t("avatar.studio.shownInChat")
-                : t("avatar.studio.hiddenInChat")}
+        {/* Display-Only Name + Visibility Toggle */}
+        <View class="gap-1">
+          <View class="flex-row flex-wrap items-center gap-2">
+            <Text class="text-xs font-medium text-muted-foreground">
+              {t("avatar.studio.nameLabel")}
             </Text>
-          </Button>
+            <ThemedInput
+              testID="avatar-studio-name-input"
+              accessibilityLabel={t("avatar.studio.nameLabel")}
+              value={nameDraft()}
+              placeholder={t("avatar.studio.namePlaceholder")}
+              onChange={({ value }) => nameDraft.set(value)}
+              onSubmit={handleSaveName}
+              class="w-44 rounded-lg border border-border bg-background px-2.5 py-1 text-xs text-foreground"
+            />
+            <Button
+              testID="avatar-studio-save-name-btn"
+              onPress={handleSaveName}
+              class="min-h-7 flex-row items-center gap-1 rounded-lg border border-border bg-card px-2.5 py-1 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <AppIcon name="check" size={12} class="tint-foreground" />
+              <Text class="text-xs font-medium text-foreground">{t("avatar.studio.saveName")}</Text>
+            </Button>
+            <View class="flex-1" />
+            <Button
+              testID="avatar-studio-enabled-toggle"
+              selected={store.avatarConfig().enabled}
+              onPress={handleToggleEnabled}
+              class={
+                store.avatarConfig().enabled
+                  ? "min-h-7 flex-row items-center gap-1.5 rounded-lg border border-primary/40 bg-primary/12 px-2.5 py-1 hover:opacity-90 focus-visible:ring-2 focus-visible:ring-ring"
+                  : "min-h-7 flex-row items-center gap-1.5 rounded-lg border border-border bg-background px-2.5 py-1 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+              }
+            >
+              <AppIcon
+                name="eye"
+                size={12}
+                class={store.avatarConfig().enabled ? "tint-primary" : "tint-muted-foreground"}
+              />
+              <Text class="text-xs font-medium text-foreground">
+                {store.avatarConfig().enabled
+                  ? t("avatar.studio.shownInChat")
+                  : t("avatar.studio.hiddenInChat")}
+              </Text>
+            </Button>
+          </View>
+          <Text class="text-[11px] text-muted-foreground">{t("avatar.studio.displayOnlyHint")}</Text>
         </View>
 
         {/* Tabs */}
@@ -493,7 +301,6 @@ export function AvatarStudioDialog(props: { store: AdeStore }) {
           {(
             [
               { id: "presets", icon: "sparkles", label: t("avatar.tabs.presets") },
-              { id: "generate", icon: "pencil", label: t("avatar.tabs.generate") },
               { id: "import", icon: "upload", label: t("avatar.tabs.import") },
             ] as const
           ).map((tab) => {
@@ -552,7 +359,7 @@ export function AvatarStudioDialog(props: { store: AdeStore }) {
           </View>
         ) : null}
 
-        {/* TAB 1: Built-in Presets, Saved Custom Faces, and Optional Persona */}
+        {/* TAB 1: Built-in Presets, Saved Custom Faces, and Separate Opt-In Persona */}
         {activeTab() === "presets" ? (
           <View class="gap-4">
             <View class="gap-2">
@@ -622,35 +429,22 @@ export function AvatarStudioDialog(props: { store: AdeStore }) {
                   <Text class="text-xs text-muted-foreground text-center">
                     {t("avatar.custom.empty")}
                   </Text>
-                  <View class="flex-row items-center gap-2">
-                    <Button
-                      testID="avatar-custom-empty-generate-btn"
-                      onPress={() => activeTab.set("generate")}
-                      class="min-h-7 flex-row items-center gap-1.5 rounded-lg bg-primary px-3 py-1 hover:opacity-90 focus-visible:ring-2 focus-visible:ring-ring"
-                    >
-                      <AppIcon name="sparkles" size={12} class="tint-primary-foreground" />
-                      <Text class="text-xs font-medium text-primary-foreground">
-                        {t("avatar.tabs.generate")}
-                      </Text>
-                    </Button>
-                    <Button
-                      testID="avatar-custom-empty-import-btn"
-                      onPress={() => activeTab.set("import")}
-                      class="min-h-7 flex-row items-center gap-1.5 rounded-lg border border-border bg-card px-3 py-1 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
-                    >
-                      <AppIcon name="upload" size={12} class="tint-foreground" />
-                      <Text class="text-xs font-medium text-foreground">
-                        {t("avatar.tabs.import")}
-                      </Text>
-                    </Button>
-                  </View>
+                  <Button
+                    testID="avatar-custom-empty-import-btn"
+                    onPress={() => activeTab.set("import")}
+                    class="min-h-7 flex-row items-center gap-1.5 rounded-lg border border-border bg-card px-3 py-1 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    <AppIcon name="upload" size={12} class="tint-foreground" />
+                    <Text class="text-xs font-medium text-foreground">
+                      {t("avatar.tabs.import")}
+                    </Text>
+                  </Button>
                 </View>
               ) : (
                 <View class="gap-2">
                   {store.avatarFaces().map((face) => {
                     const selected = () => store.avatarConfig().active_id === face.id;
                     const moodCount = Object.keys(face.moods ?? {}).length;
-                    const posesBusy = () => generatingPosesFor() === face.id;
                     return (
                       <View
                         testID={`avatar-face-card-${face.id}`}
@@ -672,10 +466,7 @@ export function AvatarStudioDialog(props: { store: AdeStore }) {
                           </Text>
                           <Text class="text-[11px] text-muted-foreground">
                             {t("avatar.custom.meta", {
-                              source:
-                                face.source === "generated"
-                                  ? t("avatar.custom.sourceGenerated")
-                                  : t("avatar.custom.sourceImported"),
+                              source: t("avatar.custom.sourceImported"),
                               moods: moodCount,
                             })}
                           </Text>
@@ -701,22 +492,6 @@ export function AvatarStudioDialog(props: { store: AdeStore }) {
                               </Text>
                             </View>
                           )}
-                          {moodCount < 6 ? (
-                            <Button
-                              testID={`avatar-face-poses-${face.id}`}
-                              busy={posesBusy()}
-                              disabled={Boolean(generatingPosesFor())}
-                              onPress={() => void runGenerateMoodPoses(face.id)}
-                              class="min-h-7 flex-row items-center gap-1 rounded-lg border border-border bg-background px-2.5 py-1 hover:bg-accent disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-ring"
-                            >
-                              <AppIcon name="sparkles" size={11} class="tint-primary" />
-                              <Text class="text-xs font-medium text-foreground">
-                                {posesBusy()
-                                  ? t("avatar.poses.generating")
-                                  : t("avatar.poses.generateBtn")}
-                              </Text>
-                            </Button>
-                          ) : null}
                           <Button
                             testID={`avatar-face-delete-${face.id}`}
                             accessibilityLabel={t("avatar.custom.deleteA11y", { name: face.name })}
@@ -739,15 +514,42 @@ export function AvatarStudioDialog(props: { store: AdeStore }) {
               )}
             </View>
 
-            {/* Optional Assistant Persona */}
-            <View class="rounded-xl border border-border bg-card p-3.5 gap-2">
-              <View class="gap-0.5">
-                <Text class="text-xs font-semibold text-foreground">
-                  {t("avatar.persona.title")}
-                </Text>
-                <Text class="text-[11px] text-muted-foreground">
-                  {t("avatar.persona.description")}
-                </Text>
+            {/* Separate Opt-In Assistant Persona Setting */}
+            <View class="rounded-xl border border-border bg-card p-3.5 gap-2.5">
+              <View class="flex-row flex-wrap items-start justify-between gap-2">
+                <View class="flex-1 min-w-44 gap-0.5">
+                  <Text class="text-xs font-semibold text-foreground">
+                    {t("avatar.persona.title")}
+                  </Text>
+                  <Text class="text-[11px] text-muted-foreground">
+                    {t("avatar.persona.description")}
+                  </Text>
+                </View>
+                <Button
+                  testID="avatar-studio-persona-enabled-toggle"
+                  selected={store.avatarConfig().persona_enabled}
+                  onPress={handleTogglePersonaEnabled}
+                  class={
+                    store.avatarConfig().persona_enabled
+                      ? "min-h-7 flex-row items-center gap-1.5 rounded-lg border border-primary/50 bg-primary/12 px-2.5 py-1 hover:opacity-90 focus-visible:ring-2 focus-visible:ring-ring"
+                      : "min-h-7 flex-row items-center gap-1.5 rounded-lg border border-border bg-background px-2.5 py-1 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+                  }
+                >
+                  <AppIcon
+                    name={store.avatarConfig().persona_enabled ? "check" : "sliders-horizontal"}
+                    size={12}
+                    class={
+                      store.avatarConfig().persona_enabled
+                        ? "tint-primary"
+                        : "tint-muted-foreground"
+                    }
+                  />
+                  <Text class="text-xs font-medium text-foreground">
+                    {store.avatarConfig().persona_enabled
+                      ? t("avatar.persona.enableToggleOn")
+                      : t("avatar.persona.enableToggleOff")}
+                  </Text>
+                </Button>
               </View>
               <ThemedInput
                 testID="avatar-studio-persona-input"
@@ -759,7 +561,9 @@ export function AvatarStudioDialog(props: { store: AdeStore }) {
                 class="min-h-20 rounded-lg border border-border bg-background px-3 py-2 text-xs text-foreground"
               />
               <View class="flex-row items-center justify-between gap-2">
-                <Text class="text-[11px] text-muted-foreground">{t("avatar.persona.hint")}</Text>
+                <Text class="flex-1 text-[11px] text-muted-foreground">
+                  {t("avatar.persona.hint")}
+                </Text>
                 <Button
                   testID="avatar-studio-save-persona-btn"
                   onPress={handleSavePersona}
@@ -775,391 +579,7 @@ export function AvatarStudioDialog(props: { store: AdeStore }) {
           </View>
         ) : null}
 
-        {/* TAB 2: AI Character Generation & Dress-Up (BYOK) */}
-        {activeTab() === "generate" ? (
-          <View class="gap-3.5">
-            {/* Mode Switch: New Character vs Dress-Up Current */}
-            <View class="flex-row items-center gap-2">
-              <Button
-                testID="avatar-gen-mode-new"
-                selected={!editMode()}
-                onPress={() => editMode.set(false)}
-                class={
-                  !editMode()
-                    ? "flex-1 min-h-8 flex-row items-center justify-center gap-1.5 rounded-lg bg-primary px-3 py-1 focus-visible:ring-2 focus-visible:ring-ring"
-                    : "flex-1 min-h-8 flex-row items-center justify-center gap-1.5 rounded-lg border border-border bg-card px-3 py-1 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
-                }
-              >
-                <AppIcon
-                  name="sparkles"
-                  size={12}
-                  class={!editMode() ? "tint-primary-foreground" : "tint-muted-foreground"}
-                />
-                <Text
-                  class={
-                    !editMode()
-                      ? "text-xs font-medium text-primary-foreground"
-                      : "text-xs font-medium text-foreground"
-                  }
-                >
-                  {t("avatar.generate.modeNew")}
-                </Text>
-              </Button>
-              <Button
-                testID="avatar-gen-mode-edit"
-                selected={editMode()}
-                onPress={() => editMode.set(true)}
-                class={
-                  editMode()
-                    ? "flex-1 min-h-8 flex-row items-center justify-center gap-1.5 rounded-lg bg-primary px-3 py-1 focus-visible:ring-2 focus-visible:ring-ring"
-                    : "flex-1 min-h-8 flex-row items-center justify-center gap-1.5 rounded-lg border border-border bg-card px-3 py-1 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
-                }
-              >
-                <AppIcon
-                  name="pencil"
-                  size={12}
-                  class={editMode() ? "tint-primary-foreground" : "tint-muted-foreground"}
-                />
-                <Text
-                  class={
-                    editMode()
-                      ? "text-xs font-medium text-primary-foreground"
-                      : "text-xs font-medium text-foreground"
-                  }
-                >
-                  {t("avatar.generate.modeDressUp")}
-                </Text>
-              </Button>
-            </View>
-
-            {/* Inspiration Chips */}
-            <View class="gap-1.5">
-              <Text class="text-[11px] font-medium text-muted-foreground">
-                {t("avatar.generate.inspirationsLabel")}
-              </Text>
-              <View class="flex-row flex-wrap gap-1.5">
-                {AVATAR_INSPIRATION_KEYS.map((item) => (
-                  <Button
-                    testID={`avatar-inspiration-${item.id}`}
-                    onPress={() => genPrompt.set(t(item.promptKey))}
-                    class="min-h-6 rounded-full border border-border bg-card px-2.5 py-0.5 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
-                  >
-                    <Text class="text-[11px] text-foreground">{t(item.labelKey)}</Text>
-                  </Button>
-                ))}
-              </View>
-            </View>
-
-            {/* Prompt Description */}
-            <View class="gap-1.5">
-              <Text class="text-xs font-semibold text-foreground">
-                {editMode()
-                  ? t("avatar.generate.dressUpLabel")
-                  : t("avatar.generate.descriptionLabel")}
-              </Text>
-              <ThemedInput
-                testID="avatar-gen-prompt-input"
-                accessibilityLabel={t("avatar.generate.descriptionLabel")}
-                multiline
-                value={genPrompt()}
-                placeholder={
-                  editMode()
-                    ? t("avatar.generate.dressUpPlaceholder")
-                    : t("avatar.generate.descriptionPlaceholder")
-                }
-                onChange={({ value }) => genPrompt.set(value)}
-                class="min-h-20 rounded-xl border border-border bg-background px-3 py-2 text-xs text-foreground"
-              />
-            </View>
-
-            {/* Style Selector */}
-            <View class="gap-1.5">
-              <Text class="text-xs font-semibold text-foreground">
-                {t("avatar.generate.styleLabel")}
-              </Text>
-              <View class="flex-row flex-wrap gap-1.5">
-                {AVATAR_STYLES.map((style) => {
-                  const selected = () => genStyle() === style.id;
-                  return (
-                    <Button
-                      testID={`avatar-style-${style.id}`}
-                      selected={selected()}
-                      onPress={() => genStyle.set(style.id)}
-                      class={
-                        selected()
-                          ? "min-h-7 rounded-lg bg-primary px-2.5 py-1 focus-visible:ring-2 focus-visible:ring-ring"
-                          : "min-h-7 rounded-lg border border-border bg-card px-2.5 py-1 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
-                      }
-                    >
-                      <Text
-                        class={
-                          selected()
-                            ? "text-xs font-medium text-primary-foreground"
-                            : "text-xs text-foreground"
-                        }
-                      >
-                        {t(style.labelKey)}
-                      </Text>
-                    </Button>
-                  );
-                })}
-              </View>
-            </View>
-
-            {/* Optional Reference Image */}
-            <View class="flex-row items-center gap-2">
-              <ThemedInput
-                testID="avatar-gen-ref-input"
-                accessibilityLabel={t("avatar.generate.refImageLabel")}
-                value={genRefPath()}
-                placeholder={t("avatar.generate.refImagePlaceholder")}
-                onChange={({ value }) => genRefPath.set(value)}
-                class="flex-1 min-w-0 rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs text-foreground"
-              />
-              <Button
-                testID="avatar-gen-pick-ref-btn"
-                onPress={() => void handlePickRefFile()}
-                class="min-h-8 flex-row items-center gap-1.5 rounded-lg border border-border bg-card px-3 py-1 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
-              >
-                <AppIcon name="image" size={12} class="tint-foreground" />
-                <Text class="text-xs font-medium text-foreground">
-                  {t("avatar.generate.pickRefBtn")}
-                </Text>
-              </Button>
-            </View>
-
-            {/* BYOK Image Provider Status & Collapsible Overrides */}
-            <View class="rounded-xl border border-border bg-card p-3 gap-2.5">
-              <View class="flex-row flex-wrap items-center justify-between gap-2">
-                <View class="flex-row items-center gap-2 min-w-0">
-                  <View
-                    class={
-                      providerSummary()?.configured
-                        ? "h-2 w-2 rounded-full bg-ok"
-                        : "h-2 w-2 rounded-full bg-warn"
-                    }
-                  />
-                  <Text
-                    testID="avatar-provider-status"
-                    class="text-xs font-medium text-foreground"
-                  >
-                    {providerSummary()?.configured
-                      ? t("avatar.provider.readySummary", {
-                          provider: providerSummary()!.provider,
-                          model: providerSummary()!.model,
-                        })
-                      : t("avatar.provider.missingSummary", {
-                          env: providerSummary()?.api_key_env || "OPENAI_API_KEY",
-                        })}
-                  </Text>
-                </View>
-                <View class="flex-row items-center gap-1.5">
-                  <Button
-                    testID="avatar-open-settings-keys-btn"
-                    onPress={() => {
-                      store.closeAvatarStudio();
-                      store.setupWizardOpen.set(false);
-                      store.activeTab.set("settings");
-                    }}
-                    class="min-h-6 rounded-lg border border-border bg-background px-2 py-0.5 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
-                  >
-                    <Text class="text-[11px] font-medium text-foreground">
-                      {t("avatar.provider.openApiKeys")}
-                    </Text>
-                  </Button>
-                  <Button
-                    testID="avatar-provider-toggle-btn"
-                    onPress={() => providerPanelOpen.update((v) => !v)}
-                    class="min-h-6 flex-row items-center gap-1 rounded-lg border border-border bg-background px-2 py-0.5 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
-                  >
-                    <AppIcon name="sliders-horizontal" size={11} class="tint-muted-foreground" />
-                    <Text class="text-[11px] font-medium text-foreground">
-                      {t("avatar.provider.configureBtn")}
-                    </Text>
-                  </Button>
-                </View>
-              </View>
-
-              {providerPanelOpen() ? (
-                <View class="gap-2 border-t border-border/60 pt-2.5">
-                  <View class="flex-row flex-wrap gap-1.5">
-                    {IMAGE_PROVIDER_OPTIONS.map((opt) => {
-                      const selected = () => providerDraft() === opt.id;
-                      return (
-                        <Button
-                          testID={`avatar-provider-opt-${opt.id || "auto"}`}
-                          selected={selected()}
-                          onPress={() => providerDraft.set(opt.id)}
-                          class={
-                            selected()
-                              ? "min-h-6 rounded-md bg-primary px-2.5 py-0.5 focus-visible:ring-2 focus-visible:ring-ring"
-                              : "min-h-6 rounded-md border border-border bg-background px-2.5 py-0.5 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
-                          }
-                        >
-                          <Text
-                            class={
-                              selected()
-                                ? "text-[11px] font-medium text-primary-foreground"
-                                : "text-[11px] text-foreground"
-                            }
-                          >
-                            {t(opt.labelKey)}
-                          </Text>
-                        </Button>
-                      );
-                    })}
-                  </View>
-                  <View class="flex-row flex-wrap gap-2">
-                    <View class="flex-1 min-w-40 gap-1">
-                      <Text class="text-[11px] text-muted-foreground">
-                        {t("avatar.provider.modelLabel")}
-                      </Text>
-                      <ThemedInput
-                        testID="avatar-provider-model-input"
-                        accessibilityLabel={t("avatar.provider.modelLabel")}
-                        value={modelDraft()}
-                        placeholder="gpt-image-1 / gemini-2.5-flash-image / qwen-image-plus"
-                        onChange={({ value }) => modelDraft.set(value)}
-                        class="rounded-lg border border-border bg-background px-2.5 py-1 text-xs text-foreground"
-                      />
-                    </View>
-                    <View class="flex-1 min-w-40 gap-1">
-                      <Text class="text-[11px] text-muted-foreground">
-                        {t("avatar.provider.keyEnvLabel")}
-                      </Text>
-                      <ThemedInput
-                        testID="avatar-provider-keyenv-input"
-                        accessibilityLabel={t("avatar.provider.keyEnvLabel")}
-                        value={keyEnvDraft()}
-                        placeholder="OPENAI_API_KEY / GEMINI_API_KEY / DASHSCOPE_API_KEY"
-                        onChange={({ value }) => keyEnvDraft.set(value)}
-                        class="rounded-lg border border-border bg-background px-2.5 py-1 text-xs text-foreground"
-                      />
-                    </View>
-                  </View>
-                  <View class="gap-1">
-                    <Text class="text-[11px] text-muted-foreground">
-                      {t("avatar.provider.baseUrlLabel")}
-                    </Text>
-                    <ThemedInput
-                      testID="avatar-provider-baseurl-input"
-                      accessibilityLabel={t("avatar.provider.baseUrlLabel")}
-                      value={baseUrlDraft()}
-                      placeholder="https://api.openai.com/v1"
-                      onChange={({ value }) => baseUrlDraft.set(value)}
-                      class="rounded-lg border border-border bg-background px-2.5 py-1 text-xs text-foreground"
-                    />
-                  </View>
-                  <View class="flex-row items-center justify-between gap-2">
-                    <Text class="text-[11px] text-muted-foreground">
-                      {t("avatar.provider.secretSafeHint")}
-                    </Text>
-                    <Button
-                      testID="avatar-provider-save-btn"
-                      onPress={handleSaveProvider}
-                      class="min-h-7 rounded-lg bg-primary px-3 py-1 hover:opacity-90 focus-visible:ring-2 focus-visible:ring-ring"
-                    >
-                      <Text class="text-xs font-medium text-primary-foreground">
-                        {t("avatar.provider.saveBtn")}
-                      </Text>
-                    </Button>
-                  </View>
-                </View>
-              ) : null}
-            </View>
-
-            {/* Primary Draw 4 Candidates CTA */}
-            <Button
-              testID="avatar-gen-submit-btn"
-              busy={generating()}
-              disabled={generating()}
-              onPress={() => void runGenerateCandidates()}
-              class="min-h-9 w-full flex-row items-center justify-center gap-2 rounded-xl bg-primary px-4 py-2 hover:opacity-90 active:opacity-80 disabled:opacity-60 focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              <AppIcon name="sparkles" size={14} class="tint-primary-foreground" />
-              <Text class="text-sm font-semibold text-primary-foreground">
-                {generating()
-                  ? t("avatar.generate.generatingBtn")
-                  : t("avatar.generate.drawFourBtn")}
-              </Text>
-            </Button>
-
-            {/* 2x2 Candidate Grid */}
-            {candidateBatch() ? (
-              <View testID="avatar-candidate-grid" class="gap-2.5">
-                <Text class="text-xs font-semibold text-foreground">
-                  {t("avatar.generate.pickOneTitle")}
-                </Text>
-                {[
-                  candidateBatch()!.candidates.slice(0, 2),
-                  candidateBatch()!.candidates.slice(2, 4),
-                ]
-                  .filter((row) => row.length > 0)
-                  .map((row) => (
-                    <View class="flex-row gap-2.5">
-                      {row.map((cand) => (
-                        <View
-                          testID={`avatar-candidate-card-${cand.index}`}
-                          class="flex-1 items-center gap-2 rounded-xl border border-border bg-card p-3"
-                        >
-                          <Image
-                            src={cand.data_uri}
-                            style={{ width: 112, height: 112 }}
-                            class="rounded-xl object-cover"
-                          />
-                          <Text class="text-xs font-medium text-foreground">
-                            {cand.variation_label}
-                          </Text>
-                          <Button
-                            testID={`avatar-candidate-adopt-${cand.index}`}
-                            onPress={() => handleAdoptCandidate(cand.index)}
-                            class="min-h-7 w-full items-center justify-center rounded-lg bg-primary px-3 py-1 hover:opacity-90 focus-visible:ring-2 focus-visible:ring-ring"
-                          >
-                            <Text class="text-xs font-medium text-primary-foreground">
-                              {t("avatar.generate.adoptBtn")}
-                            </Text>
-                          </Button>
-                        </View>
-                      ))}
-                    </View>
-                  ))}
-              </View>
-            ) : null}
-
-            {/* Post-Adopt: Synthesize Remaining 5 Mood Poses */}
-            {lastAdoptedFace() ? (
-              <View
-                testID="avatar-adopted-poses-banner"
-                class="flex-row flex-wrap items-center justify-between gap-2 rounded-xl border border-primary/40 bg-primary/10 p-3"
-              >
-                <View class="flex-1 min-w-44 gap-0.5">
-                  <Text class="text-xs font-semibold text-foreground">
-                    {t("avatar.poses.bannerTitle", { name: lastAdoptedFace()!.name })}
-                  </Text>
-                  <Text class="text-[11px] text-muted-foreground">
-                    {t("avatar.poses.bannerDesc")}
-                  </Text>
-                </View>
-                <Button
-                  testID="avatar-generate-poses-btn"
-                  busy={Boolean(generatingPosesFor())}
-                  disabled={Boolean(generatingPosesFor())}
-                  onPress={() => void runGenerateMoodPoses(lastAdoptedFace()!.id)}
-                  class="min-h-8 flex-row items-center gap-1.5 rounded-lg bg-primary px-3 py-1 hover:opacity-90 disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-ring"
-                >
-                  <AppIcon name="sparkles" size={12} class="tint-primary-foreground" />
-                  <Text class="text-xs font-medium text-primary-foreground">
-                    {generatingPosesFor()
-                      ? t("avatar.poses.generating")
-                      : t("avatar.poses.generateFiveBtn")}
-                  </Text>
-                </Button>
-              </View>
-            ) : null}
-          </View>
-        ) : null}
-
-        {/* TAB 3: Local Image / GIF / Short Video Import */}
+        {/* TAB 2: Local Image / GIF / Short Video Import */}
         {activeTab() === "import" ? (
           <View class="gap-3.5">
             <View class="rounded-xl border border-border bg-card p-4 gap-3">

@@ -1,55 +1,73 @@
-# Agent Avatar & Persona (Phase 1)
+# Agent Avatar & Companion (Phase 1)
 
 ## 1. Goal
 
-Bring an approachable, stateful agent companion experience (inspired by Meta Muse's avatar layer) to `zycode`:
+Bring an approachable, stateful agent companion experience (inspired by Meta Muse's avatar layer) to `zycode` desktop and mobile:
 
-1. **Stateful companion presence**: a live visual indicator of what the agent is doing right now (`idle`, `thinking`, `working`, `waiting_approval`, `done`, `error`) driven directly by `zycode`'s existing session, tool, Swarm, approval, and question signals — with progressive disclosure on click rather than noisy chrome.
+1. **Stateful companion presence**: a single live visual indicator of what the active session is doing right now (`idle`, `thinking`, `working`, `waiting_approval`, `done`, `error`, plus connection states `offline` and `connecting`) computed once in `crates/zycode-client/src/companion.rs` and shared by desktop and mobile — with progressive disclosure on click rather than noisy chrome.
 2. **Instant out-of-the-box presets**: 3 original built-in 6-mood vector characters (**Pipi**, **Mochi**, **Kuro**) matched to the Paper & Ink palette so the feature works with zero API keys configured.
-3. **BYOK Avatar Studio & chat-driven customization**:
-   - Describe a look in Avatar Studio or directly in chat (`/avatar <description>`, `换个形象：…`, `change avatar: …`, `换装：…`, `change outfit: …`).
-   - Generate 4 candidate portraits via the user's own image provider key (OpenAI Images, Google Gemini native image output, Alibaba DashScope / Bailian `qwen-image`, or any OpenAI-compatible image endpoint).
-   - Adopt one candidate as the active `idle` face, then optionally generate matching reference-edited poses for the other 5 moods (`thinking`, `working`, `waiting_approval`, `done`, `error`), falling back cleanly to `idle` if any pose fails or is skipped.
-4. **Local media import**: import a user-owned image (`png`, `jpg`, `jpeg`, `webp`, `gif` up to 10 MiB) or short looping clip (`mp4`, `mov`, `webm` up to 30 MiB) as either the default look or a single mood override.
-5. **Assistant name & persona**: configure the assistant's display name and optional persona instruction in `<home>/agent.toml` (`[avatar]`), applied to `pi-rust` and `pi-python` system prompts only when explicitly customized (keeping default prompts byte-identical).
+3. **Local media import**: import a user-owned image (`png`, `jpg`, `jpeg`, `webp`, `gif` up to 10 MiB) or short looping clip (`mp4`, `mov`, `webm` up to 30 MiB) as either a new custom face or a single mood slot override on the active custom face, stored locally under `<home>/avatars/<face_id>/`.
+4. **Display-only companion name & separate opt-in persona**:
+   - Avatar visibility (`enabled`), active look (`active_id`), and companion `name` are strictly visual and **never** modify the agent system prompt (switching built-in presets or hiding the avatar leaves both `pi-rust` and `pi-python` system prompts byte-for-byte identical).
+   - Custom persona instructions are controlled by a separate opt-in boolean (`persona_enabled`, default `false`) alongside `persona` in `<home>/agent.toml` (`[avatar]`). Only when `persona_enabled = true` and `persona` is non-empty do `pi-rust` and `pi-python` append `## Assistant Persona\n<persona>` (never injecting `name`).
+5. **Explicit slash command only**: `/avatar` (and `/avatar import`) opens Avatar Studio. Ordinary chat prose (such as `"换装系统的数据库表怎么设计？"`) is never intercepted and is always sent to the agent.
 
-## 2. State Machine
+## 2. Shared State Machine (`crates/zycode-client/src/companion.rs`)
 
-| Mood | Trigger priority (highest first) | Visual cue |
+Both desktop (`ZycodeEnv.deriveCompanionState`) and mobile (`zycode_client::phone::timeline::Status.companion`) evaluate companion state through a single Rust function, `derive_companion_state`.
+
+| Priority | Condition | `mood` | `activity` | Shared visual cue (Desktop & Mobile) |
+|---|---|---|---|---|
+| 1 | Link is `offline` | `idle` | `offline` | Calm resting portrait + **neutral muted** dot (`bg-muted-foreground/50`) and muted border; labeled Offline (never green idle, never red error) |
+| 2 | Link is `connecting` | `thinking` | `connecting` | Thinking portrait + accent ring; labeled Connecting |
+| 3 | Online & pending approvals or questions (`> 0`) | `waiting_approval` | `approval` or `question` | Raised paw + amber shield + amber dot/ring |
+| 4 | Online & busy with running Swarm | `working` | `swarm` | Headphones + mini terminal + terracotta dot/ring (`done/total`) |
+| 5 | Online & busy with running tool | `working` | `tool` | Headphones + mini terminal + terracotta dot/ring |
+| 6 | Online & busy streaming assistant text | `working` | `responding` | Headphones + mini terminal + terracotta dot/ring |
+| 7 | Online & busy thinking (or waiting for first token) | `thinking` | `thinking` | Glancing up with thought bubbles + warm ring |
+| 8 | Online & session error present (or `last_stop_reason == "error"`) | `error` | `error` | Dizzy eyes + sweat drop + rose dot/ring |
+| 9 | Online & clean turn completion window (`~8 s`, excluding `cancelled`) | `done` | `done` | Crescent smile + golden star + green dot/ring |
+| 10 | Online & ready | `idle` | `idle` | Calm smile + green ready dot |
+
+## 3. Relationship with VS Code Extension Avatars (§7e)
+
+The VS Code extension already has its own avatar system specified in [`docs/specs/2026-11-04-vscode-extension-design.md`](2026-11-04-vscode-extension-design.md) (§7e and decisions D40–D42). The two surfaces serve distinct roles and remain deliberately decoupled in Phase 1:
+
+| Aspect | VS Code Extension (§7e) | Desktop & Mobile Companion (Phase 1) |
 |---|---|---|
-| `waiting_approval` | Active session has pending approvals or pending questions (`pending_approvals.length + pending_questions.length > 0`) | Raised paw holding amber approval shield + amber ring |
-| `error` | Session error present or last turn ended in error (while idle) | Dizzy eyes, sweat drop, tilted wrench + rose ring |
-| `working` | Busy with active/running tool calls, or a running Swarm in the session | Studio headphones + glowing mini laptop + terracotta ring |
-| `thinking` | Busy without active tool calls (streaming thinking/text or aborting) | Glancing up with thought bubbles + warm ring |
-| `done` | Turn transitioned from `busy` → `idle` cleanly (brief ~8 s celebration window) | Crescent smile hugging a golden star + green ring |
-| `idle` | Ready / default resting state | Calm smile + neutral studio border |
+| Visual role | **Static per-message avatars** next to user and assistant bubbles in the transcript | **Single live stateful companion** in the session header / empty state reacting to live session, tool, Swarm, approval, error, and link states |
+| Built-in looks | 7 static model-family mascots (`claude`, `gemini`, `deepseek`, `openai`, `grok`, `kimi`, `qwen`) in `vscode/media/avatars/*.png`, with optional auto-switching by active model (`zycode.autoModelAvatar`) | 3 original 6-mood SVG companions (`Pipi`, `Mochi`, `Kuro`) matched to Paper & Ink |
+| User avatar & account picture | Supported (`zycode.userAvatar`, opt-in `zycode.accountAvatar` per D40) | Out of scope (assistant companion only) |
+| Config & storage | VS Code `settings.json` (`machine`-scoped per D41) and `<globalStorage>/avatars/` | `<home>/agent.toml` (`[avatar]`) and `<home>/avatars/<face_id>/` |
+| System prompt effect | None | None for appearance or display `name`; only separate opt-in `persona_enabled = true` appends `## Assistant Persona` |
+| Accessibility | Non-focusable decorative avatar triggers (`tabindex="-1"` per D42) | Interactive companion popover button on desktop with descriptive `accessibilityLabel`; non-interactive status badge on mobile |
 
-## 3. Storage & Security Invariants
+**Future alignment**: VS Code §7e stays untouched in Phase 1 so existing VS Code settings (`zycode.*Avatar*`), machine-scope isolation (D41), and opt-in account-avatar guarantees (D40) keep working with zero breaking changes. In a later phase, VS Code can optionally read custom local images from `<home>/avatars/` as an avatar picker source, and desktop can optionally offer VS Code's model-family preset icons — while keeping per-message transcript avatars and live session presence cleanly separated.
+
+## 4. Storage & Security Invariants
 
 - **Non-secret config** lives in `<home>/agent.toml` under `[avatar]`:
-  - `enabled` (bool, default `true`)
-  - `name` (string, default `"Pipi"`)
-  - `persona` (string, default `""`, max 2,000 chars)
-  - `active_id` (string, default `"preset:pipi"`; either `"preset:<slug>"` or `"<custom-face-id>"`)
-  - `image_provider` (`"openai"` | `"gemini"` | `"dashscope"` | `"openai-compatible"`, optional)
-  - `image_model` (optional string)
-  - `image_base_url` (optional HTTPS/HTTP URL)
-  - `image_api_key_env` (env/keychain variable name only, e.g. `OPENAI_API_KEY`)
-- **Secrets never touch `agent.toml` or JS/TSX**: image provider API keys are resolved exclusively in Rust via `zycode_protocol::keychain::load_secrets_for_env_names` (OS Keychain → `<home>/local.env` → process env). Error messages redact raw tokens.
-- **Asset directory**: `<home>/avatars/<face_id>/` stores `manifest.json` and per-mood media files (`idle.<ext>`, `thinking.<ext>`, `working.<ext>`, `waiting_approval.<ext>`, `done.<ext>`, `error.<ext>`). Staging candidates live in `<home>/avatars/.staging/<batch_id>/`.
-- **Path safety**: face IDs and mood keys are strictly allow-listed (`[a-zA-Z0-9_-]`, no `..`, no path separators); imported files enforce extension allow-lists and byte-size limits before copying into `<home>/avatars/`.
-- **Backward compatibility**: `[avatar]` is optional in `AgentConfigDocument` and `AgentConfigUpdateRequest`; no daemon `SessionEventKind` wire change is required in Phase 1.
+  - `enabled` (bool, default `true`): show/hide companion in chat UI
+  - `name` (string, default `"Pipi"`, max 64 chars): display-only companion name (never sent to system prompt)
+  - `active_id` (string, default `"preset:pipi"`): `"preset:<slug>"` or validated custom `<face_id>`
+  - `persona_enabled` (bool, default `false`): independent opt-in switch for appending `persona` to system prompt
+  - `persona` (string, default `""`, max 2,000 chars): optional custom persona instructions, active only when `persona_enabled = true`
+- **Asset directory**: `<home>/avatars/<face_id>/` stores `manifest.json` and per-mood media files (`idle.<ext>`, `thinking.<ext>`, `working.<ext>`, `waiting_approval.<ext>`, `done.<ext>`, `error.<ext>`). Missing moods fall back cleanly to `idle`.
+- **Path & media safety**: face IDs and mood keys are strictly allow-listed (`[a-zA-Z0-9_-]`, no `.` prefix, no `..`, no path separators); imported files enforce extension allow-lists, magic-byte validation, and byte-size limits (10 MiB images, 30 MiB videos) before atomic copy into `<home>/avatars/`.
+- **Backward compatibility**: `[avatar]` is optional in `AgentConfigDocument` and `AgentConfigUpdateRequest`; no daemon `SessionEventKind` wire change is required in Phase 1; `zycode-client` adds zero new Cargo dependencies so `tui/Cargo.lock` and `zypi` stay untouched.
 
-## 4. Architecture Map
+## 5. Architecture Map
 
-- [`crates/zycode-protocol/src/avatar.rs`](../../crates/zycode-protocol/src/avatar.rs): `AvatarMood`, `AvatarConfig`, `AvatarFaceManifest`, `AvatarMoodAsset`, safe `<home>/avatars/` CRUD and local media import/validation, `[avatar]` TOML inspection & atomic update.
-- [`crates/zycode-client/src/avatar_studio.rs`](../../crates/zycode-client/src/avatar_studio.rs): BYOK image generation (4 candidates), reference-image pose generation (5 moods), and outfit/look editing across OpenAI, Gemini, DashScope, and OpenAI-compatible endpoints (gated behind the `avatar-studio` Cargo feature so `zycode-mobile-nshm` stays lightweight).
-- [`crates/zycode-acp/src/config.rs`](../../crates/zycode-acp/src/config.rs) & [`crates/zycode-acp/src/system_prompt.rs`](../../crates/zycode-acp/src/system_prompt.rs) (plus `pi-python` parity): optional `## Assistant Identity` prompt block when custom persona/name is set.
-- [`apps/zycode-app/ext/zycode-nshm/src/client_bridge.rs`](../../apps/zycode-app/ext/zycode-nshm/src/client_bridge.rs): `ZycodeEnv` native bridge methods for avatar config/gallery CRUD, native media file picker, and async BYOK generation/pose synthesis.
-- [`apps/zycode-app/src/ade/avatarPresets.ts`](../../apps/zycode-app/src/ade/avatarPresets.ts), `AvatarView.tsx`, `AvatarStudio.tsx`: built-in 6-mood presets, mood derivation, chat intent parser, companion header widget + progressive-disclosure popover, empty-chat hero greeting, Settings card, `/avatar` slash command, and full Avatar Studio modal.
-- [`apps/zycode-mobile/src/SessionPage.tsx`](../../apps/zycode-mobile/src/SessionPage.tsx): lightweight stateful companion indicator in the mobile session header.
+- [`crates/zycode-protocol/src/avatar.rs`](../../crates/zycode-protocol/src/avatar.rs): `AvatarMood`, `AvatarConfig`, `AvatarFaceManifest`, `AvatarMoodAsset`, `render_avatar_persona_prompt`, safe `<home>/avatars/` CRUD and local media import/validation, `[avatar]` TOML inspection & atomic update.
+- [`crates/zycode-client/src/companion.rs`](../../crates/zycode-client/src/companion.rs): canonical `CompanionLinkState`, `CompanionActivity`, `CompanionState`, `derive_companion_state`, and `derive_companion_state_from_projection` shared by desktop and mobile.
+- [`crates/zycode-client/src/phone/timeline.rs`](../../crates/zycode-client/src/phone/timeline.rs): computes `Status.companion` via `derive_companion_state_from_projection`.
+- [`crates/zycode-acp/src/agent.rs`](../../crates/zycode-acp/src/agent.rs), [`crates/zycode-acp/src/system_prompt.rs`](../../crates/zycode-acp/src/system_prompt.rs), and [`packages/pi-agent-cli/pi_agent_cli/factory.py`](../../packages/pi-agent-cli/pi_agent_cli/factory.py): opt-in `## Assistant Persona` injection with byte-identical prompt tests when switching built-in avatars.
+- [`apps/zycode-app/ext/zycode-nshm/src/client_bridge.rs`](../../apps/zycode-app/ext/zycode-nshm/src/client_bridge.rs): `ZycodeEnv` native bridge methods for avatar config/gallery CRUD, native media file picker, and `derive_companion_state`.
+- [`apps/zycode-app/src/ade/avatarModel.ts`](../../apps/zycode-app/src/ade/avatarModel.ts), [`AvatarPortrait.tsx`](../../apps/zycode-app/src/ade/AvatarPortrait.tsx), [`AvatarStudio.tsx`](../../apps/zycode-app/src/ade/AvatarStudio.tsx): built-in 6-mood SVG presets, Rust-backed companion state wrapper, `/avatar`-only command parser, companion header widget + popover, empty-chat greeting, Settings card, and Presets/Import studio dialog.
+- [`apps/zycode-mobile/src/MobileAvatar.tsx`](../../apps/zycode-mobile/src/MobileAvatar.tsx) & [`SessionPage.tsx`](../../apps/zycode-mobile/src/SessionPage.tsx): lightweight companion badge rendering `status.companion` directly from `zycode-client`.
 
-## 5. Future Phases (Out of Scope for Phase 1)
+## 6. Future Phases (Out of Scope for Phase 1)
 
+- **Phase 1b (BYOK AI Avatar Studio — separate PR)**: optional BYOK character generation and reference-image outfit/mood-pose editing behind a default-off `avatar-studio` Cargo feature enabled only by desktop, using current non-deprecated provider models (verified against live APIs for both generation and editing per provider), `/avatar <desc>` prefill-only (never auto-generating), explicit click-to-generate with visible request count / provider / model, and explicit user confirmation before reusing an auto-inferred chat API key.
 - **Phase 2 (Motion & Desktop Companion)**: optional BYOK image-to-video short looping mood clips, lightweight 2D mesh/rigged local animation, standalone always-on-top NSH desktop companion window, and **Omarchy Quickshell desktop overlay integration** (showing live `zycode` agent mood, active Swarm progress, and pending approval prompts directly in the Omarchy desktop shell).
-- **Phase 3 (Realtime Voice & Embodiment)**: bidirectional low-latency voice (Gemini Live / OpenAI Realtime) paired with local 2D mesh lip-sync or pluggable realtime avatar backends, plus cross-device avatar sync over the paired-device channel.
+- **Phase 3 (Realtime Voice & Embodiment)**: bidirectional low-latency voice paired with local 2D mesh lip-sync or pluggable realtime avatar backends, plus cross-device avatar sync over the paired-device channel.

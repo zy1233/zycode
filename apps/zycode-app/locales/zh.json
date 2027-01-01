@@ -1247,7 +1247,9 @@
       "working": "执行中",
       "waitingApproval": "等你确认",
       "done": "已完成",
-      "error": "遇到问题"
+      "error": "遇到问题",
+      "offline": "已断开",
+      "connecting": "连接中"
     },
     "activity": {
       "offline": "连接守护进程后即可开始编程会话。",
@@ -1259,14 +1261,15 @@
       "approval": "有 %{count} 项审批等待你的决定",
       "question": "有 %{count} 个问题等待你的回复",
       "done": "上一轮任务已顺利完成。",
-      "error": "上一轮执行遇到了错误。"
+      "error": "上一轮执行遇到了错误。",
+      "connecting": "正在连接守护进程…"
     },
     "popover": {
       "reviewPending": "前往处理待确认事项",
       "inspectSwarm": "查看运行中的蜂群",
       "quickSwitch": "快速切换形象",
       "openStudio": "打开形象工坊…",
-      "dressUp": "换装"
+      "importMedia": "导入媒体"
     },
     "presets": {
       "sectionTitle": "内置搭档形象",
@@ -1283,54 +1286,27 @@
         "tagline": "戴琥珀圆框眼镜的工作室黑猫"
       }
     },
-    "styles": {
-      "plush3d": "3D 绒毛",
-      "studioAnime": "工作室二次元",
-      "pixelCraft": "像素手作",
-      "watercolor": "水彩插画",
-      "minimalFlat": "极简扁平",
-      "photoreal": "写实质感"
-    },
-    "inspirations": {
-      "shiba": {
-        "label": "程序员柴犬",
-        "prompt": "一只穿着宽松陶土色连帽卫衣、戴圆框眼镜的友善柴犬工程师"
-      },
-      "cat": {
-        "label": "耳机奶牛猫",
-        "prompt": "一只戴着暖色调头戴式耳机、穿针织开衫的惬意奶牛猫"
-      },
-      "bot": {
-        "label": "陶瓷桌面机器人",
-        "prompt": "一台由温润陶瓷与拉丝黄铜制成的友善迷你桌面小机器人"
-      },
-      "owl": {
-        "label": "夜猫子猫头鹰",
-        "prompt": "一只戴着小圆眼镜、端着冒热气茶杯的博学谷仓猫头鹰"
-      }
-    },
     "studio": {
       "title": "形象工坊",
-      "subtitle": "选择内置搭档、用你自己的图像 API Key 生成专属形象，或导入本地图片/动图/短视频。",
+      "subtitle": "选择内置搭档形象、导入本地图片/动图/短视频，或单独开启自定义人设提示。",
       "nameLabel": "昵称",
       "namePlaceholder": "Pipi",
       "saveName": "保存",
       "shownInChat": "在对话中显示",
       "hiddenInChat": "已在对话中隐藏",
       "savedNotice": "形象设置已保存。",
-      "saveFailed": "无法保存形象设置。"
+      "saveFailed": "无法保存形象设置。",
+      "displayOnlyHint": "显示名称与搭档形象仅用于界面展示，不会修改系统提示词。"
     },
     "tabs": {
       "presets": "内置形象与人设",
-      "generate": "AI 抽卡与换装",
       "import": "本地素材导入"
     },
     "custom": {
       "sectionTitle": "已保存的自定义形象",
       "count": "共 %{count} 个",
-      "empty": "还没有自定义形象。你可以用自己的图像 API Key 生成，或直接导入本地图片、GIF、短视频。",
+      "empty": "还没有自定义形象。可导入本地图片、GIF 或循环短视频。",
       "meta": "%{source} · %{moods}/6 种状态",
-      "sourceGenerated": "AI 工坊",
       "sourceImported": "本地导入",
       "useBtn": "启用",
       "activeBadge": "当前使用",
@@ -1339,62 +1315,15 @@
     },
     "persona": {
       "title": "助手人设（可选）",
-      "description": "可选地设定回复语气或身份特征；留空时完全保持默认系统提示词不变。",
+      "description": "独立的可选人设提示，仅在主动开启后追加到系统提示词中，与形象外观、显示名和显隐状态无关。",
       "placeholder": "示例：像经验丰富的结对编程搭档一样，回答温和、简洁、直接给重点。",
-      "hint": "仅保存于 agent.toml 的 [avatar] 段，绝不保存任何密钥。",
+      "hint": "默认关闭。保存于 agent.toml 的 [avatar] 段，不包含显示名称。",
       "saveBtn": "保存人设",
-      "savedNotice": "助手人设已保存。"
-    },
-    "generate": {
-      "modeNew": "生成新角色",
-      "modeDressUp": "给当前形象换装 / 改造型",
-      "inspirationsLabel": "灵感快捷词",
-      "descriptionLabel": "描述你想要的搭档形象",
-      "descriptionPlaceholder": "描述外观、穿搭、气质与色调…",
-      "dressUpLabel": "描述新的服装或造型改动",
-      "dressUpPlaceholder": "示例：给当前角色换上赛博护目镜和防雨冲锋衣…",
-      "styleLabel": "画面风格",
-      "refImageLabel": "参考图路径",
-      "refImagePlaceholder": "可选参考图本地路径（PNG / JPG / WebP）",
-      "pickRefBtn": "选择参考图…",
-      "drawFourBtn": "一次生成 4 张候选",
-      "generatingBtn": "正在生成 4 张候选…",
-      "pickOneTitle": "挑选最满意的一张",
-      "adoptBtn": "采用此形象",
-      "promptRequired": "请先输入形象或换装描述。",
-      "failed": "生成图像失败。",
-      "readyNotice": "已生成 %{count} 张候选，点击“采用此形象”即可生效。",
-      "partialNotice": "已生成 %{count} 张候选（另有 %{warnings} 张未能生成）。",
-      "adoptedNotice": "已采用 %{name}！现在可以一键补齐其余 5 种状态表情。",
-      "adoptFailed": "采用候选形象失败。",
-      "needProviderHint": "已为你填好描述——请先在下方配置图像模型 API Key 后再生成。"
-    },
-    "provider": {
-      "auto": "自动推断",
-      "openai": "OpenAI",
-      "gemini": "Gemini",
-      "dashscope": "百炼 DashScope (Qwen-Image)",
-      "openaiCompatible": "OpenAI 兼容接口",
-      "readySummary": "图像模型：%{provider} · %{model}",
-      "missingSummary": "缺少密钥：请在设置中配置 %{env}",
-      "openApiKeys": "去配置密钥…",
-      "configureBtn": "模型配置",
-      "modelLabel": "图像模型名",
-      "keyEnvLabel": "API Key 环境变量名",
-      "baseUrlLabel": "接口 Base URL（可选）",
-      "secretSafeHint": "agent.toml 仅保存环境变量名，真实密钥始终保存在系统钥匙串或 local.env 中。",
-      "saveBtn": "保存图像配置",
-      "savedNotice": "图像服务配置已保存。"
-    },
-    "poses": {
-      "bannerTitle": "为 %{name} 生成其余 5 种配套状态表情",
-      "bannerDesc": "以当前形象为参考图，保持角色一致地生成思考、执行、等待确认、完成与出错表情。",
-      "generateFiveBtn": "补齐 5 种状态表情",
-      "generateBtn": "生成 5 种状态",
-      "generating": "正在生成配套状态…",
-      "doneNotice": "已成功生成 %{generated} 种状态表情。",
-      "partialNotice": "已生成 %{generated} 种状态（%{failed} 种失败，未生成状态将自动回退到待命形象）。",
-      "failed": "生成配套状态表情失败。"
+      "savedNotice": "助手人设已保存。",
+      "enableToggleOn": "系统提示词：已开启",
+      "enableToggleOff": "系统提示词：已关闭",
+      "enabledNotice": "已开启自定义人设提示。",
+      "disabledNotice": "已关闭自定义人设，系统提示词保持默认。"
     },
     "import": {
       "title": "导入本地图片、GIF 或循环短视频",

@@ -1247,7 +1247,9 @@
       "working": "En action",
       "waitingApproval": "En attente",
       "done": "Terminé",
-      "error": "Incident"
+      "error": "Incident",
+      "offline": "Hors ligne",
+      "connecting": "Connexion"
     },
     "activity": {
       "offline": "Connectez le démon pour démarrer une session.",
@@ -1259,14 +1261,15 @@
       "approval": "%{count} validation en attente de votre décision",
       "question": "%{count} question en attente de votre réponse",
       "done": "Dernier tour terminé proprement.",
-      "error": "Le dernier tour a rencontré une erreur."
+      "error": "Le dernier tour a rencontré une erreur.",
+      "connecting": "Connexion au démon…"
     },
     "popover": {
       "reviewPending": "Examiner les demandes en attente",
       "inspectSwarm": "Inspecter le Swarm actif",
       "quickSwitch": "Changement rapide",
       "openStudio": "Ouvrir l’Atelier d’avatar…",
-      "dressUp": "Changer de tenue"
+      "importMedia": "Importer un média"
     },
     "presets": {
       "sectionTitle": "Compagnons intégrés",
@@ -1283,54 +1286,27 @@
         "tagline": "Chat d’atelier aux lunettes ambrées"
       }
     },
-    "styles": {
-      "plush3d": "Peluche 3D",
-      "studioAnime": "Anime studio",
-      "pixelCraft": "Pixel art",
-      "watercolor": "Aquarelle",
-      "minimalFlat": "Plat minimal",
-      "photoreal": "Photoréaliste"
-    },
-    "inspirations": {
-      "shiba": {
-        "label": "Shiba codeur",
-        "prompt": "Un Shiba Inu développeur chaleureux en sweat terracotta et lunettes rondes"
-      },
-      "cat": {
-        "label": "Chat d’atelier",
-        "prompt": "Un chat bicolore coiffé d’un casque studio chaud et d’un gilet en maille"
-      },
-      "bot": {
-        "label": "Robot céramique",
-        "prompt": "Un petit robot de bureau joyeux en céramique chaude et laiton brossé"
-      },
-      "owl": {
-        "label": "Chouette nocturne",
-        "prompt": "Une chouette érudite à petites lunettes tenant une tasse de thé fumante"
-      }
-    },
     "studio": {
       "title": "Atelier d’avatar",
-      "subtitle": "Choisissez un compagnon intégré, générez un personnage avec votre clé API ou importez un média local.",
+      "subtitle": "Choisissez un compagnon intégré, importez un média local et configurez séparément un persona optionnel.",
       "nameLabel": "Nom",
       "namePlaceholder": "Pipi",
       "saveName": "Enregistrer",
       "shownInChat": "Affiché dans le chat",
       "hiddenInChat": "Masqué dans le chat",
       "savedNotice": "Paramètres d’avatar enregistrés.",
-      "saveFailed": "Impossible d’enregistrer les paramètres d’avatar."
+      "saveFailed": "Impossible d’enregistrer les paramètres d’avatar.",
+      "displayOnlyHint": "Le nom affiché et l'apparence du compagnon sont purement visuels et ne modifient jamais le prompt système."
     },
     "tabs": {
       "presets": "Compagnons et persona",
-      "generate": "Studio IA et tenues",
       "import": "Média local"
     },
     "custom": {
       "sectionTitle": "Vos avatars enregistrés",
       "count": "%{count} enregistré(s)",
-      "empty": "Aucun avatar personnalisé pour le moment. Générez-en un avec votre clé API ou importez une image, un GIF ou une courte vidéo.",
+      "empty": "Aucun avatar personnalisé pour le moment. Importez une image locale, un GIF ou une courte vidéo en boucle.",
       "meta": "%{source} · %{moods}/6 humeurs",
-      "sourceGenerated": "Studio IA",
       "sourceImported": "Importé",
       "useBtn": "Utiliser",
       "activeBadge": "Actif",
@@ -1339,62 +1315,15 @@
     },
     "persona": {
       "title": "Persona de l’assistant (facultatif)",
-      "description": "Orientez le ton ou l’identité entre les sessions. Laissez vide pour garder le prompt système par défaut inchangé.",
+      "description": "Instruction séparée et facultative ajoutée au prompt système uniquement lorsqu'elle est activée, indépendamment de l'avatar et du nom.",
       "placeholder": "Exemple : Réponds avec chaleur et concision, comme un binôme de programmation expérimenté.",
-      "hint": "Enregistré sous [avatar] dans agent.toml. Aucun secret n’y figure.",
+      "hint": "Désactivé par défaut. Enregistré dans agent.toml sous [avatar], sans le nom affiché.",
       "saveBtn": "Enregistrer la persona",
-      "savedNotice": "Persona de l’assistant enregistrée."
-    },
-    "generate": {
-      "modeNew": "Nouveau personnage",
-      "modeDressUp": "Changer de tenue / modifier l’actuel",
-      "inspirationsLabel": "Inspirations rapides",
-      "descriptionLabel": "Décrivez votre compagnon",
-      "descriptionPlaceholder": "Décrivez l’apparence, la tenue, l’ambiance et les couleurs…",
-      "dressUpLabel": "Décrivez la nouvelle tenue ou modification",
-      "dressUpPlaceholder": "Exemple : Ajouter une visière cyberpunk et une veste imperméable au personnage actuel…",
-      "styleLabel": "Style visuel",
-      "refImageLabel": "Chemin d’image de référence",
-      "refImagePlaceholder": "Chemin facultatif d’image de référence (PNG / JPG / WebP)",
-      "pickRefBtn": "Référence…",
-      "drawFourBtn": "Générer 4 propositions",
-      "generatingBtn": "Génération de 4 propositions…",
-      "pickOneTitle": "Choisissez votre proposition préférée",
-      "adoptBtn": "Adopter",
-      "promptRequired": "Décrivez d’abord le personnage ou la tenue.",
-      "failed": "Échec de la génération d’image.",
-      "readyNotice": "%{count} propositions générées. Choisissez-en une à adopter.",
-      "partialNotice": "%{count} propositions générées (%{warnings} ignorée(s)).",
-      "adoptedNotice": "%{name} adopté ! Vous pouvez maintenant générer les 5 humeurs assorties.",
-      "adoptFailed": "Impossible d’adopter cette proposition.",
-      "needProviderHint": "Votre description est prête : configurez une clé API d’images ci-dessous pour générer."
-    },
-    "provider": {
-      "auto": "Auto",
-      "openai": "OpenAI",
-      "gemini": "Gemini",
-      "dashscope": "DashScope (Qwen-Image)",
-      "openaiCompatible": "Compatible OpenAI",
-      "readySummary": "Fournisseur d’images : %{provider} · %{model}",
-      "missingSummary": "Clé API manquante : définissez %{env} dans Paramètres",
-      "openApiKeys": "Clés API…",
-      "configureBtn": "Fournisseur",
-      "modelLabel": "Modèle d’image",
-      "keyEnvLabel": "Variable d’env. de clé API",
-      "baseUrlLabel": "URL de base (facultatif)",
-      "secretSafeHint": "Seul le nom de variable est écrit dans agent.toml ; les clés restent dans le trousseau / local.env.",
-      "saveBtn": "Enregistrer le fournisseur",
-      "savedNotice": "Paramètres du fournisseur d’images enregistrés."
-    },
-    "poses": {
-      "bannerTitle": "Compléter %{name} avec 5 humeurs assorties",
-      "bannerDesc": "Édite les portraits réflexion, travail, attente, terminé et erreur à partir de ce visuel.",
-      "generateFiveBtn": "Générer les 5 humeurs",
-      "generateBtn": "5 humeurs",
-      "generating": "Synthèse des humeurs…",
-      "doneNotice": "%{generated} humeurs générées.",
-      "partialNotice": "%{generated} humeurs générées (%{failed} échec(s) ; l’image d’attente servira de secours).",
-      "failed": "Impossible de générer les poses d’humeur."
+      "savedNotice": "Persona de l’assistant enregistrée.",
+      "enableToggleOn": "Prompt système : Activé",
+      "enableToggleOff": "Prompt système : Désactivé",
+      "enabledNotice": "Persona personnalisé activé.",
+      "disabledNotice": "Persona personnalisé désactivé. Le prompt système reste par défaut."
     },
     "import": {
       "title": "Importer une image, un GIF ou une courte vidéo locale",
