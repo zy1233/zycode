@@ -130,7 +130,8 @@
       "languageFr": "Français",
       "languageEs": "Español",
       "settingsAndTrust": "設定と信頼",
-      "spikeLab": "ベンチマーク"
+      "spikeLab": "ベンチマーク",
+      "avatarStudio": "アバタースタジオ…"
     }
   },
   "tray": {
@@ -228,7 +229,8 @@
       "modeAuto": "権限モード：自動 (auto)",
       "modePlan": "権限モード：計画 (plan)",
       "wsCursor": "現在のワークスペースを Cursor で開く",
-      "wsZed": "現在のワークスペースを Zed で開く"
+      "wsZed": "現在のワークスペースを Zed で開く",
+      "avatarStudio": "アバタースタジオを開く…"
     },
     "navHint": "↑↓ 移動 · Enter 実行 · Esc 閉じる"
   },
@@ -471,7 +473,8 @@
     "approvalToolBadge": "権限の確認",
     "pasteImageTooLarge": "貼り付けた画像が大きすぎます：%{name}",
     "newlineHint": "Enter で送信 · Shift+Enter で改行",
-    "pasteUnsupportedImage": "未対応の画像形式です: %{name}（PNG / JPEG / GIF / WebP のみ）。"
+    "pasteUnsupportedImage": "未対応の画像形式です: %{name}（PNG / JPEG / GIF / WebP のみ）。",
+    "slashAvatarDesc": "アバタースタジオを開く、または相棒キャラクターをカスタマイズ"
   },
   "context": {
     "title": "コンテキスト",
@@ -920,6 +923,11 @@
     "activity": {
       "toggle": "%{chevron} 最近のアクティビティ（%{count}）",
       "ariaLabel": "最近のデーモンアクティビティログを切り替え"
+    },
+    "avatar": {
+      "title": "相棒アバターとペルソナ",
+      "description": "現在の相棒：%{name}。思考・ツール実行・Swarm・承認待ちに連動して表情が変わります。",
+      "openStudio": "アバタースタジオを開く…"
     }
   },
   "updates": {
@@ -1228,5 +1236,182 @@
     "approvalBody": "承認待ちの操作：%{tool}",
     "questionTitle": "zycode から質問があります",
     "questionBody": "エージェントが回答を待っています。"
+  },
+  "avatar": {
+    "headerA11y": "%{name} の相棒アバター（%{mood}）",
+    "emptyGreeting": "こんにちは、%{name} です。一緒に開発を始めましょう。",
+    "emptyCustomize": "アバターを変更",
+    "mood": {
+      "idle": "待機中",
+      "thinking": "思考中",
+      "working": "作業中",
+      "waitingApproval": "確認待ち",
+      "done": "完了",
+      "error": "エラー"
+    },
+    "activity": {
+      "offline": "デーモンに接続するとセッションを開始できます。",
+      "idle": "次の指示を待っています。",
+      "thinking": "方針を考えています…",
+      "responding": "回答を作成しています…",
+      "tool": "%{tool} を実行中…",
+      "swarm": "Swarm 実行中（%{done}/%{total} 件完了）",
+      "approval": "%{count} 件の承認があなたの判断を待っています",
+      "question": "%{count} 件の質問が返答を待っています",
+      "done": "直前のターンが正常に完了しました。",
+      "error": "直前のターンでエラーが発生しました。"
+    },
+    "popover": {
+      "reviewPending": "確認待ち項目を見る",
+      "inspectSwarm": "実行中の Swarm を見る",
+      "quickSwitch": "クイック切替",
+      "openStudio": "アバタースタジオを開く…",
+      "dressUp": "着せ替え"
+    },
+    "presets": {
+      "sectionTitle": "内蔵コンパニオン",
+      "pipi": {
+        "name": "Pipi",
+        "tagline": "温かみのあるスタジオ相棒（6種の表情）"
+      },
+      "mochi": {
+        "name": "Mochi",
+        "tagline": "穏やかな双葉のもち精霊"
+      },
+      "kuro": {
+        "name": "Kuro",
+        "tagline": "琥珀メガネをかけたスタジオ黒猫"
+      }
+    },
+    "styles": {
+      "plush3d": "3D ぬいぐるみ",
+      "studioAnime": "アニメ調",
+      "pixelCraft": "ドット絵",
+      "watercolor": "水彩イラスト",
+      "minimalFlat": "ミニマルフラット",
+      "photoreal": "フォトリアル"
+    },
+    "inspirations": {
+      "shiba": {
+        "label": "エンジニア柴犬",
+        "prompt": "テラコッタ色のパーカーと丸メガネを着けた親しみやすい柴犬エンジニア"
+      },
+      "cat": {
+        "label": "ヘッドホン猫",
+        "prompt": "暖かい色合いのヘッドホンとニットカーディガンを着たハチワレ猫"
+      },
+      "bot": {
+        "label": "卓上ロボ",
+        "prompt": "温かみのある陶器と真鍮で作られた小さなデスクロボット"
+      },
+      "owl": {
+        "label": "夜更かしフクロウ",
+        "prompt": "小さな眼鏡をかけて温かいお茶のマグを持つ賢いフクロウ"
+      }
+    },
+    "studio": {
+      "title": "アバタースタジオ",
+      "subtitle": "内蔵キャラの選択、ご自身の API キーでの AI 生成、またはローカル画像・動画の取り込みができます。",
+      "nameLabel": "名前",
+      "namePlaceholder": "Pipi",
+      "saveName": "保存",
+      "shownInChat": "チャットに表示中",
+      "hiddenInChat": "チャットで非表示",
+      "savedNotice": "アバター設定を保存しました。",
+      "saveFailed": "アバター設定の保存に失敗しました。"
+    },
+    "tabs": {
+      "presets": "キャラとペルソナ",
+      "generate": "AI 生成・着せ替え",
+      "import": "ローカル素材"
+    },
+    "custom": {
+      "sectionTitle": "保存済みカスタムアバター",
+      "count": "%{count} 件保存済み",
+      "empty": "カスタムアバターはまだありません。画像 API キーで生成するか、ローカルの画像・GIF・短い動画を取り込んでください。",
+      "meta": "%{source} · %{moods}/6 表情",
+      "sourceGenerated": "AI スタジオ",
+      "sourceImported": "インポート",
+      "useBtn": "使う",
+      "activeBadge": "使用中",
+      "deleteA11y": "アバター %{name} を削除",
+      "deleteFailed": "カスタムアバターの削除に失敗しました。"
+    },
+    "persona": {
+      "title": "アシスタントのペルソナ（任意）",
+      "description": "口調やキャラクター設定を任意で指定できます。空欄のままなら既定のシステムプロンプトは変更されません。",
+      "placeholder": "例：頼れるペアプロの相棒のように、温かく簡潔に答えてください。",
+      "hint": "agent.toml の [avatar] に保存されます。秘密鍵は含まれません。",
+      "saveBtn": "ペルソナを保存",
+      "savedNotice": "ペルソナを保存しました。"
+    },
+    "generate": {
+      "modeNew": "新規キャラクター",
+      "modeDressUp": "現在の姿をアレンジ・着せ替え",
+      "inspirationsLabel": "アイデア候補",
+      "descriptionLabel": "理想のキャラクターを説明",
+      "descriptionPlaceholder": "見た目、服装、雰囲気、色合いなどを入力…",
+      "dressUpLabel": "新しい衣装やアレンジ内容",
+      "dressUpPlaceholder": "例：現在のキャラにサイバーゴーグルとレインジャケットを着せる…",
+      "styleLabel": "スタイル",
+      "refImageLabel": "参照画像のパス",
+      "refImagePlaceholder": "任意の参照画像パス（PNG / JPG / WebP）",
+      "pickRefBtn": "参照画像…",
+      "drawFourBtn": "候補を 4 枚生成",
+      "generatingBtn": "4 枚の候補を生成中…",
+      "pickOneTitle": "お気に入りの候補を選択",
+      "adoptBtn": "採用する",
+      "promptRequired": "キャラクターまたは着せ替えの説明を入力してください。",
+      "failed": "画像の生成に失敗しました。",
+      "readyNotice": "%{count} 枚の候補を生成しました。気に入ったものを採用してください。",
+      "partialNotice": "%{count} 枚の候補を生成しました（%{warnings} 件スキップ）。",
+      "adoptedNotice": "%{name} を採用しました！続けて 5 種の状態ポーズも生成できます。",
+      "adoptFailed": "候補の採用に失敗しました。",
+      "needProviderHint": "プロンプトを入力済みです。下で画像プロバイダーの API キーを設定してから生成してください。"
+    },
+    "provider": {
+      "auto": "自動判定",
+      "openai": "OpenAI",
+      "gemini": "Gemini",
+      "dashscope": "DashScope (Qwen-Image)",
+      "openaiCompatible": "OpenAI 互換",
+      "readySummary": "画像プロバイダー：%{provider} · %{model}",
+      "missingSummary": "API キー未設定：設定で %{env} を登録してください",
+      "openApiKeys": "API キー設定…",
+      "configureBtn": "プロバイダー",
+      "modelLabel": "画像モデル",
+      "keyEnvLabel": "API キー環境変数名",
+      "baseUrlLabel": "ベース URL（任意）",
+      "secretSafeHint": "agent.toml には環境変数名のみ保存され、キー本体はキーチェーン / local.env に安全に保管されます。",
+      "saveBtn": "プロバイダーを保存",
+      "savedNotice": "画像プロバイダー設定を保存しました。"
+    },
+    "poses": {
+      "bannerTitle": "%{name} の残り 5 種の状態ポーズを生成",
+      "bannerDesc": "現在の姿を参照して、思考・作業・確認待ち・完了・エラーの各表情を一貫して生成します。",
+      "generateFiveBtn": "5 種の表情を生成",
+      "generateBtn": "5 種の表情",
+      "generating": "表情を生成中…",
+      "doneNotice": "%{generated} 種の表情ポーズを生成しました。",
+      "partialNotice": "%{generated} 種を生成しました（%{failed} 種失敗：未生成は待機画像で代替します）。",
+      "failed": "表情ポーズの生成に失敗しました。"
+    },
+    "import": {
+      "title": "ローカル画像・GIF・ショート動画を取り込む",
+      "description": "自作イラスト、アニメーション GIF、または無音ループの MP4/WebM 動画を利用できます。",
+      "asNewFace": "新しいアバターとして作成",
+      "asMoodSlot": "使用中のカスタムアバターの表情スロットに追加",
+      "moodSlotLabel": "対象の状態スロット",
+      "faceNameLabel": "アバター名（任意）",
+      "faceNamePlaceholder": "マイ相棒",
+      "filePathLabel": "ファイルパス",
+      "filePathPlaceholder": "/path/to/avatar.png、.gif または .mp4",
+      "browseBtn": "ファイルを選択…",
+      "formatsHint": "PNG / JPG / WebP / GIF <= 10 MiB · MP4 / WebM / MOV <= 30 MiB",
+      "importBtn": "取り込む",
+      "pathRequired": "ファイルを選択するかパスを入力してください。",
+      "successNotice": "アバター %{name} を取り込みました。",
+      "failed": "ローカル素材の取り込みに失敗しました。"
+    }
   }
 }

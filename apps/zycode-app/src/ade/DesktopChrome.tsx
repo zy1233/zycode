@@ -335,6 +335,10 @@ export function buildMenuSections(
             onSelect: () => store.setAppLocale(opt.id),
           })),
         },
+        {
+          label: t("menu.view.avatarStudio"),
+          onSelect: () => store.openAvatarStudio({ tab: "presets" }),
+        },
         { type: "separator" },
         {
           label: t("menu.view.settingsAndTrust"),
@@ -1331,6 +1335,13 @@ export function CommandPalette(props: { store: AdeStore; actions: DesktopActions
         icon: "panel-left",
         shortcut: "mod+b",
         run: () => actions.toggleSidebar(),
+      },
+      {
+        id: "view-avatar-studio",
+        label: t("palette.items.avatarStudio"),
+        section: t("palette.sections.view"),
+        icon: "sparkles",
+        run: () => store.openAvatarStudio({ tab: "presets" }),
       },
       {
         id: "appearance-light",

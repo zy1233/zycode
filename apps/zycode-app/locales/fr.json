@@ -130,7 +130,8 @@
       "languageFr": "Français",
       "languageEs": "Español",
       "settingsAndTrust": "Paramètres et confiance",
-      "spikeLab": "Benchmarks"
+      "spikeLab": "Benchmarks",
+      "avatarStudio": "Atelier d’avatar…"
     }
   },
   "tray": {
@@ -228,7 +229,8 @@
       "modeAuto": "Mode d'autorisation : Auto (auto)",
       "modePlan": "Mode d'autorisation : Plan (plan)",
       "wsCursor": "Ouvrir l'espace actif dans Cursor",
-      "wsZed": "Ouvrir l'espace actif dans Zed"
+      "wsZed": "Ouvrir l'espace actif dans Zed",
+      "avatarStudio": "Ouvrir l’Atelier d’avatar…"
     },
     "navHint": "↑↓ Naviguer · Entrée Exécuter · Échap Fermer"
   },
@@ -471,7 +473,8 @@
     "approvalToolBadge": "Autorisation requise",
     "pasteImageTooLarge": "Image collée trop volumineuse : %{name}",
     "newlineHint": "Entrée pour envoyer · Maj+Entrée pour nouvelle ligne",
-    "pasteUnsupportedImage": "Format d'image non pris en charge : %{name} (PNG, JPEG, GIF ou WebP uniquement)."
+    "pasteUnsupportedImage": "Format d'image non pris en charge : %{name} (PNG, JPEG, GIF ou WebP uniquement).",
+    "slashAvatarDesc": "Ouvrir l’Atelier d’avatar ou personnaliser votre compagnon"
   },
   "context": {
     "title": "Contexte",
@@ -920,6 +923,11 @@
     "activity": {
       "toggle": "%{chevron} Activité récente (%{count})",
       "ariaLabel": "Afficher/masquer le journal d'activité récente"
+    },
+    "avatar": {
+      "title": "Compagnon et avatar",
+      "description": "Compagnon actif : %{name}. Réagit à la réflexion, aux outils, au Swarm et aux validations.",
+      "openStudio": "Ouvrir l’Atelier d’avatar…"
     }
   },
   "updates": {
@@ -1228,5 +1236,182 @@
     "approvalBody": "Action en attente d'approbation : %{tool}",
     "questionTitle": "zycode a une question pour vous",
     "questionBody": "L'agent attend votre réponse."
+  },
+  "avatar": {
+    "headerA11y": "Avatar compagnon %{name} (%{mood})",
+    "emptyGreeting": "Bonjour, je suis %{name}. Prêt à coder ensemble.",
+    "emptyCustomize": "Personnaliser l’avatar",
+    "mood": {
+      "idle": "Prêt",
+      "thinking": "Réflexion",
+      "working": "En action",
+      "waitingApproval": "En attente",
+      "done": "Terminé",
+      "error": "Incident"
+    },
+    "activity": {
+      "offline": "Connectez le démon pour démarrer une session.",
+      "idle": "En attente de votre prochaine tâche.",
+      "thinking": "Analyse de votre demande en cours…",
+      "responding": "Rédaction de la réponse…",
+      "tool": "Exécution de %{tool}…",
+      "swarm": "Swarm actif (%{done}/%{total} tâches)",
+      "approval": "%{count} validation en attente de votre décision",
+      "question": "%{count} question en attente de votre réponse",
+      "done": "Dernier tour terminé proprement.",
+      "error": "Le dernier tour a rencontré une erreur."
+    },
+    "popover": {
+      "reviewPending": "Examiner les demandes en attente",
+      "inspectSwarm": "Inspecter le Swarm actif",
+      "quickSwitch": "Changement rapide",
+      "openStudio": "Ouvrir l’Atelier d’avatar…",
+      "dressUp": "Changer de tenue"
+    },
+    "presets": {
+      "sectionTitle": "Compagnons intégrés",
+      "pipi": {
+        "name": "Pipi",
+        "tagline": "Compagnon chaleureux avec 6 humeurs en direct"
+      },
+      "mochi": {
+        "name": "Mochi",
+        "tagline": "Esprit botanique calme à petite pousse"
+      },
+      "kuro": {
+        "name": "Kuro",
+        "tagline": "Chat d’atelier aux lunettes ambrées"
+      }
+    },
+    "styles": {
+      "plush3d": "Peluche 3D",
+      "studioAnime": "Anime studio",
+      "pixelCraft": "Pixel art",
+      "watercolor": "Aquarelle",
+      "minimalFlat": "Plat minimal",
+      "photoreal": "Photoréaliste"
+    },
+    "inspirations": {
+      "shiba": {
+        "label": "Shiba codeur",
+        "prompt": "Un Shiba Inu développeur chaleureux en sweat terracotta et lunettes rondes"
+      },
+      "cat": {
+        "label": "Chat d’atelier",
+        "prompt": "Un chat bicolore coiffé d’un casque studio chaud et d’un gilet en maille"
+      },
+      "bot": {
+        "label": "Robot céramique",
+        "prompt": "Un petit robot de bureau joyeux en céramique chaude et laiton brossé"
+      },
+      "owl": {
+        "label": "Chouette nocturne",
+        "prompt": "Une chouette érudite à petites lunettes tenant une tasse de thé fumante"
+      }
+    },
+    "studio": {
+      "title": "Atelier d’avatar",
+      "subtitle": "Choisissez un compagnon intégré, générez un personnage avec votre clé API ou importez un média local.",
+      "nameLabel": "Nom",
+      "namePlaceholder": "Pipi",
+      "saveName": "Enregistrer",
+      "shownInChat": "Affiché dans le chat",
+      "hiddenInChat": "Masqué dans le chat",
+      "savedNotice": "Paramètres d’avatar enregistrés.",
+      "saveFailed": "Impossible d’enregistrer les paramètres d’avatar."
+    },
+    "tabs": {
+      "presets": "Compagnons et persona",
+      "generate": "Studio IA et tenues",
+      "import": "Média local"
+    },
+    "custom": {
+      "sectionTitle": "Vos avatars enregistrés",
+      "count": "%{count} enregistré(s)",
+      "empty": "Aucun avatar personnalisé pour le moment. Générez-en un avec votre clé API ou importez une image, un GIF ou une courte vidéo.",
+      "meta": "%{source} · %{moods}/6 humeurs",
+      "sourceGenerated": "Studio IA",
+      "sourceImported": "Importé",
+      "useBtn": "Utiliser",
+      "activeBadge": "Actif",
+      "deleteA11y": "Supprimer l’avatar %{name}",
+      "deleteFailed": "Impossible de supprimer cet avatar."
+    },
+    "persona": {
+      "title": "Persona de l’assistant (facultatif)",
+      "description": "Orientez le ton ou l’identité entre les sessions. Laissez vide pour garder le prompt système par défaut inchangé.",
+      "placeholder": "Exemple : Réponds avec chaleur et concision, comme un binôme de programmation expérimenté.",
+      "hint": "Enregistré sous [avatar] dans agent.toml. Aucun secret n’y figure.",
+      "saveBtn": "Enregistrer la persona",
+      "savedNotice": "Persona de l’assistant enregistrée."
+    },
+    "generate": {
+      "modeNew": "Nouveau personnage",
+      "modeDressUp": "Changer de tenue / modifier l’actuel",
+      "inspirationsLabel": "Inspirations rapides",
+      "descriptionLabel": "Décrivez votre compagnon",
+      "descriptionPlaceholder": "Décrivez l’apparence, la tenue, l’ambiance et les couleurs…",
+      "dressUpLabel": "Décrivez la nouvelle tenue ou modification",
+      "dressUpPlaceholder": "Exemple : Ajouter une visière cyberpunk et une veste imperméable au personnage actuel…",
+      "styleLabel": "Style visuel",
+      "refImageLabel": "Chemin d’image de référence",
+      "refImagePlaceholder": "Chemin facultatif d’image de référence (PNG / JPG / WebP)",
+      "pickRefBtn": "Référence…",
+      "drawFourBtn": "Générer 4 propositions",
+      "generatingBtn": "Génération de 4 propositions…",
+      "pickOneTitle": "Choisissez votre proposition préférée",
+      "adoptBtn": "Adopter",
+      "promptRequired": "Décrivez d’abord le personnage ou la tenue.",
+      "failed": "Échec de la génération d’image.",
+      "readyNotice": "%{count} propositions générées. Choisissez-en une à adopter.",
+      "partialNotice": "%{count} propositions générées (%{warnings} ignorée(s)).",
+      "adoptedNotice": "%{name} adopté ! Vous pouvez maintenant générer les 5 humeurs assorties.",
+      "adoptFailed": "Impossible d’adopter cette proposition.",
+      "needProviderHint": "Votre description est prête : configurez une clé API d’images ci-dessous pour générer."
+    },
+    "provider": {
+      "auto": "Auto",
+      "openai": "OpenAI",
+      "gemini": "Gemini",
+      "dashscope": "DashScope (Qwen-Image)",
+      "openaiCompatible": "Compatible OpenAI",
+      "readySummary": "Fournisseur d’images : %{provider} · %{model}",
+      "missingSummary": "Clé API manquante : définissez %{env} dans Paramètres",
+      "openApiKeys": "Clés API…",
+      "configureBtn": "Fournisseur",
+      "modelLabel": "Modèle d’image",
+      "keyEnvLabel": "Variable d’env. de clé API",
+      "baseUrlLabel": "URL de base (facultatif)",
+      "secretSafeHint": "Seul le nom de variable est écrit dans agent.toml ; les clés restent dans le trousseau / local.env.",
+      "saveBtn": "Enregistrer le fournisseur",
+      "savedNotice": "Paramètres du fournisseur d’images enregistrés."
+    },
+    "poses": {
+      "bannerTitle": "Compléter %{name} avec 5 humeurs assorties",
+      "bannerDesc": "Édite les portraits réflexion, travail, attente, terminé et erreur à partir de ce visuel.",
+      "generateFiveBtn": "Générer les 5 humeurs",
+      "generateBtn": "5 humeurs",
+      "generating": "Synthèse des humeurs…",
+      "doneNotice": "%{generated} humeurs générées.",
+      "partialNotice": "%{generated} humeurs générées (%{failed} échec(s) ; l’image d’attente servira de secours).",
+      "failed": "Impossible de générer les poses d’humeur."
+    },
+    "import": {
+      "title": "Importer une image, un GIF ou une courte vidéo locale",
+      "description": "Utilisez votre propre illustration, un GIF animé ou un clip MP4/WebM muet en boucle, stocké localement.",
+      "asNewFace": "Créer un nouvel avatar",
+      "asMoodSlot": "Ajouter un emplacement d’humeur à l’avatar actif",
+      "moodSlotLabel": "Emplacement d’humeur cible",
+      "faceNameLabel": "Nom de l’avatar (facultatif)",
+      "faceNamePlaceholder": "Ma mascotte d’atelier",
+      "filePathLabel": "Chemin du fichier local",
+      "filePathPlaceholder": "/chemin/vers/avatar.png, .gif ou .mp4",
+      "browseBtn": "Choisir un fichier…",
+      "formatsHint": "PNG / JPG / WebP / GIF <= 10 Mio · MP4 / WebM / MOV <= 30 Mio",
+      "importBtn": "Importer",
+      "pathRequired": "Choisissez ou saisissez d’abord un chemin de fichier local.",
+      "successNotice": "Avatar %{name} importé.",
+      "failed": "Impossible d’importer ce média local."
+    }
   }
 }

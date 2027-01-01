@@ -130,7 +130,8 @@
       "languageFr": "Français",
       "languageEs": "Español",
       "settingsAndTrust": "Ajustes y confianza",
-      "spikeLab": "Pruebas"
+      "spikeLab": "Pruebas",
+      "avatarStudio": "Estudio de Avatar…"
     }
   },
   "tray": {
@@ -228,7 +229,8 @@
       "modeAuto": "Modo de permisos: Automático (auto)",
       "modePlan": "Modo de permisos: Plan (plan)",
       "wsCursor": "Abrir espacio activo en Cursor",
-      "wsZed": "Abrir espacio activo en Zed"
+      "wsZed": "Abrir espacio activo en Zed",
+      "avatarStudio": "Abrir Estudio de Avatar…"
     },
     "navHint": "↑↓ Navegar · Intro Ejecutar · Esc Cerrar"
   },
@@ -471,7 +473,8 @@
     "approvalToolBadge": "Permiso requerido",
     "pasteImageTooLarge": "La imagen pegada es demasiado grande: %{name}",
     "newlineHint": "Enter para enviar · Mayús+Enter para nueva línea",
-    "pasteUnsupportedImage": "Formato de imagen no admitido: %{name} (solo PNG, JPEG, GIF o WebP)."
+    "pasteUnsupportedImage": "Formato de imagen no admitido: %{name} (solo PNG, JPEG, GIF o WebP).",
+    "slashAvatarDesc": "Abrir el Estudio de Avatar o personalizar tu compañero"
   },
   "context": {
     "title": "Contexto",
@@ -920,6 +923,11 @@
     "activity": {
       "toggle": "%{chevron} Actividad reciente (%{count})",
       "ariaLabel": "Alternar registro de actividad reciente"
+    },
+    "avatar": {
+      "title": "Compañero y avatar del agente",
+      "description": "Compañero activo: %{name}. Reacciona al pensar, usar herramientas, Swarm y aprobaciones.",
+      "openStudio": "Abrir Estudio de Avatar…"
     }
   },
   "updates": {
@@ -1228,5 +1236,182 @@
     "approvalBody": "Acción pendiente de aprobación: %{tool}",
     "questionTitle": "zycode tiene una pregunta para ti",
     "questionBody": "El agente espera tu respuesta."
+  },
+  "avatar": {
+    "headerA11y": "Avatar del compañero %{name} (%{mood})",
+    "emptyGreeting": "Hola, soy %{name}. Listo para construir juntos.",
+    "emptyCustomize": "Personalizar avatar",
+    "mood": {
+      "idle": "Listo",
+      "thinking": "Pensando",
+      "working": "Trabajando",
+      "waitingApproval": "Esperándote",
+      "done": "Listo todo",
+      "error": "Hubo un problema"
+    },
+    "activity": {
+      "offline": "Conecta el demonio para iniciar una sesión.",
+      "idle": "A la espera de tu próxima tarea.",
+      "thinking": "Analizando tu solicitud…",
+      "responding": "Redactando la respuesta…",
+      "tool": "Ejecutando %{tool}…",
+      "swarm": "Swarm activo (%{done}/%{total} tareas)",
+      "approval": "%{count} aprobación esperando tu decisión",
+      "question": "%{count} pregunta esperando tu respuesta",
+      "done": "El último turno terminó sin problemas.",
+      "error": "El último turno encontró un error."
+    },
+    "popover": {
+      "reviewPending": "Revisar pendientes",
+      "inspectSwarm": "Inspeccionar Swarm activo",
+      "quickSwitch": "Cambio rápido",
+      "openStudio": "Abrir Estudio de Avatar…",
+      "dressUp": "Cambiar atuendo"
+    },
+    "presets": {
+      "sectionTitle": "Compañeros integrados",
+      "pipi": {
+        "name": "Pipi",
+        "tagline": "Compañero cálido con 6 estados de ánimo"
+      },
+      "mochi": {
+        "name": "Mochi",
+        "tagline": "Espíritu botánico sereno con brote verde"
+      },
+      "kuro": {
+        "name": "Kuro",
+        "tagline": "Gato de estudio con gafas ámbar"
+      }
+    },
+    "styles": {
+      "plush3d": "Peluche 3D",
+      "studioAnime": "Anime estudio",
+      "pixelCraft": "Pixel art",
+      "watercolor": "Acuarela",
+      "minimalFlat": "Plano minimal",
+      "photoreal": "Fotorrealista"
+    },
+    "inspirations": {
+      "shiba": {
+        "label": "Shiba programador",
+        "prompt": "Un Shiba Inu desarrollador simpático con sudadera terracota y gafas redondas"
+      },
+      "cat": {
+        "label": "Gato de estudio",
+        "prompt": "Un gato esmoquin acogedor con auriculares cálidos y cárdigan de punto"
+      },
+      "bot": {
+        "label": "Bot de cerámica",
+        "prompt": "Un pequeño robot de escritorio alegre hecho de cerámica cálida y latón cepillado"
+      },
+      "owl": {
+        "label": "Búho nocturno",
+        "prompt": "Un búho estudioso con gafas pequeñas sosteniendo una taza de té humeante"
+      }
+    },
+    "studio": {
+      "title": "Estudio de Avatar",
+      "subtitle": "Elige un compañero integrado, genera un personaje con tu propia API key o importa archivos locales.",
+      "nameLabel": "Nombre",
+      "namePlaceholder": "Pipi",
+      "saveName": "Guardar",
+      "shownInChat": "Visible en el chat",
+      "hiddenInChat": "Oculto en el chat",
+      "savedNotice": "Configuración del avatar guardada.",
+      "saveFailed": "No se pudo guardar la configuración del avatar."
+    },
+    "tabs": {
+      "presets": "Compañeros y persona",
+      "generate": "Estudio IA y atuendos",
+      "import": "Medios locales"
+    },
+    "custom": {
+      "sectionTitle": "Tus avatares guardados",
+      "count": "%{count} guardado(s)",
+      "empty": "Aún no tienes avatares personalizados. Genera uno con tu API key de imágenes o importa una imagen, GIF o video corto.",
+      "meta": "%{source} · %{moods}/6 estados",
+      "sourceGenerated": "Estudio IA",
+      "sourceImported": "Importado",
+      "useBtn": "Usar",
+      "activeBadge": "Activo",
+      "deleteA11y": "Eliminar avatar %{name}",
+      "deleteFailed": "No se pudo eliminar el avatar personalizado."
+    },
+    "persona": {
+      "title": "Persona del asistente (opcional)",
+      "description": "Guía opcionalmente el tono o identidad entre sesiones. Déjalo vacío para mantener intacto el prompt predeterminado.",
+      "placeholder": "Ejemplo: Responde con calidez y concisión, como un compañero experto en programación en pareja.",
+      "hint": "Guardado en [avatar] dentro de agent.toml. Nunca almacena secretos.",
+      "saveBtn": "Guardar persona",
+      "savedNotice": "Persona del asistente guardada."
+    },
+    "generate": {
+      "modeNew": "Nuevo personaje",
+      "modeDressUp": "Cambiar atuendo / editar actual",
+      "inspirationsLabel": "Ideas rápidas",
+      "descriptionLabel": "Describe tu compañero",
+      "descriptionPlaceholder": "Describe apariencia, atuendo, estilo y colores…",
+      "dressUpLabel": "Describe el nuevo atuendo o cambio",
+      "dressUpPlaceholder": "Ejemplo: Ponle al personaje actual un visor ciberpunk y chaqueta impermeable…",
+      "styleLabel": "Estilo visual",
+      "refImageLabel": "Ruta de imagen de referencia",
+      "refImagePlaceholder": "Ruta opcional de imagen de referencia (PNG / JPG / WebP)",
+      "pickRefBtn": "Referencia…",
+      "drawFourBtn": "Generar 4 candidatos",
+      "generatingBtn": "Generando 4 candidatos…",
+      "pickOneTitle": "Elige tu candidato favorito",
+      "adoptBtn": "Adoptar",
+      "promptRequired": "Describe primero el personaje o el atuendo.",
+      "failed": "Falló la generación de imágenes.",
+      "readyNotice": "Se generaron %{count} candidatos. Elige uno para adoptarlo.",
+      "partialNotice": "Se generaron %{count} candidatos (%{warnings} omitido(s)).",
+      "adoptedNotice": "¡Adoptaste a %{name}! Ahora puedes sintetizar sus 5 poses de estado.",
+      "adoptFailed": "No se pudo adoptar el candidato.",
+      "needProviderHint": "Tu descripción está lista: configura abajo la API key del proveedor de imágenes para generar."
+    },
+    "provider": {
+      "auto": "Auto",
+      "openai": "OpenAI",
+      "gemini": "Gemini",
+      "dashscope": "DashScope (Qwen-Image)",
+      "openaiCompatible": "Compatible con OpenAI",
+      "readySummary": "Proveedor de imágenes: %{provider} · %{model}",
+      "missingSummary": "Falta la API key: configura %{env} en Ajustes",
+      "openApiKeys": "Claves API…",
+      "configureBtn": "Proveedor",
+      "modelLabel": "Modelo de imagen",
+      "keyEnvLabel": "Variable de entorno de clave API",
+      "baseUrlLabel": "URL base (opcional)",
+      "secretSafeHint": "En agent.toml solo se guarda el nombre de la variable; los secretos quedan en tu llavero / local.env.",
+      "saveBtn": "Guardar proveedor",
+      "savedNotice": "Configuración del proveedor de imágenes guardada."
+    },
+    "poses": {
+      "bannerTitle": "Completa a %{name} con 5 poses de estado",
+      "bannerDesc": "Edita retratos de pensamiento, trabajo, espera, logro y error a partir de esta apariencia.",
+      "generateFiveBtn": "Generar 5 poses de estado",
+      "generateBtn": "5 poses",
+      "generating": "Sintetizando poses…",
+      "doneNotice": "Se generaron %{generated} poses de estado.",
+      "partialNotice": "Se generaron %{generated} poses (%{failed} fallaron; se usará la pose en reposo como respaldo).",
+      "failed": "No se pudieron generar las poses de estado."
+    },
+    "import": {
+      "title": "Importar imagen, GIF o video corto local",
+      "description": "Usa tu propia ilustración, un GIF animado o un clip MP4/WebM en bucle sin audio, guardado en tu carpeta local de zycode.",
+      "asNewFace": "Crear nuevo avatar",
+      "asMoodSlot": "Añadir estado al avatar activo",
+      "moodSlotLabel": "Ranura de estado objetivo",
+      "faceNameLabel": "Nombre del avatar (opcional)",
+      "faceNamePlaceholder": "Mi mascota de estudio",
+      "filePathLabel": "Ruta de archivo local",
+      "filePathPlaceholder": "/ruta/a/avatar.png, .gif o .mp4",
+      "browseBtn": "Elegir archivo…",
+      "formatsHint": "PNG / JPG / WebP / GIF <= 10 MiB · MP4 / WebM / MOV <= 30 MiB",
+      "importBtn": "Importar",
+      "pathRequired": "Elige o escribe primero una ruta de archivo local.",
+      "successNotice": "Avatar %{name} importado.",
+      "failed": "No se pudo importar el archivo local."
+    }
   }
 }

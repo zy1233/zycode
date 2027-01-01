@@ -16,6 +16,13 @@ import {
   View,
 } from "nsh";
 import { Button, Collapsible, Popover, ResizablePanel, ResizablePanelGroup } from "nsh/base";
+import { AvatarPortrait } from "./AvatarPortrait";
+import {
+  type AvatarMood,
+  BUILTIN_AVATAR_PRESETS,
+  type CompanionState,
+  deriveCompanionState,
+} from "./avatarModel";
 import { ThemedInput } from "./ThemedInput";
 import { ThemedTextView as TextView } from "./ThemedTextView";
 import {
@@ -812,6 +819,116 @@ export function ChatWorkspace(props: { store: AdeStore }) {
   };
   const activeSessionTrusted = () => store.activeSessionWorkspaceTrusted();
   const activeWs = () => store.activeWorkspace();
+
+  const avatarPopoverOpen = linkedSignal<boolean>(() => {
+    void store.activeSessionId();
+    return false;
+  });
+  const recentlyCompleted = linkedSignal<boolean>(() => {
+    void store.activeSessionId();
+    if (isBusy()) return false;
+    return false;
+  });
+  let doneTimer: ReturnType<typeof setTimeout> | null = null;
+  let prevCompanionSessionId = "";
+  let prevCompanionBusy = false;
+
+  const clearDoneTimer = () => {
+    if (doneTimer !== null) {
+      clearTimeout(doneTimer);
+      doneTimer = null;
+    }
+  };
+  cleanup(clearDoneTimer);
+
+  effect(() => {
+    const sid = store.activeSessionId();
+    const curSnap = snap();
+    const busyNow = curSnap?.session_meta.status === "busy";
+    const stopReason = curSnap?.session_meta.last_stop_reason ?? null;
+    const hasErr = Boolean(store.sessionError()?.trim() || curSnap?.session_meta.last_error?.trim());
+
+    if (sid !== prevCompanionSessionId) {
+      prevCompanionSessionId = sid;
+      prevCompanionBusy = busyNow;
+      clearDoneTimer();
+      return;
+    }
+
+    if (busyNow) {
+      clearDoneTimer();
+    } else if (prevCompanionBusy && !hasErr && stopReason !== "cancelled" && stopReason !== "error") {
+      clearDoneTimer();
+      queueMicrotask(() => {
+        if (store.activeSessionId() !== sid || isBusy()) return;
+        recentlyCompleted.set(true);
+        doneTimer = setTimeout(() => {
+          doneTimer = null;
+          recentlyCompleted.set(false);
+        }, 8000);
+      });
+    }
+    prevCompanionBusy = busyNow;
+  });
+
+  const companionState = computed<CompanionState>(() =>
+    deriveCompanionState({
+      connected: store.connected(),
+      snapshot: snap(),
+      pendingApprovalsCount: pendingApprovals().length,
+      pendingQuestionsCount: store.activeQuestions().length,
+      runningSwarms: store.activeSessionSwarmRuns().filter((r) => r.status === "running"),
+      sessionError: store.sessionError(),
+      recentlyCompleted: recentlyCompleted(),
+    }),
+  );
+
+  const avatarMoodLabel = (mood: AvatarMood): string => {
+    switch (mood) {
+      case "thinking":
+        return t("avatar.mood.thinking");
+      case "working":
+        return t("avatar.mood.working");
+      case "waiting_approval":
+        return t("avatar.mood.waitingApproval");
+      case "done":
+        return t("avatar.mood.done");
+      case "error":
+        return t("avatar.mood.error");
+      default:
+        return t("avatar.mood.idle");
+    }
+  };
+
+  const companionActivityText = (state: CompanionState): string => {
+    switch (state.activityKind) {
+      case "approval":
+        return t("avatar.activity.approval", { count: state.waitingCount ?? 1 });
+      case "question":
+        return t("avatar.activity.question", { count: state.waitingCount ?? 1 });
+      case "swarm":
+        return t("avatar.activity.swarm", {
+          done: state.swarmDone ?? 0,
+          total: state.swarmTotal ?? 0,
+        });
+      case "tool":
+        return t("avatar.activity.tool", { tool: state.toolName ?? "tool" });
+      case "thinking":
+        return t("avatar.activity.thinking");
+      case "responding":
+        return t("avatar.activity.responding");
+      case "done":
+        return t("avatar.activity.done");
+      case "error":
+        return t("avatar.activity.error");
+      case "offline":
+        return t("avatar.activity.offline");
+      default:
+        return t("avatar.activity.idle");
+    }
+  };
+
+  const companionName = () => store.avatarConfig().name.trim() || "Pipi";
   const dirtyFileCount = () => {
     const gs = store.gitStatus();
     if (!gs) return 0;
@@ -1019,6 +1136,7 @@ export function ChatWorkspace(props: { store: AdeStore }) {
       { name: "compact", description: t("chat.slashCompactDesc") },
       { name: "context", description: t("chat.slashContextDesc") },
       { name: "btw", description: t("chat.slashBtwDesc") },
+      { name: "avatar", description: t("chat.slashAvatarDesc") },
     ];
     const seen = new Set<string>();
     return base
@@ -1067,6 +1185,12 @@ export function ChatWorkspace(props: { store: AdeStore }) {
       draft.set("");
       composerHeight.set(MIN_COMPOSER_HEIGHT);
       void store.showContext("local");
+      return;
+    }
+    if (clean === "avatar" && !agentCommand("avatar")) {
+      draft.set("");
+      composerHeight.set(MIN_COMPOSER_HEIGHT);
+      store.openAvatarStudio();
       return;
     }
     draft.set(`/${clean} `);
@@ -1514,56 +1638,273 @@ export function ChatWorkspace(props: { store: AdeStore }) {
         {/* Slim Single-Line Contextual Header (model/think/mode controls live in the Composer Dock) */}
         <View class="border-b border-border/70 bg-background px-5 py-2 min-w-0 overflow-hidden">
           <View class="flex-row items-center justify-between gap-3 min-w-0">
-            <View class="flex-1 min-w-0 gap-0.5">
-              <View class="flex-row items-center gap-2 min-w-0">
-                <If when={isBusy()}>
-                  <LivePulseDot
-                    running={() => true}
-                    activeClass="shrink-0 text-xs font-semibold text-primary"
-                    idleClass="shrink-0 text-xs font-semibold text-primary"
-                    glyph="●"
-                  />
-                </If>
-                <If when={!isBusy()}>
-                  <View
-                    class={
-                      hasSnap()
-                        ? "shrink-0 h-2 w-2 rounded-full bg-ok"
-                        : "shrink-0 h-2 w-2 rounded-full bg-muted-foreground/45"
-                    }
-                  />
-                </If>
-                <Text
-                  testID="chat-session-title"
-                  role="header"
-                  accessibilityLevel={1}
-                  class="flex-1 min-w-0 line-clamp-1 text-sm font-semibold text-foreground"
+            <View class="flex-1 flex-row items-center gap-2.5 min-w-0">
+              <If when={store.avatarConfig().enabled}>
+                <Popover
+                  open={avatarPopoverOpen()}
+                  onOpenChange={({ open }) => avatarPopoverOpen.set(open)}
+                  placement="bottom"
+                  align="start"
+                  offset={6}
+                  margin={12}
+                  popupClass="w-80 max-w-80 rounded-xl border border-border bg-popover p-3 gap-2.5 shadow-lg transition-all duration-150"
+                  popupStartingClass={MENU_POPUP_STARTING}
+                  popupEndingClass={MENU_POPUP_ENDING}
+                  trigger={
+                    <Button
+                      testID="chat-avatar-btn"
+                      selected={avatarPopoverOpen()}
+                      accessibilityLabel={t("avatar.headerA11y", {
+                        name: companionName(),
+                        mood: avatarMoodLabel(companionState().mood),
+                      })}
+                      tooltip={
+                        <AppTooltip
+                          label={`${companionName()} · ${companionActivityText(companionState())}`}
+                          placement="bottom"
+                        />
+                      }
+                      class="shrink-0 flex-row items-center gap-2 rounded-xl bg-transparent p-0.5 hover:bg-accent/70 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      <AvatarPortrait
+                        store={store}
+                        mood={companionState().mood}
+                        size={36}
+                        showMoodDot
+                        testID="chat-avatar-portrait"
+                      />
+                    </Button>
+                  }
                 >
-                  {sessionHeading()}
-                </Text>
-                <If when={isCancelledIdle()}>
-                  <View
-                    testID="chat-cancelled-chip"
-                    class="shrink-0 rounded-full border border-border/70 bg-muted px-2 py-0.5"
-                  >
-                    <Text class="text-[11px] font-medium text-muted-foreground">
-                      {t("chat.cancelled")}
-                    </Text>
+                  <View testID="chat-avatar-popover" class="w-full min-w-0 gap-2.5 bg-popover">
+                    <View class="flex-row items-center gap-2.5 min-w-0">
+                      <AvatarPortrait
+                        store={store}
+                        mood={companionState().mood}
+                        size={52}
+                        showMoodDot
+                        testID="chat-avatar-popover-portrait"
+                      />
+                      <View class="flex-1 min-w-0 gap-0.5">
+                        <View class="flex-row items-center gap-1.5 min-w-0">
+                          <Text
+                            testID="chat-avatar-popover-name"
+                            class="line-clamp-1 text-sm font-semibold text-popover-foreground"
+                          >
+                            {companionName()}
+                          </Text>
+                          <View class="shrink-0 rounded-full border border-border/70 bg-muted px-2 py-0.5">
+                            <Text
+                              testID="chat-avatar-popover-mood"
+                              class="text-[11px] font-medium text-foreground"
+                            >
+                              {avatarMoodLabel(companionState().mood)}
+                            </Text>
+                          </View>
+                        </View>
+                        <Text
+                          testID="chat-avatar-popover-activity"
+                          class="text-xs text-muted-foreground"
+                        >
+                          {companionActivityText(companionState())}
+                        </Text>
+                      </View>
+                    </View>
+
+                    <If when={companionState().mood === "waiting_approval"}>
+                      <Button
+                        testID="chat-avatar-jump-approvals"
+                        onPress={() => {
+                          avatarPopoverOpen.set(false);
+                          if (pendingApprovals().length > 0) {
+                            store.setupWizardOpen.set(false);
+                            store.activeTab.set("approvals");
+                          }
+                        }}
+                        class="min-h-7 w-full flex-row items-center justify-center gap-1.5 rounded-lg border border-warn/50 bg-warn/15 px-2.5 py-1 hover:opacity-90 focus-visible:ring-2 focus-visible:ring-ring"
+                      >
+                        <AppIcon name="shield-alert" size={12} class="tint-warn" />
+                        <Text class="text-xs font-medium text-foreground">
+                          {t("avatar.popover.reviewPending")}
+                        </Text>
+                      </Button>
+                    </If>
+
+                    <If when={companionState().activityKind === "swarm"}>
+                      <Button
+                        testID="chat-avatar-jump-swarm"
+                        onPress={() => {
+                          avatarPopoverOpen.set(false);
+                          store.openChatSwarmPanel();
+                        }}
+                        class="min-h-7 w-full flex-row items-center justify-center gap-1.5 rounded-lg border border-primary/40 bg-primary/10 px-2.5 py-1 hover:opacity-90 focus-visible:ring-2 focus-visible:ring-ring"
+                      >
+                        <AppIcon name="users" size={12} class="tint-primary" />
+                        <Text class="text-xs font-medium text-foreground">
+                          {t("avatar.popover.inspectSwarm")}
+                        </Text>
+                      </Button>
+                    </If>
+
+                    <View class="gap-1.5 border-t border-border/60 pt-2">
+                      <Text class="text-[11px] font-medium text-muted-foreground">
+                        {t("avatar.popover.quickSwitch")}
+                      </Text>
+                      <View class="flex-row flex-wrap gap-1.5">
+                        {BUILTIN_AVATAR_PRESETS.map((preset) => {
+                          const selected = () => store.avatarConfig().active_id === preset.activeId;
+                          return (
+                            <Button
+                              testID={`chat-avatar-quick-${preset.id}`}
+                              selected={selected()}
+                              onPress={() => {
+                                store.selectAvatarId(preset.activeId);
+                              }}
+                              class={
+                                selected()
+                                  ? "min-h-7 flex-row items-center gap-1.5 rounded-lg border border-primary bg-primary/12 px-2 py-1 focus-visible:ring-2 focus-visible:ring-ring"
+                                  : "min-h-7 flex-row items-center gap-1.5 rounded-lg border border-border/70 bg-card px-2 py-1 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+                              }
+                            >
+                              <AvatarPortrait
+                                store={store}
+                                activeId={preset.activeId}
+                                mood="idle"
+                                size={18}
+                                showRing={false}
+                              />
+                              <Text class="text-xs font-medium text-foreground">
+                                {t(preset.nameKey)}
+                              </Text>
+                            </Button>
+                          );
+                        })}
+                        {store
+                          .avatarFaces()
+                          .slice(0, 2)
+                          .map((face) => {
+                            const selected = () => store.avatarConfig().active_id === face.id;
+                            return (
+                              <Button
+                                testID={`chat-avatar-quick-face-${face.id}`}
+                                selected={selected()}
+                                onPress={() => {
+                                  store.selectAvatarId(face.id);
+                                }}
+                                class={
+                                  selected()
+                                    ? "min-h-7 flex-row items-center gap-1.5 rounded-lg border border-primary bg-primary/12 px-2 py-1 focus-visible:ring-2 focus-visible:ring-ring"
+                                    : "min-h-7 flex-row items-center gap-1.5 rounded-lg border border-border/70 bg-card px-2 py-1 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+                                }
+                              >
+                                <AvatarPortrait
+                                  store={store}
+                                  activeId={face.id}
+                                  mood="idle"
+                                  size={18}
+                                  showRing={false}
+                                />
+                                <Text class="max-w-20 line-clamp-1 text-xs font-medium text-foreground">
+                                  {face.name}
+                                </Text>
+                              </Button>
+                            );
+                          })}
+                      </View>
+                    </View>
+
+                    <View class="flex-row items-center gap-1.5 border-t border-border/60 pt-2">
+                      <Button
+                        testID="chat-avatar-open-studio-btn"
+                        onPress={() => {
+                          avatarPopoverOpen.set(false);
+                          store.openAvatarStudio({ tab: "presets" });
+                        }}
+                        class="flex-1 min-h-7 flex-row items-center justify-center gap-1.5 rounded-lg bg-primary px-2.5 py-1 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                      >
+                        <AppIcon name="sparkles" size={12} class="tint-primary-foreground" />
+                        <Text class="text-xs font-medium text-primary-foreground">
+                          {t("avatar.popover.openStudio")}
+                        </Text>
+                      </Button>
+                      <Button
+                        testID="chat-avatar-dressup-btn"
+                        onPress={() => {
+                          avatarPopoverOpen.set(false);
+                          store.openAvatarStudio({ tab: "generate", editMode: true });
+                        }}
+                        class="min-h-7 flex-row items-center justify-center gap-1 rounded-lg border border-border bg-card px-2.5 py-1 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                      >
+                        <AppIcon name="pencil" size={12} class="tint-foreground" />
+                        <Text class="text-xs font-medium text-foreground">
+                          {t("avatar.popover.dressUp")}
+                        </Text>
+                      </Button>
+                    </View>
                   </View>
-                </If>
+                </Popover>
+              </If>
+              <View class="flex-1 min-w-0 gap-0.5">
+                <View class="flex-row items-center gap-2 min-w-0">
+                  <If when={isBusy()}>
+                    <LivePulseDot
+                      running={() => true}
+                      activeClass="shrink-0 text-xs font-semibold text-primary"
+                      idleClass="shrink-0 text-xs font-semibold text-primary"
+                      glyph="●"
+                    />
+                  </If>
+                  <If when={!isBusy()}>
+                    <View
+                      class={
+                        hasSnap()
+                          ? "shrink-0 h-2 w-2 rounded-full bg-ok"
+                          : "shrink-0 h-2 w-2 rounded-full bg-muted-foreground/45"
+                      }
+                    />
+                  </If>
+                  <Text
+                    testID="chat-session-title"
+                    role="header"
+                    accessibilityLevel={1}
+                    class="flex-1 min-w-0 line-clamp-1 text-sm font-semibold text-foreground"
+                  >
+                    {sessionHeading()}
+                  </Text>
+                  <If when={store.avatarConfig().enabled}>
+                    <View
+                      testID="chat-avatar-mood-chip"
+                      class="shrink-0 rounded-full border border-border/70 bg-card px-2 py-0.5"
+                    >
+                      <Text class="text-[11px] font-medium text-muted-foreground">
+                        {`${companionName()} · ${avatarMoodLabel(companionState().mood)}`}
+                      </Text>
+                    </View>
+                  </If>
+                  <If when={isCancelledIdle()}>
+                    <View
+                      testID="chat-cancelled-chip"
+                      class="shrink-0 rounded-full border border-border/70 bg-muted px-2 py-0.5"
+                    >
+                      <Text class="text-[11px] font-medium text-muted-foreground">
+                        {t("chat.cancelled")}
+                      </Text>
+                    </View>
+                  </If>
+                </View>
+                <Text
+                  testID="chat-session-status"
+                  class="w-full min-w-0 line-clamp-1 pl-4 text-[11px] text-muted-foreground"
+                >
+                  {snap()
+                    ? t("chat.statusLine", {
+                        status: stateLabel("session", status()),
+                        engine: snap()!.session_meta.engine,
+                        mode: stateLabel("mode", snap()!.session_meta.permission_mode),
+                      })
+                    : t("chat.statusDisconnected")}
+                </Text>
               </View>
-              <Text
-                testID="chat-session-status"
-                class="w-full min-w-0 line-clamp-1 pl-4 text-[11px] text-muted-foreground"
-              >
-                {snap()
-                  ? t("chat.statusLine", {
-                      status: stateLabel("session", status()),
-                      engine: snap()!.session_meta.engine,
-                      mode: stateLabel("mode", snap()!.session_meta.permission_mode),
-                    })
-                  : t("chat.statusDisconnected")}
-              </Text>
             </View>
 
             <View class="shrink-0 flex-row items-center gap-1">
@@ -1938,12 +2279,24 @@ export function ChatWorkspace(props: { store: AdeStore }) {
             empty={
               <View class="w-full max-w-3xl self-center my-10 px-1 gap-6 items-center">
                 <View class="items-center gap-3">
-                  <View class="h-11 w-11 items-center justify-center rounded-2xl border border-primary/25 bg-primary/10">
-                    <AppIcon name="sparkles" size={20} class="tint-primary" />
-                  </View>
+                  {store.avatarConfig().enabled ? (
+                    <AvatarPortrait
+                      store={store}
+                      mood={companionState().mood}
+                      size={64}
+                      showMoodDot
+                      testID="chat-empty-avatar"
+                    />
+                  ) : (
+                    <View class="h-11 w-11 items-center justify-center rounded-2xl border border-primary/25 bg-primary/10">
+                      <AppIcon name="sparkles" size={20} class="tint-primary" />
+                    </View>
+                  )}
                   <View class="items-center gap-1">
                     <Text class="text-xl font-semibold text-foreground text-center">
-                      {t("chat.emptyTitle")}
+                      {store.avatarConfig().enabled
+                        ? t("avatar.emptyGreeting", { name: companionName() })
+                        : t("chat.emptyTitle")}
                     </Text>
                     <Text class="text-xs text-muted-foreground text-center max-w-md">
                       {t("chat.emptyBody")}
@@ -1964,6 +2317,18 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                           }
                         />
                       </View>
+                    ) : null}
+                    {store.avatarConfig().enabled ? (
+                      <Button
+                        testID="chat-empty-customize-avatar-btn"
+                        onPress={() => store.openAvatarStudio({ tab: "presets" })}
+                        class="min-h-7 flex-row items-center gap-1.5 rounded-full border border-border/70 bg-card px-3 py-1 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                      >
+                        <AppIcon name="sparkles" size={12} class="tint-primary" />
+                        <Text class="text-xs font-medium text-foreground">
+                          {t("avatar.emptyCustomize")}
+                        </Text>
+                      </Button>
                     ) : null}
                     {!store.connected() ? (
                       <Button

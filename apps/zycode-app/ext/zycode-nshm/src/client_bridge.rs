@@ -18,19 +18,25 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use tokio::runtime::Runtime;
 use tokio::sync::oneshot;
+use zycode_client::avatar_studio::{
+    AdoptCandidateRequest, GenerateCandidatesRequest, GenerateMoodPosesRequest,
+    adopt_avatar_candidate, generate_avatar_candidates, generate_avatar_mood_poses,
+    resolve_image_provider,
+};
 use zycode_client::{
     ClientError, ClientSessionProjection, ConnectOptions, ENGINE_ENV, ZycodeClient, app_engine,
     discover_or_spawn, session_engine, stop_daemon,
 };
 use zycode_protocol::{
-    AgentConfigUpdateRequest, ApprovalRespondRequest, AttachRequest, BtwRequest,
-    ClientCapabilitiesRequest, ComputerUseConfigRequest, CreateSessionRequest,
-    DaemonStatusResponse, EventEnvelope,
-    HandoffOpenRequest, InitialConfigRequest, McpAppOpenRequest, McpServerConfig, PromptAttachment,
-    QuestionRespondRequest, SkillsConfigSummary, SteerRequest, WorkspaceCreatePrRequest,
-    WorkspaceRevertRequest, daemon_discovery_path, daemon_ipc_endpoint, inspect_agent_config,
-    migrate_legacy_home, read_agent_engine, resolve_home, save_computer_use_config,
-    save_initial_agent_config, trust_store_path,
+    AgentConfigUpdateRequest, ApprovalRespondRequest, AttachRequest, AvatarConfig, AvatarMood,
+    BtwRequest, ClientCapabilitiesRequest, ComputerUseConfigRequest, CreateSessionRequest,
+    DaemonStatusResponse, EventEnvelope, HandoffOpenRequest, InitialConfigRequest,
+    McpAppOpenRequest, McpServerConfig, PromptAttachment, QuestionRespondRequest,
+    SkillsConfigSummary, SteerRequest, WorkspaceCreatePrRequest, WorkspaceRevertRequest,
+    daemon_discovery_path, daemon_ipc_endpoint, delete_avatar_face, import_avatar_media_file,
+    inspect_agent_config, inspect_avatar_config, list_avatar_faces, migrate_legacy_home,
+    read_agent_engine, read_avatar_resolved_media, resolve_home, save_avatar_config,
+    save_computer_use_config, save_initial_agent_config, trust_store_path,
 };
 
 /// Shared multi-threaded Tokio runtime driving `zycode_client` Local IPC sockets off the UI thread.
@@ -649,6 +655,202 @@ impl ZycodeEnv {
         std::fs::write(&target, content.as_bytes()).map_err(|e| JsError::Error(e.to_string()))?;
         Ok(true)
     }
+
+    /// Reads `[avatar]` config, saved custom faces, and resolved BYOK image provider status.
+    pub fn avatar_state(home_override: Option<String>) -> Result<String, JsError> {
+        let home = resolve_env_home_dir(home_override.as_deref(), false)?;
+        Ok(avatar_state_json(&home).to_string())
+    }
+
+    /// Persists `[avatar]` config into `<home>/agent.toml` and returns refreshed avatar state JSON.
+    pub fn save_avatar_config(
+        config_json: String,
+        home_override: Option<String>,
+    ) -> Result<String, JsError> {
+        let home = resolve_env_home_dir(home_override.as_deref(), true)?;
+        let cfg: AvatarConfig = serde_json::from_str(&config_json)
+            .map_err(|e| JsError::Error(format!("invalid avatar config JSON: {e}")))?;
+        save_avatar_config(&home, &cfg).map_err(JsError::Error)?;
+        Ok(avatar_state_json(&home).to_string())
+    }
+
+    /// Reads resolved image `data:` URI or video `file://` URL for `(face_id, mood)` (falls back to `idle`).
+    pub fn avatar_media_for_mood(
+        face_id: String,
+        mood: String,
+        home_override: Option<String>,
+    ) -> Result<Option<String>, JsError> {
+        let home = resolve_env_home_dir(home_override.as_deref(), false)?;
+        let parsed_mood = AvatarMood::parse(&mood)
+            .ok_or_else(|| JsError::Error(format!("invalid avatar mood '{mood}'")))?;
+        let resolved =
+            read_avatar_resolved_media(&home, &face_id, parsed_mood).map_err(JsError::Error)?;
+        match resolved {
+            Some(media) => serde_json::to_string(&media)
+                .map(Some)
+                .map_err(|e| JsError::Error(e.to_string())),
+            None => Ok(None),
+        }
+    }
+
+    /// Deletes a custom avatar face folder under `<home>/avatars/` and returns refreshed avatar state JSON.
+    pub fn delete_avatar_face(
+        face_id: String,
+        home_override: Option<String>,
+    ) -> Result<String, JsError> {
+        let home = resolve_env_home_dir(home_override.as_deref(), true)?;
+        delete_avatar_face(&home, &face_id).map_err(JsError::Error)?;
+        Ok(avatar_state_json(&home).to_string())
+    }
+
+    /// Imports a local image, GIF, or short video clip into `<home>/avatars/` and returns `{ face, state }`.
+    pub fn import_avatar_media(
+        path: String,
+        target_face_id: Option<String>,
+        mood: Option<String>,
+        display_name: Option<String>,
+        activate: Option<bool>,
+        home_override: Option<String>,
+    ) -> Result<String, JsError> {
+        let home = resolve_env_home_dir(home_override.as_deref(), true)?;
+        let expanded = expand_tilde_simple(path.trim());
+        let parsed_mood = match mood.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            Some(raw) => AvatarMood::parse(raw)
+                .ok_or_else(|| JsError::Error(format!("invalid avatar mood '{raw}'")))?,
+            None => AvatarMood::Idle,
+        };
+        let target_id = target_face_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let face = import_avatar_media_file(
+            &home,
+            &expanded,
+            target_id,
+            parsed_mood,
+            display_name.as_deref(),
+        )
+        .map_err(JsError::Error)?;
+
+        if activate.unwrap_or(target_id.is_none()) {
+            let mut cfg = inspect_avatar_config(&home);
+            cfg.active_id = face.id.clone();
+            save_avatar_config(&home, &cfg).map_err(JsError::Error)?;
+        }
+
+        Ok(json!({
+            "face": face,
+            "state": avatar_state_json(&home),
+        })
+        .to_string())
+    }
+
+    /// Opens the native OS file picker for avatar images, GIFs, or short video clips.
+    pub async fn pick_avatar_media() -> Result<Option<String>, JsError> {
+        use nsh_core::file_dialog::{FileFilter, OpenDialog};
+        let picked = nsh_core::prelude::pick_paths(
+            OpenDialog::files()
+                .multiple(false)
+                .filter(FileFilter::new(
+                    "Avatar Media",
+                    ["png", "jpg", "jpeg", "webp", "gif", "mp4", "mov", "webm"],
+                ))
+                .button_label("Select"),
+        )
+        .await
+        .map_err(|e| JsError::Error(format!("file dialog unavailable: {e}")))?;
+        Ok(picked
+            .and_then(|mut paths| paths.drain(..).next())
+            .map(|p| p.to_string_lossy().into_owned()))
+    }
+
+    /// Generates up to 4 candidate avatar portraits via the configured BYOK image provider.
+    pub async fn generate_avatar_candidates(
+        req_json: String,
+        home_override: Option<String>,
+    ) -> Result<String, JsError> {
+        let home = resolve_env_home_dir(home_override.as_deref(), true)?;
+        let req: GenerateCandidatesRequest = serde_json::from_str(&req_json)
+            .map_err(|e| JsError::Error(format!("invalid generate_avatar_candidates JSON: {e}")))?;
+        let (tx, rx) = oneshot::channel();
+        client_runtime().spawn(async move {
+            let _ = tx.send(generate_avatar_candidates(&home, req).await);
+        });
+        match rx.await {
+            Ok(Ok(batch)) => {
+                serde_json::to_string(&batch).map_err(|e| JsError::Error(e.to_string()))
+            }
+            Ok(Err(err)) => Err(JsError::Error(err)),
+            Err(_) => Err(JsError::Error(
+                "avatar generator worker cancelled".to_owned(),
+            )),
+        }
+    }
+
+    /// Adopts one staged candidate as a persistent avatar face and returns `{ face, state }`.
+    pub fn adopt_avatar_candidate(
+        req_json: String,
+        home_override: Option<String>,
+    ) -> Result<String, JsError> {
+        let home = resolve_env_home_dir(home_override.as_deref(), true)?;
+        let req: AdoptCandidateRequest = serde_json::from_str(&req_json)
+            .map_err(|e| JsError::Error(format!("invalid adopt_avatar_candidate JSON: {e}")))?;
+        let face = adopt_avatar_candidate(&home, req).map_err(JsError::Error)?;
+        Ok(json!({
+            "face": face,
+            "state": avatar_state_json(&home),
+        })
+        .to_string())
+    }
+
+    /// Synthesizes reference-edited mood poses for an existing custom avatar face.
+    pub async fn generate_avatar_mood_poses(
+        req_json: String,
+        home_override: Option<String>,
+    ) -> Result<String, JsError> {
+        let home = resolve_env_home_dir(home_override.as_deref(), true)?;
+        let req: GenerateMoodPosesRequest = serde_json::from_str(&req_json)
+            .map_err(|e| JsError::Error(format!("invalid generate_avatar_mood_poses JSON: {e}")))?;
+        let home_c = home.clone();
+        let (tx, rx) = oneshot::channel();
+        client_runtime().spawn(async move {
+            let _ = tx.send(generate_avatar_mood_poses(&home_c, req).await);
+        });
+        match rx.await {
+            Ok(Ok(result)) => Ok(json!({
+                "result": result,
+                "state": avatar_state_json(&home),
+            })
+            .to_string()),
+            Ok(Err(err)) => Err(JsError::Error(err)),
+            Err(_) => Err(JsError::Error("avatar pose worker cancelled".to_owned())),
+        }
+    }
+}
+
+fn resolve_env_home_dir(home_override: Option<&str>, for_write: bool) -> Result<PathBuf, JsError> {
+    let override_path = home_override
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from);
+    let resolved = resolve_home(override_path.as_deref())
+        .ok_or_else(|| JsError::Error("could not resolve zycode home directory".to_owned()))?;
+    Ok(if for_write {
+        resolved.write_path
+    } else {
+        resolved.read_path
+    })
+}
+
+fn avatar_state_json(home: &Path) -> Value {
+    let config = inspect_avatar_config(home);
+    let faces = list_avatar_faces(home);
+    let provider = resolve_image_provider(home, None);
+    json!({
+        "config": config,
+        "faces": faces,
+        "provider": provider,
+    })
 }
 
 fn load_image_attachment_from_path(expanded: &Path) -> Result<PromptAttachment, String> {
@@ -2156,9 +2358,27 @@ mod tests {
         };
         assert!(nobody_needs(&idle));
         for (what, status) in [
-            ("a turn", DaemonStatusResponse { active_turns: 1, ..idle.clone() }),
-            ("an approval", DaemonStatusResponse { pending_approvals: 1, ..idle.clone() }),
-            ("remote access", DaemonStatusResponse { remote_access: true, ..idle.clone() }),
+            (
+                "a turn",
+                DaemonStatusResponse {
+                    active_turns: 1,
+                    ..idle.clone()
+                },
+            ),
+            (
+                "an approval",
+                DaemonStatusResponse {
+                    pending_approvals: 1,
+                    ..idle.clone()
+                },
+            ),
+            (
+                "remote access",
+                DaemonStatusResponse {
+                    remote_access: true,
+                    ..idle.clone()
+                },
+            ),
         ] {
             assert!(!nobody_needs(&status), "{what}");
         }
@@ -2285,7 +2505,10 @@ mod tests {
         assert_eq!(parse_status_notifier_owner("(true,)\n"), Some(true));
         assert_eq!(parse_status_notifier_owner("(false,)\n"), Some(false));
         assert_eq!(parse_status_notifier_owner("   boolean true\n"), Some(true));
-        assert_eq!(parse_status_notifier_owner("   boolean false\n"), Some(false));
+        assert_eq!(
+            parse_status_notifier_owner("   boolean false\n"),
+            Some(false)
+        );
         assert_eq!(parse_status_notifier_owner("b true\n"), Some(true));
         assert_eq!(parse_status_notifier_owner("b false\n"), Some(false));
         assert_eq!(parse_status_notifier_owner("unexpected"), None);

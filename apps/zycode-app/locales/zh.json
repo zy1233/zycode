@@ -130,7 +130,8 @@
       "languageJa": "日本語",
       "languageKo": "한국어",
       "languageFr": "Français",
-      "languageEs": "Español"
+      "languageEs": "Español",
+      "avatarStudio": "形象工坊…"
     }
   },
   "tray": {
@@ -228,7 +229,8 @@
       "modeAuto": "权限模式：自动 (auto)",
       "modePlan": "权限模式：规划模式 (plan)",
       "wsCursor": "在 Cursor 中打开当前工作区",
-      "wsZed": "在 Zed 中打开当前工作区"
+      "wsZed": "在 Zed 中打开当前工作区",
+      "avatarStudio": "打开形象工坊…"
     },
     "navHint": "↑↓ 选择 · Enter 执行 · Esc 关闭"
   },
@@ -471,7 +473,8 @@
     "approvalToolBadge": "需要权限",
     "pasteImageTooLarge": "粘贴的图片过大：%{name}",
     "newlineHint": "Enter 发送 · Shift+Enter 换行",
-    "pasteUnsupportedImage": "不支持的图片格式：%{name}（仅支持 PNG、JPEG、GIF 或 WebP）。"
+    "pasteUnsupportedImage": "不支持的图片格式：%{name}（仅支持 PNG、JPEG、GIF 或 WebP）。",
+    "slashAvatarDesc": "打开形象工坊或自定义编程搭档形象"
   },
   "context": {
     "title": "上下文",
@@ -920,6 +923,11 @@
     "activity": {
       "toggle": "%{chevron} 近期活动（%{count}）",
       "ariaLabel": "展开或收起近期守护进程活动日志"
+    },
+    "avatar": {
+      "title": "助手形象与人设",
+      "description": "当前搭档：%{name}。随思考、工具执行、蜂群协作与待审批状态实时变化。",
+      "openStudio": "打开形象工坊…"
     }
   },
   "updates": {
@@ -1228,5 +1236,182 @@
     "approvalBody": "等待审批的操作：%{tool}",
     "questionTitle": "zycode 有问题要问你",
     "questionBody": "智能体正在等待你的回答。"
+  },
+  "avatar": {
+    "headerA11y": "%{name} 搭档形象（%{mood}）",
+    "emptyGreeting": "你好，我是 %{name}，准备好一起写代码了。",
+    "emptyCustomize": "定制形象",
+    "mood": {
+      "idle": "待命中",
+      "thinking": "思考中",
+      "working": "执行中",
+      "waitingApproval": "等你确认",
+      "done": "已完成",
+      "error": "遇到问题"
+    },
+    "activity": {
+      "offline": "连接守护进程后即可开始编程会话。",
+      "idle": "随时待命，等你下达下一个任务。",
+      "thinking": "正在梳理思路与方案…",
+      "responding": "正在整理回复内容…",
+      "tool": "正在运行 %{tool}…",
+      "swarm": "蜂群协作中（已完成 %{done}/%{total} 项）",
+      "approval": "有 %{count} 项审批等待你的决定",
+      "question": "有 %{count} 个问题等待你的回复",
+      "done": "上一轮任务已顺利完成。",
+      "error": "上一轮执行遇到了错误。"
+    },
+    "popover": {
+      "reviewPending": "前往处理待确认事项",
+      "inspectSwarm": "查看运行中的蜂群",
+      "quickSwitch": "快速切换形象",
+      "openStudio": "打开形象工坊…",
+      "dressUp": "换装"
+    },
+    "presets": {
+      "sectionTitle": "内置搭档形象",
+      "pipi": {
+        "name": "Pipi",
+        "tagline": "温暖纸墨风工作室搭档（6 种状态表情）"
+      },
+      "mochi": {
+        "name": "Mochi",
+        "tagline": "沉静绿芽系小团子"
+      },
+      "kuro": {
+        "name": "Kuro",
+        "tagline": "戴琥珀圆框眼镜的工作室黑猫"
+      }
+    },
+    "styles": {
+      "plush3d": "3D 绒毛",
+      "studioAnime": "工作室二次元",
+      "pixelCraft": "像素手作",
+      "watercolor": "水彩插画",
+      "minimalFlat": "极简扁平",
+      "photoreal": "写实质感"
+    },
+    "inspirations": {
+      "shiba": {
+        "label": "程序员柴犬",
+        "prompt": "一只穿着宽松陶土色连帽卫衣、戴圆框眼镜的友善柴犬工程师"
+      },
+      "cat": {
+        "label": "耳机奶牛猫",
+        "prompt": "一只戴着暖色调头戴式耳机、穿针织开衫的惬意奶牛猫"
+      },
+      "bot": {
+        "label": "陶瓷桌面机器人",
+        "prompt": "一台由温润陶瓷与拉丝黄铜制成的友善迷你桌面小机器人"
+      },
+      "owl": {
+        "label": "夜猫子猫头鹰",
+        "prompt": "一只戴着小圆眼镜、端着冒热气茶杯的博学谷仓猫头鹰"
+      }
+    },
+    "studio": {
+      "title": "形象工坊",
+      "subtitle": "选择内置搭档、用你自己的图像 API Key 生成专属形象，或导入本地图片/动图/短视频。",
+      "nameLabel": "昵称",
+      "namePlaceholder": "Pipi",
+      "saveName": "保存",
+      "shownInChat": "在对话中显示",
+      "hiddenInChat": "已在对话中隐藏",
+      "savedNotice": "形象设置已保存。",
+      "saveFailed": "无法保存形象设置。"
+    },
+    "tabs": {
+      "presets": "内置形象与人设",
+      "generate": "AI 抽卡与换装",
+      "import": "本地素材导入"
+    },
+    "custom": {
+      "sectionTitle": "已保存的自定义形象",
+      "count": "共 %{count} 个",
+      "empty": "还没有自定义形象。你可以用自己的图像 API Key 生成，或直接导入本地图片、GIF、短视频。",
+      "meta": "%{source} · %{moods}/6 种状态",
+      "sourceGenerated": "AI 工坊",
+      "sourceImported": "本地导入",
+      "useBtn": "启用",
+      "activeBadge": "当前使用",
+      "deleteA11y": "删除形象 %{name}",
+      "deleteFailed": "删除自定义形象失败。"
+    },
+    "persona": {
+      "title": "助手人设（可选）",
+      "description": "可选地设定回复语气或身份特征；留空时完全保持默认系统提示词不变。",
+      "placeholder": "示例：像经验丰富的结对编程搭档一样，回答温和、简洁、直接给重点。",
+      "hint": "仅保存于 agent.toml 的 [avatar] 段，绝不保存任何密钥。",
+      "saveBtn": "保存人设",
+      "savedNotice": "助手人设已保存。"
+    },
+    "generate": {
+      "modeNew": "生成新角色",
+      "modeDressUp": "给当前形象换装 / 改造型",
+      "inspirationsLabel": "灵感快捷词",
+      "descriptionLabel": "描述你想要的搭档形象",
+      "descriptionPlaceholder": "描述外观、穿搭、气质与色调…",
+      "dressUpLabel": "描述新的服装或造型改动",
+      "dressUpPlaceholder": "示例：给当前角色换上赛博护目镜和防雨冲锋衣…",
+      "styleLabel": "画面风格",
+      "refImageLabel": "参考图路径",
+      "refImagePlaceholder": "可选参考图本地路径（PNG / JPG / WebP）",
+      "pickRefBtn": "选择参考图…",
+      "drawFourBtn": "一次生成 4 张候选",
+      "generatingBtn": "正在生成 4 张候选…",
+      "pickOneTitle": "挑选最满意的一张",
+      "adoptBtn": "采用此形象",
+      "promptRequired": "请先输入形象或换装描述。",
+      "failed": "生成图像失败。",
+      "readyNotice": "已生成 %{count} 张候选，点击“采用此形象”即可生效。",
+      "partialNotice": "已生成 %{count} 张候选（另有 %{warnings} 张未能生成）。",
+      "adoptedNotice": "已采用 %{name}！现在可以一键补齐其余 5 种状态表情。",
+      "adoptFailed": "采用候选形象失败。",
+      "needProviderHint": "已为你填好描述——请先在下方配置图像模型 API Key 后再生成。"
+    },
+    "provider": {
+      "auto": "自动推断",
+      "openai": "OpenAI",
+      "gemini": "Gemini",
+      "dashscope": "百炼 DashScope (Qwen-Image)",
+      "openaiCompatible": "OpenAI 兼容接口",
+      "readySummary": "图像模型：%{provider} · %{model}",
+      "missingSummary": "缺少密钥：请在设置中配置 %{env}",
+      "openApiKeys": "去配置密钥…",
+      "configureBtn": "模型配置",
+      "modelLabel": "图像模型名",
+      "keyEnvLabel": "API Key 环境变量名",
+      "baseUrlLabel": "接口 Base URL（可选）",
+      "secretSafeHint": "agent.toml 仅保存环境变量名，真实密钥始终保存在系统钥匙串或 local.env 中。",
+      "saveBtn": "保存图像配置",
+      "savedNotice": "图像服务配置已保存。"
+    },
+    "poses": {
+      "bannerTitle": "为 %{name} 生成其余 5 种配套状态表情",
+      "bannerDesc": "以当前形象为参考图，保持角色一致地生成思考、执行、等待确认、完成与出错表情。",
+      "generateFiveBtn": "补齐 5 种状态表情",
+      "generateBtn": "生成 5 种状态",
+      "generating": "正在生成配套状态…",
+      "doneNotice": "已成功生成 %{generated} 种状态表情。",
+      "partialNotice": "已生成 %{generated} 种状态（%{failed} 种失败，未生成状态将自动回退到待命形象）。",
+      "failed": "生成配套状态表情失败。"
+    },
+    "import": {
+      "title": "导入本地图片、GIF 或循环短视频",
+      "description": "支持上传你自己的立绘、动图或静音循环 MP4/WebM 短视频，素材仅保存在本地 zycode 目录。",
+      "asNewFace": "创建为新形象",
+      "asMoodSlot": "替换当前自定义形象的单个状态",
+      "moodSlotLabel": "目标状态槽位",
+      "faceNameLabel": "形象名称（可选）",
+      "faceNamePlaceholder": "我的专属搭档",
+      "filePathLabel": "本地文件路径",
+      "filePathPlaceholder": "/path/to/avatar.png、.gif 或 .mp4",
+      "browseBtn": "选择文件…",
+      "formatsHint": "PNG / JPG / WebP / GIF <= 10 MiB · MP4 / WebM / MOV <= 30 MiB",
+      "importBtn": "导入素材",
+      "pathRequired": "请先选择或输入本地文件路径。",
+      "successNotice": "已导入形象 %{name}。",
+      "failed": "导入本地素材失败。"
+    }
   }
 }

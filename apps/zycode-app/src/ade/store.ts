@@ -13,7 +13,26 @@ import {
   WebView,
 } from "nsh";
 import { AlertDialog } from "nsh/base";
-import { ZycodeEnv, ZycodeNativeClient } from "zycode-nshm";
+import { ZycodeEnv, type ZycodeEnvModule, ZycodeNativeClient } from "zycode-nshm";
+import {
+  type AdoptCandidateRequest,
+  type AvatarConfig,
+  type AvatarFaceManifest,
+  type AvatarMood,
+  type AvatarResolvedMedia,
+  type AvatarStateSnapshot,
+  type AvatarStudioLaunchOptions,
+  type AvatarStudioTab,
+  BUILTIN_AVATAR_PRESETS,
+  type CandidateBatchResult,
+  DEFAULT_AVATAR_CONFIG,
+  type GenerateCandidatesRequest,
+  type GenerateMoodPosesRequest,
+  type MoodPoseGenerationResult,
+  parseChatAvatarIntent,
+  presetIdFromActiveId,
+  type ResolvedImageProvider,
+} from "./avatarModel";
 import {
   buildContextCard,
   type ContextCardView,
@@ -159,14 +178,65 @@ export interface ContextCardState {
   notice?: string;
 }
 
+export type AvatarEnvBridge = Pick<
+  ZycodeEnvModule,
+  | "avatarState"
+  | "saveAvatarConfig"
+  | "avatarMediaForMood"
+  | "deleteAvatarFace"
+  | "importAvatarMedia"
+  | "pickAvatarMedia"
+  | "generateAvatarCandidates"
+  | "adoptAvatarCandidate"
+  | "generateAvatarMoodPoses"
+>;
+
 export interface AdeStoreDeps {
   native?: Partial<ZycodeNativeClient>;
+  avatarEnv?: Partial<AvatarEnvBridge>;
+  homeOverride?: string;
 }
 
 export function createAdeStore(deps?: AdeStoreDeps) {
   const native = (
     deps?.native ? { onEvent: () => {}, ...deps.native } : new ZycodeNativeClient()
   ) as ZycodeNativeClient;
+  const avatarEnv: AvatarEnvBridge = {
+    avatarState: (home) =>
+      deps?.avatarEnv?.avatarState ? deps.avatarEnv.avatarState(home) : ZycodeEnv.avatarState(home),
+    saveAvatarConfig: (json, home) =>
+      deps?.avatarEnv?.saveAvatarConfig
+        ? deps.avatarEnv.saveAvatarConfig(json, home)
+        : ZycodeEnv.saveAvatarConfig(json, home),
+    avatarMediaForMood: (faceId, mood, home) =>
+      deps?.avatarEnv?.avatarMediaForMood
+        ? deps.avatarEnv.avatarMediaForMood(faceId, mood, home)
+        : ZycodeEnv.avatarMediaForMood(faceId, mood, home),
+    deleteAvatarFace: (faceId, home) =>
+      deps?.avatarEnv?.deleteAvatarFace
+        ? deps.avatarEnv.deleteAvatarFace(faceId, home)
+        : ZycodeEnv.deleteAvatarFace(faceId, home),
+    importAvatarMedia: (path, targetFaceId, mood, displayName, activate, home) =>
+      deps?.avatarEnv?.importAvatarMedia
+        ? deps.avatarEnv.importAvatarMedia(path, targetFaceId, mood, displayName, activate, home)
+        : ZycodeEnv.importAvatarMedia(path, targetFaceId, mood, displayName, activate, home),
+    pickAvatarMedia: () =>
+      deps?.avatarEnv?.pickAvatarMedia
+        ? deps.avatarEnv.pickAvatarMedia()
+        : ZycodeEnv.pickAvatarMedia(),
+    generateAvatarCandidates: (reqJson, home) =>
+      deps?.avatarEnv?.generateAvatarCandidates
+        ? deps.avatarEnv.generateAvatarCandidates(reqJson, home)
+        : ZycodeEnv.generateAvatarCandidates(reqJson, home),
+    adoptAvatarCandidate: (reqJson, home) =>
+      deps?.avatarEnv?.adoptAvatarCandidate
+        ? deps.avatarEnv.adoptAvatarCandidate(reqJson, home)
+        : ZycodeEnv.adoptAvatarCandidate(reqJson, home),
+    generateAvatarMoodPoses: (reqJson, home) =>
+      deps?.avatarEnv?.generateAvatarMoodPoses
+        ? deps.avatarEnv.generateAvatarMoodPoses(reqJson, home)
+        : ZycodeEnv.generateAvatarMoodPoses(reqJson, home),
+  };
   const mcpApps = createMcpApps({
     open: async (r) => {
       const raw = await native.openMcpApp(r.sessionId, r.toolCallId, r.theme, r.locale, r.browser);
@@ -203,10 +273,22 @@ export function createAdeStore(deps?: AdeStoreDeps) {
   const daemonEngine = signal("");
   const daemonStatus = signal<DaemonStatusResponse | null>(null);
 
-  const homeOverride = signal("");
+  const homeOverride = signal(deps?.homeOverride ?? "");
   const mockMode = signal(false);
   const homeInfo = signal<HomeSummary | null>(null);
   const configSummary = signal<ConfigSummary | null>(null);
+
+  const avatarConfig = signal<AvatarConfig>({ ...DEFAULT_AVATAR_CONFIG });
+  const avatarFaces = signal<AvatarFaceManifest[]>([]);
+  const avatarProvider = signal<ResolvedImageProvider | null>(null);
+  const avatarMediaVersion = signal(0);
+  const avatarStudioOpen = signal(false);
+  const avatarStudioTab = signal<AvatarStudioTab>("presets");
+  const avatarStudioPrompt = signal("");
+  const avatarStudioEditMode = signal(false);
+  const avatarStudioAutoGenerate = signal(false);
+  const avatarStudioRequestSeq = signal(0);
+  const avatarMediaCache = new Map<string, AvatarResolvedMedia | null>();
 
   const fullConfig = signal<AgentConfigDocument | null>(null);
   const secretStatuses = signal<SecretStatusEntry[]>([]);
@@ -550,6 +632,226 @@ export function createAdeStore(deps?: AdeStoreDeps) {
     scheduleSnapshot(msg.session_id, hydrated, immediate);
   });
 
+  const applyAvatarStateSnapshot = (snap: AvatarStateSnapshot) => {
+    batch(() => {
+      avatarConfig.set({
+        ...DEFAULT_AVATAR_CONFIG,
+        ...snap.config,
+      });
+      avatarFaces.set(Array.isArray(snap.faces) ? snap.faces : []);
+      avatarProvider.set(snap.provider ?? null);
+    });
+  };
+
+  const bumpAvatarMediaVersion = () => {
+    avatarMediaCache.clear();
+    avatarMediaVersion.update((v) => v + 1);
+  };
+
+  const refreshAvatarState = (overridePath?: string): AvatarStateSnapshot | null => {
+    const chosen = overridePath !== undefined ? overridePath : homeOverride();
+    try {
+      const raw = avatarEnv.avatarState(chosen || null);
+      const parsed = JSON.parse(raw) as AvatarStateSnapshot;
+      applyAvatarStateSnapshot(parsed);
+      return parsed;
+    } catch (err) {
+      pushLog(`avatar state error: ${errorMessage(err)}`);
+      return null;
+    }
+  };
+
+  const saveAvatarConfig = (next: AvatarConfig): { ok: boolean; error?: string } => {
+    try {
+      const raw = avatarEnv.saveAvatarConfig(JSON.stringify(next), homeOverride() || null);
+      const parsed = JSON.parse(raw) as AvatarStateSnapshot;
+      applyAvatarStateSnapshot(parsed);
+      return { ok: true };
+    } catch (err) {
+      const msg = errorMessage(err);
+      pushLog(`save avatar config error: ${msg}`);
+      return { ok: false, error: msg };
+    }
+  };
+
+  const selectAvatarId = (activeId: string): { ok: boolean; error?: string } => {
+    const cur = avatarConfig();
+    const nextPreset = presetIdFromActiveId(activeId);
+    const curPreset = presetIdFromActiveId(cur.active_id);
+    const defaultPresetNames = new Set(BUILTIN_AVATAR_PRESETS.map((p) => p.defaultName));
+    let nextName = cur.name;
+    if (nextPreset) {
+      const presetMeta = BUILTIN_AVATAR_PRESETS.find((p) => p.id === nextPreset);
+      if (presetMeta && (!cur.name.trim() || defaultPresetNames.has(cur.name.trim()))) {
+        nextName = presetMeta.defaultName;
+      }
+    } else if (curPreset && defaultPresetNames.has(cur.name.trim())) {
+      const face = avatarFaces().find((f) => f.id === activeId);
+      if (face?.name.trim()) {
+        nextName = face.name.trim();
+      }
+    }
+    return saveAvatarConfig({
+      ...cur,
+      active_id: activeId,
+      name: nextName,
+    });
+  };
+
+  const deleteAvatarFace = (faceId: string): { ok: boolean; error?: string } => {
+    try {
+      const raw = avatarEnv.deleteAvatarFace(faceId, homeOverride() || null);
+      const parsed = JSON.parse(raw) as AvatarStateSnapshot;
+      bumpAvatarMediaVersion();
+      applyAvatarStateSnapshot(parsed);
+      return { ok: true };
+    } catch (err) {
+      const msg = errorMessage(err);
+      pushLog(`delete avatar face error: ${msg}`);
+      return { ok: false, error: msg };
+    }
+  };
+
+  const resolveAvatarMedia = (faceId: string, mood: AvatarMood): AvatarResolvedMedia | null => {
+    const cleanId = faceId.trim();
+    if (!cleanId || cleanId.startsWith("preset:")) return null;
+    const version = avatarMediaVersion();
+    const home = homeOverride() || "";
+    const cacheKey = `${version}:${home}:${cleanId}:${mood}`;
+    if (avatarMediaCache.has(cacheKey)) {
+      return avatarMediaCache.get(cacheKey) ?? null;
+    }
+    try {
+      const raw = avatarEnv.avatarMediaForMood(cleanId, mood, home || null);
+      const parsed = raw ? (JSON.parse(raw) as AvatarResolvedMedia) : null;
+      avatarMediaCache.set(cacheKey, parsed);
+      return parsed;
+    } catch (err) {
+      pushLog(`resolve avatar media error (${cleanId}/${mood}): ${errorMessage(err)}`);
+      avatarMediaCache.set(cacheKey, null);
+      return null;
+    }
+  };
+
+  const importAvatarMedia = (
+    path: string,
+    opts?: {
+      targetFaceId?: string | null;
+      mood?: AvatarMood | null;
+      displayName?: string | null;
+      activate?: boolean;
+    },
+  ): { ok: boolean; face?: AvatarFaceManifest; error?: string } => {
+    try {
+      const raw = avatarEnv.importAvatarMedia(
+        path,
+        opts?.targetFaceId ?? null,
+        opts?.mood ?? "idle",
+        opts?.displayName ?? null,
+        opts?.activate ?? true,
+        homeOverride() || null,
+      );
+      const parsed = JSON.parse(raw) as {
+        face: AvatarFaceManifest;
+        state: AvatarStateSnapshot;
+      };
+      bumpAvatarMediaVersion();
+      applyAvatarStateSnapshot(parsed.state);
+      return { ok: true, face: parsed.face };
+    } catch (err) {
+      const msg = errorMessage(err);
+      pushLog(`import avatar media error: ${msg}`);
+      return { ok: false, error: msg };
+    }
+  };
+
+  const pickAvatarMedia = async (): Promise<string | null> => {
+    try {
+      const picked = await avatarEnv.pickAvatarMedia();
+      return picked && picked.trim().length > 0 ? picked : null;
+    } catch (err) {
+      pushLog(`pick avatar media error: ${errorMessage(err)}`);
+      return null;
+    }
+  };
+
+  const generateAvatarCandidates = async (
+    req: GenerateCandidatesRequest,
+  ): Promise<{ ok: boolean; batch?: CandidateBatchResult; error?: string }> => {
+    try {
+      const raw = await avatarEnv.generateAvatarCandidates(
+        JSON.stringify(req),
+        homeOverride() || null,
+      );
+      const parsed = JSON.parse(raw) as CandidateBatchResult;
+      return { ok: true, batch: parsed };
+    } catch (err) {
+      const msg = errorMessage(err);
+      pushLog(`generate avatar candidates error: ${msg}`);
+      return { ok: false, error: msg };
+    }
+  };
+
+  const adoptAvatarCandidate = (
+    req: AdoptCandidateRequest,
+  ): { ok: boolean; face?: AvatarFaceManifest; error?: string } => {
+    try {
+      const raw = avatarEnv.adoptAvatarCandidate(JSON.stringify(req), homeOverride() || null);
+      const parsed = JSON.parse(raw) as {
+        face: AvatarFaceManifest;
+        state: AvatarStateSnapshot;
+      };
+      bumpAvatarMediaVersion();
+      applyAvatarStateSnapshot(parsed.state);
+      return { ok: true, face: parsed.face };
+    } catch (err) {
+      const msg = errorMessage(err);
+      pushLog(`adopt avatar candidate error: ${msg}`);
+      return { ok: false, error: msg };
+    }
+  };
+
+  const generateAvatarMoodPoses = async (
+    req: GenerateMoodPosesRequest,
+  ): Promise<{ ok: boolean; result?: MoodPoseGenerationResult; error?: string }> => {
+    try {
+      const raw = await avatarEnv.generateAvatarMoodPoses(
+        JSON.stringify(req),
+        homeOverride() || null,
+      );
+      const parsed = JSON.parse(raw) as {
+        result: MoodPoseGenerationResult;
+        state: AvatarStateSnapshot;
+      };
+      bumpAvatarMediaVersion();
+      applyAvatarStateSnapshot(parsed.state);
+      return { ok: true, result: parsed.result };
+    } catch (err) {
+      const msg = errorMessage(err);
+      pushLog(`generate avatar mood poses error: ${msg}`);
+      return { ok: false, error: msg };
+    }
+  };
+
+  const openAvatarStudio = (opts?: AvatarStudioLaunchOptions) => {
+    refreshAvatarState();
+    batch(() => {
+      avatarStudioTab.set(opts?.tab ?? "presets");
+      avatarStudioPrompt.set(opts?.prompt ?? "");
+      avatarStudioEditMode.set(Boolean(opts?.editMode));
+      avatarStudioAutoGenerate.set(Boolean(opts?.autoGenerate));
+      avatarStudioRequestSeq.update((n) => n + 1);
+      avatarStudioOpen.set(true);
+    });
+  };
+
+  const closeAvatarStudio = () => {
+    batch(() => {
+      avatarStudioOpen.set(false);
+      avatarStudioAutoGenerate.set(false);
+    });
+  };
+
   const refreshEnvInfo = (overridePath?: string) => {
     const chosen = overridePath !== undefined ? overridePath : homeOverride();
     try {
@@ -570,6 +872,7 @@ export function createAdeStore(deps?: AdeStoreDeps) {
     } catch (err) {
       pushLog(`config summary error: ${errorMessage(err)}`);
     }
+    refreshAvatarState(chosen);
   };
 
   const refreshFullConfig = async () => {
@@ -1606,7 +1909,20 @@ export function createAdeStore(deps?: AdeStoreDeps) {
 
   const sendPromptOrSteer = async (rawText: string, attachments: PromptAttachment[] = []) => {
     const trimmed = rawText.trim();
-    if ((!trimmed && attachments.length === 0) || !connected()) return;
+    if (!trimmed && attachments.length === 0) return;
+
+    const agentHasAvatar = (snapshots()[activeSessionId() ?? ""]?.session_meta.commands ?? []).some(
+      (c) => c.name.replace(/^\//, "") === "avatar",
+    );
+    if (attachments.length === 0 && !agentHasAvatar) {
+      const avatarIntent = parseChatAvatarIntent(trimmed);
+      if (avatarIntent) {
+        openAvatarStudio(avatarIntent);
+        return;
+      }
+    }
+
+    if (!connected()) return;
 
     if (trimmed.startsWith("/btw ") && attachments.length === 0) {
       await askBtw(trimmed.slice(5));
@@ -2477,6 +2793,28 @@ export function createAdeStore(deps?: AdeStoreDeps) {
     pythonAvailable,
     homeInfo,
     configSummary,
+    avatarConfig,
+    avatarFaces,
+    avatarProvider,
+    avatarMediaVersion,
+    avatarStudioOpen,
+    avatarStudioTab,
+    avatarStudioPrompt,
+    avatarStudioEditMode,
+    avatarStudioAutoGenerate,
+    avatarStudioRequestSeq,
+    refreshAvatarState,
+    saveAvatarConfig,
+    selectAvatarId,
+    deleteAvatarFace,
+    resolveAvatarMedia,
+    importAvatarMedia,
+    pickAvatarMedia,
+    generateAvatarCandidates,
+    adoptAvatarCandidate,
+    generateAvatarMoodPoses,
+    openAvatarStudio,
+    closeAvatarStudio,
     fullConfig,
     secretStatuses,
     mcpServers,

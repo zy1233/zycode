@@ -130,7 +130,8 @@
       "languageJa": "日本語",
       "languageKo": "한국어",
       "languageFr": "Français",
-      "languageEs": "Español"
+      "languageEs": "Español",
+      "avatarStudio": "Avatar Studio…"
     }
   },
   "tray": {
@@ -228,7 +229,8 @@
       "modeAuto": "Permission Mode: Auto",
       "modePlan": "Permission Mode: Plan",
       "wsCursor": "Open Active Workspace in Cursor",
-      "wsZed": "Open Active Workspace in Zed"
+      "wsZed": "Open Active Workspace in Zed",
+      "avatarStudio": "Open Avatar Studio…"
     },
     "navHint": "↑↓ Navigate · Enter Run · Esc Close"
   },
@@ -471,7 +473,8 @@
     "approvalToolBadge": "Permission Required",
     "pasteImageTooLarge": "Pasted image is too large: %{name}",
     "newlineHint": "Enter to send · Shift+Enter for newline",
-    "pasteUnsupportedImage": "Unsupported image format: %{name} (PNG, JPEG, GIF, or WebP only)."
+    "pasteUnsupportedImage": "Unsupported image format: %{name} (PNG, JPEG, GIF, or WebP only).",
+    "slashAvatarDesc": "Open Avatar Studio or customize your coding companion"
   },
   "context": {
     "title": "Context",
@@ -920,6 +923,11 @@
     "activity": {
       "toggle": "%{chevron} Recent Activity (%{count})",
       "ariaLabel": "Toggle recent daemon activity log"
+    },
+    "avatar": {
+      "title": "Agent Companion & Avatar",
+      "description": "Active companion: %{name}. Reacts to thinking, tools, Swarm, and approvals.",
+      "openStudio": "Open Avatar Studio…"
     }
   },
   "updates": {
@@ -1228,5 +1236,182 @@
     "approvalBody": "Action waiting for approval: %{tool}",
     "questionTitle": "zycode has a question for you",
     "questionBody": "The agent waits for your answer."
+  },
+  "avatar": {
+    "headerA11y": "%{name} companion avatar (%{mood})",
+    "emptyGreeting": "Hi, I'm %{name}. Ready to build together.",
+    "emptyCustomize": "Customize Avatar",
+    "mood": {
+      "idle": "Ready",
+      "thinking": "Thinking",
+      "working": "Working",
+      "waitingApproval": "Waiting on you",
+      "done": "All done",
+      "error": "Hit a snag"
+    },
+    "activity": {
+      "offline": "Connect to the daemon to start a coding session.",
+      "idle": "Standing by for your next task.",
+      "thinking": "Reasoning through your request…",
+      "responding": "Writing out the answer…",
+      "tool": "Running %{tool}…",
+      "swarm": "Swarm running (%{done}/%{total} tasks)",
+      "approval": "%{count} approval waiting for your decision",
+      "question": "%{count} question waiting for your reply",
+      "done": "Finished the last turn cleanly.",
+      "error": "The last turn ran into an error."
+    },
+    "popover": {
+      "reviewPending": "Review pending items",
+      "inspectSwarm": "Inspect running Swarm",
+      "quickSwitch": "Quick switch",
+      "openStudio": "Open Avatar Studio…",
+      "dressUp": "Dress Up"
+    },
+    "presets": {
+      "sectionTitle": "Built-in Companions",
+      "pipi": {
+        "name": "Pipi",
+        "tagline": "Warm studio buddy with 6 live moods"
+      },
+      "mochi": {
+        "name": "Mochi",
+        "tagline": "Calm botanical sprout spirit"
+      },
+      "kuro": {
+        "name": "Kuro",
+        "tagline": "Studio cat with amber glasses"
+      }
+    },
+    "styles": {
+      "plush3d": "3D Plush",
+      "studioAnime": "Studio Anime",
+      "pixelCraft": "Pixel Craft",
+      "watercolor": "Watercolor",
+      "minimalFlat": "Minimal Flat",
+      "photoreal": "Photoreal"
+    },
+    "inspirations": {
+      "shiba": {
+        "label": "Coder Shiba",
+        "prompt": "A friendly Shiba Inu developer wearing an oversized terracotta hoodie and round glasses"
+      },
+      "cat": {
+        "label": "Studio Cat",
+        "prompt": "A cozy tuxedo cat wearing warm studio headphones and a knit cardigan"
+      },
+      "bot": {
+        "label": "Paper-Craft Bot",
+        "prompt": "A cheerful miniature desk robot made of warm ceramic and brushed brass"
+      },
+      "owl": {
+        "label": "Night Owl",
+        "prompt": "A scholarly barn owl with tiny spectacles holding a steaming mug of tea"
+      }
+    },
+    "studio": {
+      "title": "Avatar Studio",
+      "subtitle": "Pick a built-in companion, generate a custom character with your own API key, or import local media.",
+      "nameLabel": "Name",
+      "namePlaceholder": "Pipi",
+      "saveName": "Save",
+      "shownInChat": "Shown in Chat",
+      "hiddenInChat": "Hidden in Chat",
+      "savedNotice": "Avatar settings saved.",
+      "saveFailed": "Could not save avatar settings."
+    },
+    "tabs": {
+      "presets": "Companions & Persona",
+      "generate": "AI Studio & Dress-Up",
+      "import": "Local Media"
+    },
+    "custom": {
+      "sectionTitle": "Your Saved Avatars",
+      "count": "%{count} saved",
+      "empty": "No custom avatars yet. Generate one with your image API key or import an image, GIF, or short video.",
+      "meta": "%{source} · %{moods}/6 moods",
+      "sourceGenerated": "AI Studio",
+      "sourceImported": "Imported",
+      "useBtn": "Use",
+      "activeBadge": "Active",
+      "deleteA11y": "Delete avatar %{name}",
+      "deleteFailed": "Could not delete custom avatar."
+    },
+    "persona": {
+      "title": "Assistant Persona (Optional)",
+      "description": "Optionally guide tone or display identity across sessions. Leave blank to keep the default system prompt unchanged.",
+      "placeholder": "Example: Speak warmly and concisely like a seasoned pair-programming partner.",
+      "hint": "Saved in agent.toml under [avatar]. Never sends secrets.",
+      "saveBtn": "Save Persona",
+      "savedNotice": "Assistant persona saved."
+    },
+    "generate": {
+      "modeNew": "New Character",
+      "modeDressUp": "Dress-Up / Edit Current",
+      "inspirationsLabel": "Quick inspirations",
+      "descriptionLabel": "Describe your companion",
+      "descriptionPlaceholder": "Describe appearance, outfit, vibe, and colors…",
+      "dressUpLabel": "Describe the new outfit or look",
+      "dressUpPlaceholder": "Example: Give the current character a cyberpunk visor and rain jacket…",
+      "styleLabel": "Visual style",
+      "refImageLabel": "Reference image path",
+      "refImagePlaceholder": "Optional reference photo path (PNG / JPG / WebP)",
+      "pickRefBtn": "Reference…",
+      "drawFourBtn": "Draw 4 Candidates",
+      "generatingBtn": "Generating 4 candidates…",
+      "pickOneTitle": "Pick your favorite candidate",
+      "adoptBtn": "Adopt",
+      "promptRequired": "Describe the character or outfit first.",
+      "failed": "Image generation failed.",
+      "readyNotice": "Generated %{count} candidates. Pick one to adopt.",
+      "partialNotice": "Generated %{count} candidates (%{warnings} slot(s) skipped).",
+      "adoptedNotice": "Adopted %{name}! You can now synthesize matching mood poses.",
+      "adoptFailed": "Could not adopt candidate.",
+      "needProviderHint": "Your prompt is ready — configure an image provider API key below to generate."
+    },
+    "provider": {
+      "auto": "Auto",
+      "openai": "OpenAI",
+      "gemini": "Gemini",
+      "dashscope": "DashScope (Qwen-Image)",
+      "openaiCompatible": "OpenAI-Compatible",
+      "readySummary": "Image provider: %{provider} · %{model}",
+      "missingSummary": "API key missing: set %{env} in Settings",
+      "openApiKeys": "API Keys…",
+      "configureBtn": "Provider",
+      "modelLabel": "Image model",
+      "keyEnvLabel": "API key env var",
+      "baseUrlLabel": "Base URL (optional)",
+      "secretSafeHint": "Only the env var name is saved in agent.toml; secrets stay in your OS Keychain / local.env.",
+      "saveBtn": "Save Provider",
+      "savedNotice": "Image provider settings saved."
+    },
+    "poses": {
+      "bannerTitle": "Complete %{name} with 5 matching mood poses",
+      "bannerDesc": "Reference-edit thinking, working, waiting, done, and error portraits from this base look.",
+      "generateFiveBtn": "Generate 5 Mood Poses",
+      "generateBtn": "5 Mood Poses",
+      "generating": "Synthesizing moods…",
+      "doneNotice": "Generated %{generated} mood poses.",
+      "partialNotice": "Generated %{generated} mood poses (%{failed} failed; idle will be used as fallback).",
+      "failed": "Could not generate mood poses."
+    },
+    "import": {
+      "title": "Import Local Image, GIF, or Short Video",
+      "description": "Use your own artwork, animated GIF, or silent looping MP4/WebM clip. Stored locally under your zycode home.",
+      "asNewFace": "Create new avatar",
+      "asMoodSlot": "Add mood slot to active avatar",
+      "moodSlotLabel": "Target mood slot",
+      "faceNameLabel": "Avatar name (optional)",
+      "faceNamePlaceholder": "My Studio Mascot",
+      "filePathLabel": "Local file path",
+      "filePathPlaceholder": "/path/to/avatar.png, .gif, or .mp4",
+      "browseBtn": "Choose File…",
+      "formatsHint": "PNG / JPG / WebP / GIF <= 10 MiB · MP4 / WebM / MOV <= 30 MiB",
+      "importBtn": "Import",
+      "pathRequired": "Choose or enter a local file path first.",
+      "successNotice": "Imported avatar %{name}.",
+      "failed": "Could not import local media."
+    }
   }
 }
