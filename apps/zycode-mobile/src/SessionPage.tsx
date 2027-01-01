@@ -5,6 +5,7 @@ import { t } from "nsh/i18n";
 import { ApprovalCard } from "./ApprovalCard";
 import { reason, type Watch } from "./backend";
 import { follow } from "./follow";
+import { MobileAvatar } from "./MobileAvatar";
 import { Action, Header, Problem } from "./parts";
 import { Timeline } from "./Timeline";
 import type { Status } from "./types";
@@ -29,7 +30,12 @@ export function SessionPage(props: { watch: Watch; title: string; back: () => vo
 
   return (
     <View class="flex-1">
-      <Header title={props.title} subtitle={stateOf(status(), took())} back={props.back}>
+      <Header
+        title={props.title}
+        subtitle={stateOf(status(), took())}
+        back={props.back}
+        leading={<MobileAvatar status={status()} />}
+      >
         {status().busy ? (
           <Action testID="stop" look="danger" label={t("session.stop")} onPress={() => void stop()} />
         ) : null}

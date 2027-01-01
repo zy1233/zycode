@@ -3,6 +3,7 @@
 import { describe, expect, open, test } from "nsh/test";
 import { summary } from "./src/frames";
 import type { HarnessParams } from "./src/Harness";
+import { deriveMobileMood } from "./src/MobileAvatar";
 import type { Approval, Listed, Row } from "./src/types";
 
 const LINK = "zycode://pair?v=1&computer=desk";
@@ -381,3 +382,30 @@ describe("the test of a long answer", () => {
     expect(summary([5])).toEqual({ rate: 0, slow: 0, worst: 0 });
   });
 });
+
+describe("companion avatar", () => {
+  test("derives mobile mood from approvals, errors, link state, and busy flag", () => {
+    const base = {
+      link: { state: "online" as const },
+      cwd: "",
+      busy: false,
+      model: null,
+      permission_mode: "ask",
+      error: null,
+      approvals: [] as Approval[],
+    };
+    expect(deriveMobileMood(base)).toBe("idle");
+    expect(deriveMobileMood({ ...base, busy: true })).toBe("working");
+    expect(deriveMobileMood({ ...base, link: { state: "connecting" } })).toBe("thinking");
+    expect(deriveMobileMood({ ...base, error: "boom" })).toBe("error");
+    expect(deriveMobileMood({ ...base, busy: true, approvals: [ASKED] })).toBe(
+      "waiting_approval",
+    );
+  });
+
+  test("renders stateful companion avatar in SessionPage header", async () => {
+    const { app } = await session({ status: { busy: true } });
+    await app.waitFor("id:session-avatar");
+  });
+});
+

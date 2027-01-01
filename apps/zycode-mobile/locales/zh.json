@@ -66,5 +66,15 @@
     "running": "正在测试…",
     "again": "再运行一次",
     "run": "%{run}：每秒 %{rate} 帧，%{slow}% 迟到，最长 %{worst} 毫秒，内存 %{memory} MB"
+  },
+  "avatar": {
+    "a11y": "搭档形象（%{mood}）",
+    "mood": {
+      "idle": "待命中",
+      "thinking": "连接中",
+      "working": "工作中",
+      "waitingApproval": "等你确认",
+      "error": "遇到问题"
+    }
   }
 }

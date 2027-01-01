@@ -18,7 +18,7 @@ rqrr = { version = "0.11", default-features = false }
 serde = "1"
 serde_json = "1"
 tokio = { version = "1", features = ["rt-multi-thread"] }
-zycode-client = { path = "../../../../crates/zycode-client" }
+zycode-client = { path = "../../../../crates/zycode-client", default-features = false }
 
 [target.'cfg(target_os = "android")'.dependencies]
 ndk-context = "0.1"

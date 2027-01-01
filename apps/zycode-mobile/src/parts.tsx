@@ -7,6 +7,7 @@ export function Header(props: {
   title: string;
   subtitle?: string;
   back?: () => void;
+  leading?: JSX.Element;
   children?: JSX.Element;
 }) {
   return (
@@ -21,6 +22,7 @@ export function Header(props: {
           <Text class="text-2xl text-foreground">‹</Text>
         </Button>
       ) : null}
+      {props.leading ?? null}
       <View class="flex-1 min-w-0 px-1">
         <Text class="line-clamp-1 text-lg font-semibold text-foreground">{props.title}</Text>
         {props.subtitle ? (
