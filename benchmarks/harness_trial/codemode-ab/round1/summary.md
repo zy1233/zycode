@@ -56,10 +56,10 @@ A check of the chain with one attempt for each task. It does not compare the pro
 
 | Program | Counted | Passed | Requests | Input | Cached | Output | Requests without a token count | Own input count | Cost, $ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| off | 8 | 8 | 74 | 482,030 | 89% | 38,664 | 0 | 482,030 | 0.0183 |
-| on | 8 | 8 | 71 | 478,738 | 89% | 37,163 | 0 | 478,738 | 0.0174 |
+| off | 9 | 9 | 90 | 681,204 | 89% | 43,311 | 0 | 681,204 | 0.0214 |
+| on | 9 | 9 | 87 | 657,169 | 90% | 42,826 | 0 | 657,169 | 0.0207 |
 
-Spent in all: $0.0364 of $0.85, with the checks and the runs that do not count.
+Spent in all: $0.0429 of $0.85, with the checks and the runs that do not count.
 
 | Task | Program | Counted | Pass | Requests | Failed | Input | Output | Cost, $ | Time, s | Note |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -79,3 +79,5 @@ Spent in all: $0.0364 of $0.85, with the checks and the runs that do not count.
 | pypi-server | on | yes | True | 16 | 0 | 122,278 | 5,956 | 0.0030 | 47.7 |  |
 | nginx-request-logging | off | yes | True | 10 | 0 | 85,214 | 9,996 | 0.0044 | 36.1 |  |
 | nginx-request-logging | on | yes | True | 9 | 0 | 73,751 | 10,947 | 0.0045 | 37.3 |  |
+| fix-code-vulnerability | off | yes | True | 16 | 0 | 199,174 | 4,647 | 0.0032 | 24.0 |  |
+| fix-code-vulnerability | on | yes | True | 16 | 0 | 178,431 | 5,663 | 0.0033 | 27.0 |  |
