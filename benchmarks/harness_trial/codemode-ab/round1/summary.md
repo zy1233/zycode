@@ -56,10 +56,10 @@ A check of the chain with one attempt for each task. It does not compare the pro
 
 | Program | Counted | Passed | Requests | Input | Cached | Output | Requests without a token count | Own input count | Cost, $ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| off | 13 | 13 | 164 | 1,767,743 | 92% | 125,211 | 0 | 1,767,743 | 0.0570 |
-| on | 13 | 13 | 129 | 1,007,478 | 89% | 104,135 | 0 | 1,007,478 | 0.0459 |
+| off | 14 | 14 | 207 | 3,451,611 | 94% | 166,364 | 0 | 3,451,611 | 0.0799 |
+| on | 14 | 14 | 172 | 2,129,979 | 93% | 128,339 | 0 | 2,129,979 | 0.0597 |
 
-Spent in all: $0.1035 of $0.85, with the checks and the runs that do not count.
+Spent in all: $0.1403 of $0.85, with the checks and the runs that do not count.
 
 | Task | Program | Counted | Pass | Requests | Failed | Input | Output | Cost, $ | Time, s | Note |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -89,6 +89,8 @@ Spent in all: $0.1035 of $0.85, with the checks and the runs that do not count.
 | chess-best-move | on | yes | True | 12 | 0 | 79,582 | 19,899 | 0.0077 | 97.2 | look at: engine 1 |
 | sparql-university | off | yes | True | 29 | 0 | 668,398 | 30,669 | 0.0143 | 163.2 | look at: web 3 |
 | sparql-university | on | yes | True | 10 | 0 | 83,997 | 18,674 | 0.0073 | 77.3 |  |
+| sqlite-with-gcov | off | yes | True | 43 | 0 | 1,683,868 | 41,153 | 0.0230 | 214.0 |  |
+| sqlite-with-gcov | on | yes | True | 43 | 0 | 1,122,501 | 24,204 | 0.0138 | 155.9 |  |
 
 To look at, before a pass counts (a mark is no verdict):
 
