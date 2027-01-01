@@ -21,6 +21,10 @@ counts from 1, and ``*`` stands for every round, or for every program. ``--leave
 task for every program. Use them again with other rules to see whether a decision changes the
 result.
 
+``--programs new old`` compares other programs, such as the builds of ``harness_trial.py --build``.
+The first one stands before the "/" in the pairs. ``requests`` in the JSON file is the ratio of
+the model requests, with its interval.
+
 An interval that contains 1 (ratio) or 0 (difference) shows no difference between the programs.
 """
 
@@ -31,19 +35,22 @@ import json
 import random
 import sys
 from collections.abc import Callable, Iterable
+from itertools import combinations
 from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from model_count_proxy import account_refused
 
-PROGRAMS = ("zycode", "pi", "mcode")
-PAIRS = (("zycode", "mcode"), ("zycode", "pi"), ("pi", "mcode"))
+PROGRAMS: tuple[str, ...] = ("zycode", "pi", "mcode")
+PAIRS: tuple[tuple[str, str], ...] = (("zycode", "mcode"), ("zycode", "pi"), ("pi", "mcode"))
 SUMS = ("cost", "requests", "input", "cached", "output", "agent_seconds")
 SAMPLES = 10_000
 SEED = 20261227
 # The limit of the plan for "not worse": 5 percentage points.
 MARGIN = -0.05
+# The numbers of one program in a row of ``compare``; those of the other one follow.
+SIDE = 5
 
 Run = dict[str, Any]
 Table = dict[str, dict[str, list[Run]]]  # task -> program -> the runs of all rounds
@@ -153,19 +160,23 @@ def compare(table: Table, a: str, b: str, samples: int = SAMPLES) -> dict[str, A
                 passes(runs[program]),
                 len(runs[program]),
                 sum(weighted(run) for run in runs[program]),
+                sum(run["requests"] for run in runs[program]),
             )
         )
         for runs in table.values()
     ]
 
     def cost(s: list[float]) -> float:
-        return s[0] / s[4]
+        return s[0] / s[SIDE]
+
+    def requests(s: list[float]) -> float:
+        return s[4] / s[SIDE + 4]
 
     def for_each_pass(s: list[float], what: int) -> float:
         # Without a pass there is no finite price: worst for the one that never passes.
         if not s[1]:
             return float("inf")
-        return (s[what] / s[1]) / (s[4 + what] / s[5]) if s[5] else 0.0
+        return (s[what] / s[1]) / (s[SIDE + what] / s[SIDE + 1]) if s[SIDE + 1] else 0.0
 
     def cost_per_pass(s: list[float]) -> float:
         return for_each_pass(s, 0)
@@ -174,10 +185,11 @@ def compare(table: Table, a: str, b: str, samples: int = SAMPLES) -> dict[str, A
         return for_each_pass(s, 3)
 
     def gap(s: list[float]) -> float:
-        return s[1] / s[2] - s[5] / s[6]
+        return s[1] / s[2] - s[SIDE + 1] / s[SIDE + 2]
 
     measures: dict[str, Callable[[list[float]], float]] = {
         "cost": cost,
+        "requests": requests,
         "cost_per_pass": cost_per_pass,
         "weighted_per_pass": weighted_per_pass,
         "pass_rate_gap": gap,
@@ -261,7 +273,7 @@ def influence(table: Table, a: str, b: str) -> list[tuple[str, float]]:
 
 
 def all_passed(table: Table) -> dict[str, Any]:
-    """The cost of the runs where the three programs passed the same task in the same round."""
+    """The cost of the runs where all programs passed the same task in the same round."""
     cost = dict.fromkeys(PROGRAMS, 0.0)
     count = 0
     for runs in table.values():
@@ -326,7 +338,12 @@ def text(found: dict[str, Any]) -> str:
             f"| {p['timeouts']} |"
         )
     rounds = list(next(iter(by_program.values()))["by_round"])
-    lines += ["", "| Round | " + " | ".join(by_program) + " |", "| --- |" + " ---: |" * 3]
+    line = "| --- |" + " ---: |" * len(by_program)
+    lines += [
+        "",
+        "| Round | " + " | ".join(by_program) + " |",
+        line,
+    ]
     for number in rounds:
         cells = [p["by_round"][number] for p in by_program.values()]
         lines.append(
@@ -353,13 +370,21 @@ def text(found: dict[str, Any]) -> str:
         ]
         lines.append(f"| {name} | " + " | ".join(cells) + " |")
     lines += [""]
+    for name, pair in found["pairs"].items():
+        low, high = pair["requests"]["interval"]
+        ratio = pair["requests"]["value"]
+        lines.append(f"- Requests {name}: {ratio:.2f} (95%: {low:.2f} to {high:.2f}).")
     for name, pair in found["pairs"].items() if len(found["tasks"]) > 1 else ():
         told = ", ".join(f"{ratio:.2f} without {task}" for task, ratio in pair["influence"])
         lines.append(f"- Cost {name}: {told}.")
     same = found["all_passed"]
     costs = ", ".join(f"{name} ${cost:.4f}" for name, cost in same["cost"].items())
-    lines += [f"- All three passed the same task in {same['runs_each']} cases: {costs}."]
-    lines += ["", "| Task | " + " | ".join(by_program) + " |", "| --- |" + " ---: |" * 3]
+    lines += [f"- All passed the same task in {same['runs_each']} cases: {costs}."]
+    lines += [
+        "",
+        "| Task | " + " | ".join(by_program) + " |",
+        line,
+    ]
     for task, cells_of in found["tasks"].items():
         lines.append(
             f"| {task} | "
@@ -373,12 +398,17 @@ def text(found: dict[str, Any]) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
+    global PROGRAMS, PAIRS
     parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n")[0])
     parser.add_argument("rounds", nargs="+", type=Path, help="the --out folders, first round first")
     parser.add_argument("--leave-out", action="append", default=[], metavar="TASK")
     parser.add_argument("--no-pass", action="append", default=[], metavar="ROUND:TASK:PROGRAM")
+    parser.add_argument("--programs", nargs="+", metavar="NAME", help="in place of the three")
     parser.add_argument("--json", type=Path, help="write the numbers to this file as well")
     args = parser.parse_args(argv)
+    if args.programs:
+        PROGRAMS = tuple(args.programs)
+        PAIRS = tuple(combinations(PROGRAMS, 2))
     try:
         found = summed_up(args.rounds, args.leave_out, args.no_pass)
     except (Problem, OSError) as error:

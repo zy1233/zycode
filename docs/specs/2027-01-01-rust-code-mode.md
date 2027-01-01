@@ -5,8 +5,8 @@ Status: decided 2027-01-01 (the user: write it now, without a test of the benefi
 | PR | Content | State |
 |---|---|---|
 | 1 | The crate `crates/zycode-codemode`: the worker process, the script API, the limits. | #314 |
-| 2 | The tool `codemode` in `pi-rust` and in `zypi`: permissions, Auto, Plan mode, `[codemode]`, `/codemode`. Off by default. | this PR |
-| 3 | What the clients show while a script runs, and the user documentation. | not written |
+| 2 | The tool `codemode` in `pi-rust` and in `zypi`: permissions, Auto, Plan mode, `[codemode]`, `/codemode`. | #315 |
+| 3 | What the clients show while a script runs, and the user documentation. On by default. | #316 |
 
 The Python engine has code mode since 2026-11-24 ([`2026-11-24-code-mode-design.md`](2026-11-24-code-mode-design.md)). This is the same idea with another script language: JavaScript (D4 of the [roadmap](2026-11-25-zycode-refactor-and-roadmap.md), the user, 2026-12-09). A project that has Python scripts keeps `engine = "python"`.
 
@@ -86,7 +86,7 @@ After an error the model gets the line, the calls that ran (what they did stays 
 
 Code: `crates/zycode-acp/src/codemode.rs`.
 
-**On and off.** `[codemode]` of the home `agent.toml` is the table of `pi-python`, never read from a project (Invariant 9). Two defaults differ: `enabled = false` and `require_approval = false`. `/codemode on | only | off | status` changes one session, and the session file keeps the choice (`pi.codemode_mode`, as in `pi-python`). `only` takes the tools that a script can call out of the model's list, and puts their signatures into the description of `codemode`.
+**On and off.** `[codemode]` of the home `agent.toml` is the table of `pi-python`, never read from a project (Invariant 9). One default differs: `require_approval = false`. It is on by default (the user, 2027-01-01; before that, off). The default adds about 1,600 characters to each request: the tool (1,250) and one guideline of the system prompt. The default is the same for every session, also with nobody to answer: each call of a script gets the check of a direct call, so a script can do nothing that the model cannot do without it. `/codemode on | only | off | status` changes one session, and the session file keeps the choice (`pi.codemode_mode`, as in `pi-python`). `only` takes the tools that a script can call out of the model's list, and puts their signatures into the description of `codemode`.
 
 **What a script can call.** The seven coding tools, `web_search`, `fetch_url`, `search_sessions`, `read_session`, and the MCP tools without a page (MCP Apps show the page to the user, who does not see the calls of a script). Not the tools that ask the user, change the mode of the session or start other agents, and not `codemode`. A sub-agent and a swarm worker do not have `codemode`.
 
@@ -98,12 +98,14 @@ Code: `crates/zycode-acp/src/codemode.rs`.
 - Auto: each call waits for the one before it (`exclusive`), so it is judged on the files as they are then (Invariant 9 d). The guard against a parallel batch ignores the `codemode` call that the script belongs to, and nothing else. The record of a decision has the id of that call (`codemode`).
 - Plan mode: an edit is refused, as for a direct call.
 
-**What is kept.** The client and the session file have one tool call, `codemode`, and no events for the calls inside (Invariant 1). The `details` of the result have the tool and the end of each call, not its arguments.
+**What is kept.** The client and the session file have one tool call, `codemode`, and no events for the calls inside (Invariant 1). The `details` of the result have the tool and the end of each call, and the two blocks below. They do not have the arguments or the results.
+
+**What the client shows.** X15 blocks on the one tool call, so each client has a drawing for them. The kind of the call is `other`, not `execute` as in `pi-python`: a client draws `execute` as a shell command, with no place for blocks. The collapsed line of `zypi` shows the title of the checklist (`3 of 12 calls`). A `checklist` has the calls with the titles of direct calls. It comes while the script runs, at most every 150 ms, and shows 30 calls: those around the first one that has not ended. A `bash` command that ended with an error code is `done`, because the call itself worked. At the end a `files` block has the files that `edit` and `write` changed. It does not have those that a `bash` command changed. A script that fails sends the same blocks, but a reopened session does not show them, because an error has no `details`.
 
 ## 7. Tests
 
 `crates/zycode-codemode/tests/scripts.rs` runs scripts in a real worker, with tools of the test. CI runs them on Linux and Windows, and on macOS after a merge.
 
-`crates/zycode-acp/tests/codemode.rs` runs the real `pi-rust` with a fake model: each permission mode, the order in Auto, Plan mode, the modes of the tool and the time of a question. `crates/zycode-tools/tests/script_tools.rs` has the results.
+`crates/zycode-acp/tests/codemode.rs` runs the real `pi-rust` with a fake model: each permission mode, the order in Auto, Plan mode, the modes of the tool, the time of a question, and the blocks. `crates/zycode-tools/tests/script_tools.rs` has the results.
 
 Not tested: a real model, and a break-out of QuickJS.

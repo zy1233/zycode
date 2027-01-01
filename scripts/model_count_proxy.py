@@ -49,6 +49,9 @@ from pathlib import Path
 from typing import Any
 
 SIDE_CALL_TOKENS = 1024
+# The most that one picture is taken to cost. Seen on 2026-12-29: under 8,300 tokens for two
+# pictures of 1.8 and 1.3 million characters together.
+PICTURE_TOKENS = 10_000
 # What a program may say about the effort and the output limit; the proxy sets its own.
 REPLACED = (
     "reasoning",
@@ -98,6 +101,43 @@ def prepared(body: dict[str, Any], settings: Settings) -> dict[str, Any]:
         "reasoning": {"effort": settings.effort},
         **settings.more,
     }
+
+
+def replayed(body: dict[str, Any]) -> dict[str, int]:
+    """How much earlier thinking a request carries: the messages that hold some, and its length.
+
+    ``details`` and ``encrypted`` are for ``reasoning_details``: the messages with entries, and the
+    length of the encrypted ones. A model that shows only a summary has its thinking there.
+    """
+    said = [
+        m
+        for m in body.get("messages") or []
+        if isinstance(m, dict) and m.get("role") == "assistant"
+    ]
+    texts = [str(m.get("reasoning_content") or m.get("reasoning") or "") for m in said]
+    details = [m.get("reasoning_details") or [] for m in said]
+    entries = [e for one in details for e in one if isinstance(e, dict)]
+    return {
+        "replayed_messages": sum(bool(t or d) for t, d in zip(texts, details, strict=True)),
+        "replayed_characters": sum(map(len, texts)),
+        "replayed_details": sum(map(bool, details)),
+        "replayed_encrypted": sum(len(str(e.get("data") or "")) for e in entries),
+    }
+
+
+def pictures(body: dict[str, Any]) -> dict[str, int]:
+    """The pictures in the messages, and the length of their addresses (base64 text, mostly).
+
+    The model does not read that text as tokens, so ``highest`` counts each picture instead.
+    """
+    urls = [
+        str((part.get("image_url") or {}).get("url") or "")
+        for message in body.get("messages") or []
+        if isinstance(message, dict) and isinstance(message.get("content"), list)
+        for part in message["content"]
+        if isinstance(part, dict) and isinstance(part.get("image_url"), dict)
+    ]
+    return {"pictures": len(urls), "picture_characters": sum(map(len, urls))}
 
 
 def account_refused(status: Any, text: str) -> bool:
@@ -222,6 +262,8 @@ class CountProxy:
             "messages": len(body.get("messages") or []),
             "tools": len(body.get("tools") or []),
             "characters": len(raw),
+            **pictures(body),
+            **replayed(body),
             "tries": 0,
         }
         with self._lock:
@@ -281,7 +323,9 @@ class CountProxy:
     def highest(self, record: dict[str, Any]) -> float:
         """USD, when nothing is cached, the output is as long as allowed, and tokens are short."""
         price_in, price_out = self.settings.price
-        return (record["characters"] / 2 * price_in + self.settings.max_output * price_out) / 1e6
+        text = record["characters"] - record.get("picture_characters", 0)
+        most = text / 2 + record.get("pictures", 0) * PICTURE_TOKENS
+        return (most * price_in + self.settings.max_output * price_out) / 1e6
 
     def fits(self, record: dict[str, Any]) -> bool:
         """Hold the highest cost of a request, or wait for the open ones. Needs the lock.

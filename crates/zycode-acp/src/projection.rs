@@ -15,7 +15,8 @@ pub fn tool_kind(name: &str) -> &'static str {
     match name {
         "read" => "read",
         "edit" | "write" => "edit",
-        "bash" | "codemode" => "execute",
+        // Not `codemode`: a client draws this kind as a shell command, which has no result blocks.
+        "bash" => "execute",
         "grep" | "find" | "ls" | "tool_search" => "search",
         crate::plan::ENTER_NAME | crate::plan::SUBMIT_NAME => "switch_mode",
         _ => "other",

@@ -188,19 +188,28 @@ impl OtherToolCallBlock {
             vec![Span::styled(self.name.clone(), bold_style)]
         };
 
-        if !self.summary.is_empty() {
+        // X15: a checklist has no other place in a collapsed block. The open block shows it below.
+        let summary = match self.blocks.first() {
+            Some(block @ pi_acp_lib::extensions::blocks::ResultBlock::Checklist { .. })
+                if self.summary.is_empty() && width.is_some() =>
+            {
+                block.title().unwrap_or_default()
+            }
+            _ => &self.summary,
+        };
+        if !summary.is_empty() {
             if let Some(w) = width {
                 // Only include summary if there's room.
                 let used: usize = spans
                     .iter()
                     .map(|s| unicode_width::UnicodeWidthStr::width(s.content.as_ref()))
                     .sum();
-                let summary = format!("  {}", self.summary);
+                let summary = format!("  {summary}");
                 if used + summary.len() <= w {
                     spans.push(Span::styled(summary, theme.muted()));
                 }
             } else {
-                spans.push(Span::styled(format!("  {}", self.summary), theme.muted()));
+                spans.push(Span::styled(format!("  {summary}"), theme.muted()));
             }
         }
 
@@ -411,7 +420,7 @@ impl BlockContent for OtherToolCallBlock {
         if self.error.is_some() {
             return false;
         }
-        self.output.is_some()
+        self.output.is_some() || !self.blocks.is_empty()
     }
 
     fn default_display_mode(&self) -> DisplayMode {
@@ -713,6 +722,30 @@ mod progress_tests {
         assert!(
             open.iter().any(|l| l.contains("Swarm finished.")),
             "{open:?}"
+        );
+    }
+
+    /// X15: a `codemode` call that runs has a checklist and no output yet: the collapsed line
+    /// has the title of the checklist, and the block opens.
+    #[test]
+    fn a_running_checklist_shows_in_the_collapsed_line() {
+        use pi_acp_lib::extensions::blocks::{CheckItem, ResultBlock};
+        let mut block = OtherToolCallBlock::new("codemode (3 lines)", "");
+        assert!(!block.is_foldable());
+        block.set_blocks(vec![ResultBlock::Checklist {
+            title: "1 of 2 calls".into(),
+            items: vec![CheckItem {
+                text: "read a.txt".into(),
+                status: "done".into(),
+            }],
+        }]);
+        assert!(block.is_foldable());
+        let collapsed = rendered(&block, DisplayMode::Collapsed);
+        assert_eq!(collapsed, ["codemode (3 lines)  1 of 2 calls"]);
+        let open = rendered(&block, DisplayMode::Expanded);
+        assert_eq!(
+            open,
+            ["codemode (3 lines)", "  1 of 2 calls", "  ✓ read a.txt"]
         );
     }
 

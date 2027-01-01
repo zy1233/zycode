@@ -251,7 +251,7 @@ paths = ["~/.zycode/skills", ".pi/skills"]
 # max_tool_calls = 100       # inner `tools.*` call budget per invocation (1 to 500)
 # max_output_kb = 64         # return text truncation threshold in KiB (4 to 512)
 #
-# The Rust agent (`pi-rust`) reads the same table, with two other defaults: enabled = false and
+# The Rust agent (`pi-rust`) reads the same table, with one other default:
 # require_approval = false. Its scripts are JavaScript and run in a process of their own, which is
 # not a sandbox. `/codemode on | only | off` changes the mode for one session. It has no
 # `tool_search`, so `defer_mcp` does nothing there, and "only" hides the tools that a script can
