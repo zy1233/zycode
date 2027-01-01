@@ -56,10 +56,10 @@ A check of the chain with one attempt for each task. It does not compare the pro
 
 | Program | Counted | Passed | Requests | Input | Cached | Output | Requests without a token count | Own input count | Cost, $ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| off | 15 | 15 | 251 | 4,757,999 | 94% | 200,488 | 0 | 4,757,999 | 0.0983 |
-| on | 15 | 15 | 215 | 3,223,878 | 94% | 149,516 | 0 | 3,223,878 | 0.0723 |
+| off | 16 | 16 | 264 | 4,836,268 | 94% | 227,316 | 0 | 4,836,268 | 0.1084 |
+| on | 16 | 16 | 228 | 3,300,785 | 94% | 188,183 | 0 | 3,300,785 | 0.0864 |
 
-Spent in all: $0.1713 of $0.85, with the checks and the runs that do not count.
+Spent in all: $0.1955 of $0.85, with the checks and the runs that do not count.
 
 | Task | Program | Counted | Pass | Requests | Failed | Input | Output | Cost, $ | Time, s | Note |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -93,6 +93,8 @@ Spent in all: $0.1713 of $0.85, with the checks and the runs that do not count.
 | sqlite-with-gcov | on | yes | True | 43 | 0 | 1,122,501 | 24,204 | 0.0138 | 155.9 |  |
 | rstan-to-pystan | off | yes | True | 44 | 0 | 1,306,388 | 34,124 | 0.0184 | 1425.9 |  |
 | rstan-to-pystan | on | yes | True | 43 | 0 | 1,093,899 | 21,177 | 0.0126 | 1800.0 | AgentTimeoutError; look at: web 1 |
+| polyglot-c-py | off | yes | True | 13 | 0 | 78,269 | 26,828 | 0.0101 | 118.7 |  |
+| polyglot-c-py | on | yes | True | 13 | 0 | 76,907 | 38,667 | 0.0141 | 147.7 |  |
 
 To look at, before a pass counts (a mark is no verdict):
 
