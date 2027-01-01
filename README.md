@@ -12,6 +12,10 @@ English | [简体中文](README.zh-CN.md)
 
 Website: [zycode.dev](https://zycode.dev) ([中文](https://zycode.dev/zh/))
 
+[![Watch the 30-second introduction to zycode](docs/assets/zycode-intro-en-poster.png)](docs/assets/zycode-intro-en.mp4)
+
+The video is an illustration, not a recording. It shows the default `ask` mode.
+
 > Unofficial project: this repository is not affiliated with, endorsed by, or maintained by the official [pi](https://github.com/earendil-works/pi) project or its maintainers. It is also not affiliated with, endorsed by, or sponsored by any maker of an AI model (for example OpenAI, Anthropic, Google, DeepSeek, xAI, Moonshot AI or Alibaba Cloud). Model and company names only say which models you can connect to. They belong to their owners.
 
 ## Overview

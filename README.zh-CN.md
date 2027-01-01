@@ -12,6 +12,10 @@
 
 官网：[zycode.dev/zh/](https://zycode.dev/zh/)（[English](https://zycode.dev)）
 
+[![播放 30 秒的 zycode 介绍视频](docs/assets/zycode-intro-zh-poster.png)](docs/assets/zycode-intro-zh.mp4)
+
+视频是示意动画，不是录屏。画面展示的是默认的 `ask` 模式。
+
 > 非官方项目：本仓库与官方 [pi](https://github.com/earendil-works/pi) 项目及其维护者没有任何隶属关系，也未获其认可或维护。本项目与各 AI 模型厂商（例如 OpenAI、Anthropic、Google、DeepSeek、xAI、月之暗面、阿里云）同样无关：没有隶属、认可或赞助关系。文中的模型名称和公司名称只用来说明可以连接哪些模型，其权利归各自所有者。
 
 ## 架构概览
