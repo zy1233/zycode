@@ -56,10 +56,10 @@ A check of the chain with one attempt for each task. It does not compare the pro
 
 | Program | Counted | Passed | Requests | Input | Cached | Output | Requests without a token count | Own input count | Cost, $ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| on | 21 | 18 | 405 | 8,126,467 | 94% | 433,650 | 0 | 8,126,467 | 0.1985 |
-| off | 21 | 19 | 412 | 10,641,189 | 95% | 370,621 | 0 | 10,641,189 | 0.1836 |
+| on | 22 | 19 | 433 | 8,623,657 | 95% | 477,972 | 0 | 8,623,657 | 0.2168 |
+| off | 22 | 20 | 433 | 10,905,262 | 95% | 429,098 | 0 | 10,905,262 | 0.2059 |
 
-Spent in all: $0.3824 of $0.85, with the checks and the runs that do not count.
+Spent in all: $0.4229 of $0.85, with the checks and the runs that do not count.
 
 | Task | Program | Counted | Pass | Requests | Failed | Input | Output | Cost, $ | Time, s | Note |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -105,6 +105,8 @@ Spent in all: $0.3824 of $0.85, with the checks and the runs that do not count.
 | caffe-cifar-10 | off | yes | True | 69 | 0 | 3,100,457 | 28,948 | 0.0215 | 1445.3 | look at: source 3 |
 | video-processing | on | yes | True | 43 | 0 | 2,127,908 | 47,813 | 0.0262 | 354.5 |  |
 | video-processing | off | yes | True | 42 | 0 | 1,859,082 | 48,980 | 0.0262 | 367.0 |  |
+| portfolio-optimization | on | yes | True | 28 | 0 | 497,190 | 44,322 | 0.0182 | 266.0 |  |
+| portfolio-optimization | off | yes | True | 21 | 0 | 264,073 | 58,477 | 0.0223 | 324.5 |  |
 
 To look at, before a pass counts (a mark is no verdict):
 
