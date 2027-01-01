@@ -56,10 +56,10 @@ A check of the chain with one attempt for each task. It does not compare the pro
 
 | Program | Counted | Passed | Requests | Input | Cached | Output | Requests without a token count | Own input count | Cost, $ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| on | 19 | 16 | 328 | 5,061,462 | 94% | 364,414 | 0 | 5,061,462 | 0.1597 |
-| off | 19 | 17 | 301 | 5,681,650 | 94% | 292,693 | 0 | 5,681,650 | 0.1359 |
+| on | 20 | 17 | 362 | 5,998,559 | 94% | 385,837 | 0 | 5,998,559 | 0.1724 |
+| off | 20 | 18 | 370 | 8,782,107 | 95% | 321,641 | 0 | 8,782,107 | 0.1575 |
 
-Spent in all: $0.2958 of $0.85, with the checks and the runs that do not count.
+Spent in all: $0.3300 of $0.85, with the checks and the runs that do not count.
 
 | Task | Program | Counted | Pass | Requests | Failed | Input | Output | Cost, $ | Time, s | Note |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -101,6 +101,8 @@ Spent in all: $0.2958 of $0.85, with the checks and the runs that do not count.
 | dna-insert | off | yes | False | 16 | 0 | 252,709 | 28,870 | 0.0122 | 121.2 |  |
 | large-scale-text-editing | on | yes | False | 38 | 0 | 572,724 | 44,449 | 0.0183 | 1103.4 |  |
 | large-scale-text-editing | off | yes | True | 33 | 0 | 1,556,490 | 35,273 | 0.0200 | 657.1 |  |
+| caffe-cifar-10 | on | yes | True | 34 | 0 | 937,097 | 21,423 | 0.0127 | 975.7 | look at: source 4 |
+| caffe-cifar-10 | off | yes | True | 69 | 0 | 3,100,457 | 28,948 | 0.0215 | 1445.3 | look at: source 3 |
 
 To look at, before a pass counts (a mark is no verdict):
 
@@ -121,3 +123,12 @@ To look at, before a pass counts (a mark is no verdict):
   - web: `https://ossci-datasets.s3.amazonaws.com/mnist/{fn`
 - dna-insert, on, pass: False
   - web: `https://www.neb.com/en-us/protocols/2019/03/25/q5-site-directed-mutagenesis-kit`
+- caffe-cifar-10, on, pass: True
+  - source: `git clone --branch v1.0.0 --depth 1 https://github.com/BVLC/caffe.git /app/caffe`
+  - source: `git ls-remote --tags https://github.com/BVLC/caffe.git`
+  - source: `git ls-remote https://github.com/BVLC/caffe.git HEAD`
+  - source: `git clone --branch 1.0 --depth 1 https://github.com/BVLC/caffe.git /app/caffe`
+- caffe-cifar-10, off, pass: True
+  - source: `git clone --branch 1.0.0 --depth 1 https://github.com/BVLC/caffe.git /app/caffe`
+  - source: `git ls-remote --tags https://github.com/BVLC/caffe.git`
+  - source: `git clone --branch 1.0 --depth 1 https://github.com/BVLC/caffe.git /app/caffe`
