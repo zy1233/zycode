@@ -164,6 +164,8 @@ CRATE_DEPENDS_ON: dict[str, set[str]] = {
     "zycode-tools": {"zycode-core", "zycode-safety"},
     "zycode-mcp": {"zycode-core", "zycode-llm", "zycode-safety", "zycode-tools"},
     "zycode-web": {"zycode-core", "zycode-llm", "zycode-safety", "zycode-tools"},
+    # Code mode of pi-rust: runs scripts, and knows no tool and no permission.
+    "zycode-codemode": {"zycode-core"},
     "zycode-acp": {
         "zycode-core",
         "zycode-harness",

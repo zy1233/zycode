@@ -15,6 +15,7 @@ members = [
     "zycode-safety",
     "zycode-mcp",
     "zycode-web",
+    "zycode-codemode",
 ]
 
 [workspace.package]

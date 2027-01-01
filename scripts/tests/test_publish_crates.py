@@ -29,6 +29,7 @@ pytestmark = pytest.mark.skipif(
 # 2026-12-10).
 PUBLISHED = {
     "zycode-acp": "zycode-pi",
+    "zycode-codemode": "zycode-pi-codemode",
     "zycode-core": "zycode-pi-core",
     "zycode-harness": "zycode-pi-harness",
     "zycode-llm": "zycode-pi-llm",
