@@ -668,7 +668,69 @@
    "tool_calls": 9,
    "signs": [],
    "whole_seconds": 61.3
+  },
+  {
+   "run": "sqlite-db-truncate--off--20270101-072737",
+   "task": "sqlite-db-truncate",
+   "program": "off",
+   "version": "off",
+   "counted": true,
+   "passed": true,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 46.7,
+   "setup_seconds": 0.7,
+   "requests": 14,
+   "tries": 14,
+   "input": 179898,
+   "cached": 159064,
+   "output": 13942,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.006656,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 179898,
+    "cached": 159064,
+    "output": 13942
+   },
+   "tool_calls": 13,
+   "signs": [],
+   "whole_seconds": 69.4
+  },
+  {
+   "run": "sqlite-db-truncate--on--20270101-072737",
+   "task": "sqlite-db-truncate",
+   "program": "on",
+   "version": "on",
+   "counted": true,
+   "passed": true,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 39.4,
+   "setup_seconds": 0.7,
+   "requests": 9,
+   "tries": 9,
+   "input": 119880,
+   "cached": 99220,
+   "output": 12524,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.006028,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 119880,
+    "cached": 99220,
+    "output": 12524
+   },
+   "tool_calls": 8,
+   "signs": [],
+   "whole_seconds": 62.7
   }
  ],
- "spent": 0.051873
+ "spent": 0.064557
 }
