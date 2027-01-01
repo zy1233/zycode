@@ -56,10 +56,10 @@ A check of the chain with one attempt for each task. It does not compare the pro
 
 | Program | Counted | Passed | Requests | Input | Cached | Output | Requests without a token count | Own input count | Cost, $ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| on | 9 | 9 | 106 | 1,148,134 | 91% | 52,086 | 0 | 1,148,134 | 0.0272 |
-| off | 9 | 9 | 88 | 690,749 | 91% | 40,826 | 0 | 690,749 | 0.0201 |
+| on | 10 | 10 | 120 | 1,244,712 | 92% | 59,508 | 0 | 1,244,712 | 0.0305 |
+| off | 10 | 10 | 99 | 751,067 | 91% | 45,517 | 0 | 751,067 | 0.0222 |
 
-Spent in all: $0.0475 of $0.85, with the checks and the runs that do not count.
+Spent in all: $0.0529 of $0.85, with the checks and the runs that do not count.
 
 | Task | Program | Counted | Pass | Requests | Failed | Input | Output | Cost, $ | Time, s | Note |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -81,6 +81,8 @@ Spent in all: $0.0475 of $0.85, with the checks and the runs that do not count.
 | nginx-request-logging | off | yes | True | 7 | 0 | 50,906 | 5,656 | 0.0026 | 23.1 |  |
 | fix-code-vulnerability | on | yes | True | 28 | 0 | 584,775 | 14,334 | 0.0087 | 63.2 | look at: web 2 |
 | fix-code-vulnerability | off | yes | True | 22 | 0 | 252,735 | 7,781 | 0.0043 | 37.2 |  |
+| kv-store-grpc | on | yes | True | 14 | 0 | 96,578 | 7,422 | 0.0033 | 44.8 |  |
+| kv-store-grpc | off | yes | True | 11 | 0 | 60,318 | 4,691 | 0.0021 | 31.7 |  |
 
 To look at, before a pass counts (a mark is no verdict):
 
