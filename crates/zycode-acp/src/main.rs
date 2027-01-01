@@ -12,6 +12,8 @@ use zycode_acp::rpc::{Connection, RpcError};
 use zycode_acp::service::{btw_request, prompt_request};
 
 fn main() {
+    // A script of `codemode` runs in a process of its own: this program, started again.
+    zycode_acp::codemode::run_if_worker();
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "--version") {
         println!("{AGENT_NAME} {}", env!("CARGO_PKG_VERSION"));

@@ -3846,6 +3846,7 @@ dependencies = [
  "tracing-subscriber",
  "uuid",
  "yaml-rust2",
+ "zycode-pi-codemode",
  "zycode-pi-core",
  "zycode-pi-harness",
  "zycode-pi-llm",

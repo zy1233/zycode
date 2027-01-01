@@ -101,6 +101,9 @@ pub struct BashTool {
     /// The seconds that a command may run when nothing else limits it
     /// ([`DEFAULT_TIMEOUT_SECONDS`]); `None`: no limit.
     pub default_timeout_seconds: Option<f64>,
+    /// For a program, not for the model ([`crate::script_tools`]): a command that ends gives its
+    /// output and its exit code as `details`, also when the code is not 0.
+    pub script: bool,
 }
 
 /// Limits for one `bash` call that someone other than the model asks for (`BashLimits`).
@@ -751,7 +754,11 @@ impl BashTool {
         // children.
         drop(cmd);
 
-        let output = Arc::new(Mutex::new(OutputAccumulator::default()));
+        let output = Arc::new(Mutex::new(if self.script {
+            OutputAccumulator::new(usize::MAX, crate::fs_tools::SCRIPT_MAX_BYTES)
+        } else {
+            OutputAccumulator::default()
+        }));
         let dirty = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let pump = spawn_pump(reader, output.clone(), dirty.clone())?;
         if let Some(mut stdin) = child.stdin.take() {
@@ -892,6 +899,19 @@ impl BashTool {
                 }
                 Err(append_status(&text, &status))
             }
+            Ending::Exited(_) if self.script => {
+                let truncated = snapshot.truncation.truncated;
+                let mut details = json!({
+                    "output": snapshot.content,
+                    // `null`: a signal ended the command.
+                    "exit_code": exit_code,
+                    "truncated": truncated,
+                });
+                if let Some(path) = snapshot.full_output_path.as_ref().filter(|_| truncated) {
+                    details["full_output_path"] = path.display().to_string().into();
+                }
+                Ok(ToolResult::text(snapshot.content).with_details(details))
+            }
             Ending::Exited(_) => {
                 let (text, details) = format_output(&snapshot, last_line, "(no output)");
                 // No code means a signal ended the shell: pi treats that as success.
@@ -919,6 +939,7 @@ mod tests {
             limits_for_call: None,
             session_env: None,
             default_timeout_seconds: None,
+            script: false,
         }
     }
 
@@ -1247,6 +1268,7 @@ mod tests {
         }
         let dir = tempfile::tempdir().unwrap();
         let t = BashTool {
+            script: false,
             cwd: dir.path().to_path_buf(),
             shell_path: None,
             limits_for_call: None,

@@ -77,6 +77,7 @@ fn tool_prompt(name: &str) -> Option<(&'static str, &'static [&'static str])> {
         crate::task::NAME => (crate::task::SNIPPET, &[crate::task::GUIDELINE]),
         crate::advisor::NAME => (crate::advisor::SNIPPET, &[crate::advisor::GUIDELINE]),
         crate::swarm::NAME => (crate::swarm::SNIPPET, &[crate::swarm::GUIDELINE]),
+        crate::codemode::NAME => (crate::codemode::SNIPPET, &[crate::codemode::GUIDELINE]),
         crate::ask::NAME => (crate::ask::SNIPPET, &[crate::ask::GUIDELINE]),
         crate::memory::NAME => (crate::memory::SNIPPET, &[crate::memory::GUIDELINE]),
         crate::session_search::SEARCH_NAME => (

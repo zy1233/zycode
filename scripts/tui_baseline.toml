@@ -191,7 +191,10 @@ package = "pi-pager-bin"
 # `blake2`, `ctutils` and `cmov`. One local run on Linux, 825 on the same base without the change.
 # Then 838, raised on purpose (Intelligent UI §8.5): `pi-markdown` depends on the workspace-local
 # `pi-iui` crate (no new external dependencies; only `serde` and `serde_json`).
-x86_64-unknown-linux-gnu = 838
+# Then 842, raised on purpose (code mode in `pi-rust`, which `zypi` runs in its own process):
+# `zycode-pi-codemode`, `rquickjs`, `rquickjs-core`, `rquickjs-sys` and `relative-path`. One local
+# run on Linux.
+x86_64-unknown-linux-gnu = 842
 
 [check]
 # Consumer build: everything that ships (`zypi`, the minimal pager).

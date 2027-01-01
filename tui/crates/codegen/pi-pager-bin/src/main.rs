@@ -495,6 +495,8 @@ fn run_python_print(args: &PagerArgs) -> i32 {
 }
 
 fn main() {
+    // The worker process of `codemode` (pi-rust) needs nothing of what follows.
+    pi_pager::backend::in_process::run_codemode_worker_if_asked();
     // First: a panic outside an agent scope aborts the process, as with `panic = "abort"`.
     // Hooks that are set later (the pager's terminal restore) wrap this one and run first.
     pi_crash_handler::panic_policy::install_abort_on_panic();

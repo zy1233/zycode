@@ -17,9 +17,20 @@ const MAX_LISTED_CALLS: usize = 40;
 const MAX_ARGS_CHARS: usize = 120;
 const MAX_ERROR_CHARS: usize = 300;
 
-/// The report of `outcome`, with `max_output_bytes` of what the script gave. The notes around
-/// that output are short and do not count.
-pub fn report(outcome: &Outcome, wall_seconds: u64, max_output_bytes: usize) -> Report {
+/// What the report has to know of the run.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Options {
+    /// The time that the script had, in seconds.
+    pub wall_seconds: f64,
+    /// The most time that the model can ask for.
+    pub max_wall_seconds: f64,
+    /// The most that the model gets of what the script gave. The notes around it are short and
+    /// do not count.
+    pub max_output_bytes: usize,
+}
+
+/// The report of `outcome`.
+pub fn report(outcome: &Outcome, options: &Options) -> Report {
     let mut parts: Vec<String> = Vec::new();
     let failed = !matches!(outcome.ending, Ending::Returned(_));
     match &outcome.ending {
@@ -29,9 +40,17 @@ pub fn report(outcome: &Outcome, wall_seconds: u64, max_output_bytes: usize) -> 
             message,
             line,
         } => parts.push(failure(*kind, message, *line)),
-        Ending::TimedOut => parts.push(format!(
-            "The script was stopped: it ran for more than {wall_seconds} s. Do less in one script, or give a larger timeout_ms."
-        )),
+        Ending::TimedOut => {
+            let (had, most) = (options.wall_seconds, options.max_wall_seconds);
+            let more = if had < most {
+                format!(", or give a larger timeout_ms (at most {})", most * 1000.0)
+            } else {
+                String::new()
+            };
+            parts.push(format!(
+                "The script was stopped: it ran for more than {had} s. Do less in one script{more}."
+            ));
+        }
         Ending::Cancelled => parts.push("The script was stopped by the user.".into()),
     }
     if failed {
@@ -49,7 +68,7 @@ pub fn report(outcome: &Outcome, wall_seconds: u64, max_output_bytes: usize) -> 
         if failed {
             parts.push("The output before that:".into());
         }
-        parts.push(shorten(&output, max_output_bytes));
+        parts.push(shorten(&output, options.max_output_bytes));
     }
     if !failed {
         parts.extend(left_behind(&outcome.calls));
@@ -200,6 +219,12 @@ mod tests {
     use proptest::prelude::*;
     use serde_json::json;
 
+    const OPTIONS: Options = Options {
+        wall_seconds: 60.0,
+        max_wall_seconds: 120.0,
+        max_output_bytes: 1000,
+    };
+
     fn call(seq: u64, tool: &str, status: CallStatus) -> CallRecord {
         CallRecord {
             call: ToolCall {
@@ -225,15 +250,15 @@ mod tests {
     fn a_good_run_gives_only_its_output() {
         let mut good = outcome(Ending::Returned(Some("42".into())));
         good.calls = vec![call(1, "read", CallStatus::Done)];
-        assert_eq!(report(&good, 120, 1000).text, "42");
+        assert_eq!(report(&good, &OPTIONS).text, "42");
         good.texts = vec!["a".into(), "b".into()];
         good.logs = vec!["seen".into()];
-        assert_eq!(report(&good, 120, 1000).text, "a\nb\n42\n\nconsole:\nseen");
+        assert_eq!(report(&good, &OPTIONS).text, "a\nb\n42\n\nconsole:\nseen");
     }
 
     #[test]
     fn a_run_without_output_says_how_to_give_some() {
-        let report = report(&outcome(Ending::Returned(None)), 120, 1000);
+        let report = report(&outcome(Ending::Returned(None)), &OPTIONS);
         assert!(!report.failed && report.text.contains("`return`"));
     }
 
@@ -251,7 +276,7 @@ mod tests {
             call(3, "write", CallStatus::Stopped),
             call(4, "write", CallStatus::NotStarted),
         ];
-        let report = report(&bad, 120, 1000);
+        let report = report(&bad, &OPTIONS);
         assert!(report.failed);
         assert_eq!(
             report.text,
@@ -271,13 +296,28 @@ mod tests {
             call(1, "bash", CallStatus::Stopped),
             call(2, "edit", CallStatus::NotStarted),
         ];
-        let report = report(&good, 120, 1000);
+        let report = report(&good, &OPTIONS);
         assert!(!report.failed);
         assert!(
             report
                 .text
                 .contains("1. bash (stopped)\n2. edit (not started)")
         );
+    }
+
+    #[test]
+    fn a_script_that_took_too_long_hears_how_much_more_it_can_have() {
+        let late = outcome(Ending::TimedOut);
+        let text = report(&late, &OPTIONS).text;
+        assert!(
+            text.contains("more than 60 s") && text.contains("at most 120000"),
+            "{text}"
+        );
+        let at_the_most = Options {
+            wall_seconds: 120.0,
+            ..OPTIONS
+        };
+        assert!(!report(&late, &at_the_most).text.contains("timeout_ms"));
     }
 
     #[test]

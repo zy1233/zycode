@@ -6,6 +6,7 @@ pub mod agents;
 pub mod ask;
 pub mod auto;
 pub mod btw;
+pub mod codemode;
 pub mod config;
 pub mod context_usage;
 pub mod git_context;

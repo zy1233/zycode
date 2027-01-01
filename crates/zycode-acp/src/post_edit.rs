@@ -122,6 +122,7 @@ pub async fn run_post_edit_checks(
         session_env,
         // Each check has a `timeout` of its own.
         default_timeout_seconds: None,
+        script: false,
     };
     let quiet: UpdateSink = Arc::new(|_| {});
     let mut failures = Vec::new();

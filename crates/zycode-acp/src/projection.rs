@@ -34,6 +34,14 @@ pub fn tool_title(name: &str, args: &Value) -> String {
     };
     match name {
         "bash" => s("command").map(str::to_string),
+        // The size of the program: its text is long, and the client shows it as the input.
+        crate::codemode::NAME => s("code").map(|code| {
+            let lines = code.trim().lines().count();
+            format!(
+                "codemode ({lines} {})",
+                if lines == 1 { "line" } else { "lines" }
+            )
+        }),
         // Why the model plans first, for the user.
         crate::plan::ENTER_NAME => s("reason").map(|r| format!("Plan mode: {r}")),
         crate::plan::SUBMIT_NAME => Some("Plan".to_string()),

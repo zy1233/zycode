@@ -17,7 +17,7 @@ use crate::connection::{EventFn, ReadyFn, ServerConnection, State, ToolInfo};
 use crate::names::public_name;
 use crate::server::ClientMcpServer;
 use crate::settings::Settings;
-use crate::tool::McpTool;
+use crate::tool::{McpTool, ScriptMcpTool};
 use crate::transport::describe_transport;
 
 /// The name of the command (`/mcp`).
@@ -37,6 +37,9 @@ struct Shared {
     public: HashMap<(String, String), String>,
     /// The tools, in the order they were registered.
     tools: Vec<ToolRef>,
+    /// The tools that a program of the model can call (code mode): those without a page, because
+    /// the page is for the user, who does not see the calls of a program.
+    script_tools: Vec<ToolRef>,
     said: HashSet<(String, String)>,
     /// The calls whose page can be opened (`None`: MCP Apps are off).
     apps: Option<Arc<AppStore>>,
@@ -81,6 +84,7 @@ impl Manager {
             taken: Vec::new(),
             public: HashMap::new(),
             tools: Vec::new(),
+            script_tools: Vec::new(),
             said: HashSet::new(),
             apps: settings.apps.then(Arc::default),
         }));
@@ -138,6 +142,12 @@ impl Manager {
     /// The tools of the servers that have been ready, in the order they came.
     pub fn tools(&self) -> Vec<ToolRef> {
         self.shared.lock_ignore_poison().tools.clone()
+    }
+
+    /// The same tools for a program of the model ([`ScriptMcpTool`]), without those that have a
+    /// page.
+    pub fn script_tools(&self) -> Vec<ToolRef> {
+        self.shared.lock_ignore_poison().script_tools.clone()
     }
 
     /// The calls whose page can be opened (`None`: MCP Apps are off).
@@ -268,12 +278,17 @@ fn register(shared: &Mutex<Shared>, connection: &Arc<ServerConnection>, tools: &
             continue;
         }
         let name = public_name(connection.name(), &info.name, &mut shared.taken);
-        let tool: ToolRef = Arc::new(McpTool::new(
+        let tool = Arc::new(McpTool::new(
             connection.clone(),
             info,
             name.clone(),
             shared.apps.clone(),
         ));
+        if !tool.has_page() {
+            shared
+                .script_tools
+                .push(Arc::new(ScriptMcpTool(tool.clone())));
+        }
         shared.tools.push(tool);
         shared.public.insert(key, name);
     }

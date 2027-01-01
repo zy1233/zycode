@@ -70,6 +70,7 @@ fn rg_lines(root: &Path, args: &Value) -> BTreeSet<String> {
 /// `relative path:line` for each match of the `grep` tool.
 async fn tool_lines(root: &Path, args: &Value) -> BTreeSet<String> {
     let tool = GrepTool {
+        script: false,
         cwd: root.to_path_buf(),
     };
     let mut args = args.clone();

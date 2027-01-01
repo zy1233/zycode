@@ -773,3 +773,45 @@ async fn pdd_kit_mcp_can_be_off_and_the_clients_server_wins() {
     assert!(!world.agent_messages().iter().any(|m| m.contains("twice")));
     assert_eq!(world.client.close().await, 0);
 }
+
+/// A script of `codemode` calls an MCP tool: it gets the result object of the server, the call
+/// asks like a direct one, and the result for the model has only what the script returns.
+#[tokio::test]
+async fn a_script_of_codemode_calls_mcp_tools() {
+    let code = "const names = searchTools('echo').map((t) => t.name);
+        const echo = await tools.mcp__mock__echo({text: 'from a script'});
+        const data = await tools.mcp__mock__structured({});
+        const error = await tools.mcp__mock__fail({message: 'broken'}).catch((e) => e.message);
+        const picture = (await tools.mcp__mock__image({})).content.find((c) => c.type === 'image');
+        image(picture);
+        return {names, text: echo.content[0].text, data: typeof data.structuredContent, error}";
+    let mut world = open_session_with(
+        vec![
+            tool_call("codemode", json!({"code": code})),
+            text_reply("done"),
+        ],
+        json!([mock_server(&[])]),
+        "ask",
+        json!({"outcome": "selected", "optionId": "allow-once"}),
+        |_| "[codemode]\nenabled = true\n".into(),
+    )
+    .await;
+
+    world.prompt("go").await;
+
+    let result: Value = serde_json::from_str(&world.tool_results()[0]).unwrap();
+    assert_eq!(result["names"], json!(["mcp__mock__echo"]));
+    assert_eq!(result["text"], "echo: from a script");
+    assert_eq!(result["data"], "object");
+    assert!(
+        result["error"].as_str().unwrap().contains("broken"),
+        "{result}"
+    );
+    assert_eq!(world.permission_questions(), 4);
+    let entries = world.entries();
+    let message = entries
+        .iter()
+        .find(|e| e["message"]["role"] == "toolResult")
+        .unwrap();
+    assert_eq!(message["message"]["content"][1]["type"], "image");
+}
