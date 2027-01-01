@@ -2,6 +2,7 @@
 title: "Designing Code Mode for zycode: Comparing pi and Claude Code, and Our Trade-offs"
 description: "A breakdown of how upstream pi 1.0 and Claude Code implement Code Mode—including the runtime-value blindspot—and the eight architectural trade-offs behind pi-codemode-py in zycode 1.1.0."
 date: 2026-11-25
+updated: 2027-01-01
 lang: en
 tags:
   - code-mode
@@ -26,7 +27,7 @@ Both designs let the model write a short orchestration script to run tools in on
 
 ### 1.1 Upstream `pi` 1.0 (`@earendil-works/pi-codemode` + `tool_search`)
 
-In 1.0, upstream `pi` reversed its earlier stance against built-in MCP support and adopted **Codemode** as its native foundation for tool orchestration and MCP exposure. According to the `pi` 1.0 release notes, combining a streamlined Codemode with deferred tool loading cut prompt tokens by roughly **40%** in complex setups (for example, from ~5,300 tokens down to ~3,300).
+In 1.0, upstream `pi` reversed its earlier stance against built-in MCP support and adopted **Codemode** as its native foundation for tool orchestration and MCP exposure. According to the `pi` 1.0 release notes, the new Codemode has shorter tool descriptions and a shorter system prompt: with Codemode active and the default tools, a GPT-5.6 request went from ~5,300 tokens down to ~3,300, roughly **40%** fewer prompt tokens. **Correction (January 1, 2027):** we wrote here that this cut came from “combining a streamlined Codemode with deferred tool loading”. That was wrong. The release notes compare Codemode before and after it was streamlined, not Codemode on against off, and they do not credit the cut to deferred tool loading.
 
 Its core pieces stay minimal:
 

@@ -2,6 +2,7 @@
 title: "为 zycode 设计 Code Mode：对比 pi 与 Claude Code，以及我们的取舍"
 description: "拆解上游 pi 1.0 与 Claude Code 在 Code Mode 上的实现路径和安全盲区，记录 zycode 1.1.0 引入 pi-codemode-py 时的八项架构决策与边界取舍。"
 date: 2026-11-25
+updated: 2027-01-01
 lang: zh
 tags:
   - code-mode
@@ -26,7 +27,7 @@ translation: code-mode-design-and-tradeoffs-en
 
 ### 1. 上游 `pi` 1.0：`@earendil-works/pi-codemode` + `tool_search`
 
-上游 `pi` 在 1.0 版本反转了早期“不内置 MCP”的立场，把 **Codemode** 直接做成工具编排与 MCP 承载底座。根据 `pi` 1.0 的发布说明，引入精简版 Codemode 与延迟工具暴露后，复杂场景下 prompt tokens 约有 **40% 的降幅**（例如从约 5,300 tokens 降至约 3,300 tokens）。
+上游 `pi` 在 1.0 版本反转了早期“不内置 MCP”的立场，把 **Codemode** 直接做成工具编排与 MCP 承载底座。根据 `pi` 1.0 的发布说明，新版 Codemode 的工具说明和系统提示词更短：在启用 Codemode、使用默认工具时，一个 GPT-5.6 请求从约 5,300 tokens 降至约 3,300 tokens，prompt tokens 约有 **40% 的降幅**。**更正（2027 年 1 月 1 日）：** 我们原来写，这个降幅来自“引入精简版 Codemode 与延迟工具暴露”，这不对。发布说明比较的是精简前后的 Codemode，不是启用与不启用 Codemode，也没有把这个降幅归因于延迟工具暴露。
 
 其核心设计非常克制：
 
