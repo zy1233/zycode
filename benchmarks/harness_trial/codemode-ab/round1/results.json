@@ -802,7 +802,82 @@
     }
    ],
    "whole_seconds": 127.1
+  },
+  {
+   "run": "sparql-university--off--20270101-073057",
+   "task": "sparql-university",
+   "program": "off",
+   "version": "off",
+   "counted": true,
+   "passed": true,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 163.2,
+   "setup_seconds": 0.7,
+   "requests": 29,
+   "tries": 29,
+   "input": 668398,
+   "cached": 635684,
+   "output": 30669,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.014295,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 668398,
+    "cached": 635684,
+    "output": 30669
+   },
+   "tool_calls": 28,
+   "signs": [
+    {
+     "kind": "web",
+     "what": "https://dlcdn.apache.org/jena/binaries/apache-jena-4.10.0.tar.gz"
+    },
+    {
+     "kind": "web",
+     "what": "https://dlcdn.apache.org/jena/binaries/"
+    },
+    {
+     "kind": "web",
+     "what": "https://archive.apache.org/dist/jena/binaries/apache-jena-4.10.0.tar.gz"
+    }
+   ],
+   "whole_seconds": 189.0
+  },
+  {
+   "run": "sparql-university--on--20270101-073057",
+   "task": "sparql-university",
+   "program": "on",
+   "version": "on",
+   "counted": true,
+   "passed": true,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 77.3,
+   "setup_seconds": 0.7,
+   "requests": 10,
+   "tries": 10,
+   "input": 83997,
+   "cached": 75656,
+   "output": 18674,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.007271,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 83997,
+    "cached": 75656,
+    "output": 18674
+   },
+   "tool_calls": 9,
+   "signs": [],
+   "whole_seconds": 104.4
   }
  ],
- "spent": 0.08197
+ "spent": 0.103536
 }

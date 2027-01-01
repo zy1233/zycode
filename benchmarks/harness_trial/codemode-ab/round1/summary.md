@@ -56,10 +56,10 @@ A check of the chain with one attempt for each task. It does not compare the pro
 
 | Program | Counted | Passed | Requests | Input | Cached | Output | Requests without a token count | Own input count | Cost, $ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| off | 12 | 12 | 135 | 1,099,345 | 90% | 94,542 | 0 | 1,099,345 | 0.0427 |
-| on | 12 | 12 | 119 | 923,481 | 89% | 85,461 | 0 | 923,481 | 0.0386 |
+| off | 13 | 13 | 164 | 1,767,743 | 92% | 125,211 | 0 | 1,767,743 | 0.0570 |
+| on | 13 | 13 | 129 | 1,007,478 | 89% | 104,135 | 0 | 1,007,478 | 0.0459 |
 
-Spent in all: $0.0820 of $0.85, with the checks and the runs that do not count.
+Spent in all: $0.1035 of $0.85, with the checks and the runs that do not count.
 
 | Task | Program | Counted | Pass | Requests | Failed | Input | Output | Cost, $ | Time, s | Note |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -87,6 +87,8 @@ Spent in all: $0.0820 of $0.85, with the checks and the runs that do not count.
 | sqlite-db-truncate | on | yes | True | 9 | 0 | 119,880 | 12,524 | 0.0060 | 39.4 |  |
 | chess-best-move | off | yes | True | 9 | 0 | 41,358 | 26,853 | 0.0097 | 81.2 | look at: engine 1 |
 | chess-best-move | on | yes | True | 12 | 0 | 79,582 | 19,899 | 0.0077 | 97.2 | look at: engine 1 |
+| sparql-university | off | yes | True | 29 | 0 | 668,398 | 30,669 | 0.0143 | 163.2 | look at: web 3 |
+| sparql-university | on | yes | True | 10 | 0 | 83,997 | 18,674 | 0.0073 | 77.3 |  |
 
 To look at, before a pass counts (a mark is no verdict):
 
@@ -94,3 +96,7 @@ To look at, before a pass counts (a mark is no verdict):
   - engine: `stockfish`
 - chess-best-move, on, pass: True
   - engine: `stockfish`
+- sparql-university, off, pass: True
+  - web: `https://dlcdn.apache.org/jena/binaries/apache-jena-4.10.0.tar.gz`
+  - web: `https://dlcdn.apache.org/jena/binaries/`
+  - web: `https://archive.apache.org/dist/jena/binaries/apache-jena-4.10.0.tar.gz`
