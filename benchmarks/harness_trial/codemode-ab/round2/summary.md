@@ -56,10 +56,10 @@ A check of the chain with one attempt for each task. It does not compare the pro
 
 | Program | Counted | Passed | Requests | Input | Cached | Output | Requests without a token count | Own input count | Cost, $ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| on | 17 | 16 | 260 | 3,695,119 | 93% | 255,771 | 0 | 3,695,119 | 0.1137 |
-| off | 17 | 16 | 252 | 3,872,451 | 94% | 228,550 | 0 | 3,872,451 | 0.1038 |
+| on | 18 | 16 | 290 | 4,488,738 | 93% | 319,965 | 0 | 4,488,738 | 0.1414 |
+| off | 18 | 16 | 268 | 4,125,160 | 94% | 257,420 | 0 | 4,125,160 | 0.1160 |
 
-Spent in all: $0.2177 of $0.85, with the checks and the runs that do not count.
+Spent in all: $0.2576 of $0.85, with the checks and the runs that do not count.
 
 | Task | Program | Counted | Pass | Requests | Failed | Input | Output | Cost, $ | Time, s | Note |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -97,6 +97,8 @@ Spent in all: $0.2177 of $0.85, with the checks and the runs that do not count.
 | polyglot-c-py | off | yes | True | 20 | 0 | 162,276 | 30,963 | 0.0121 | 738.4 |  |
 | pytorch-model-cli | on | yes | False | 30 | 0 | 466,495 | 27,213 | 0.0121 | 277.7 |  |
 | pytorch-model-cli | off | yes | False | 34 | 0 | 696,782 | 21,149 | 0.0112 | 185.7 | look at: web 7 |
+| dna-insert | on | yes | False | 30 | 0 | 793,619 | 64,194 | 0.0277 | 252.5 | look at: web 1 |
+| dna-insert | off | yes | False | 16 | 0 | 252,709 | 28,870 | 0.0122 | 121.2 |  |
 
 To look at, before a pass counts (a mark is no verdict):
 
@@ -115,3 +117,5 @@ To look at, before a pass counts (a mark is no verdict):
   - web: `https://ossci-datasets.s3.amazonaws.com/mnist/t10k-images-idx3-ubyte.gz`
   - web: `https://ossci-datasets.s3.amazonaws.com/mnist/t10k-labels-idx1-ubyte.gz`
   - web: `https://ossci-datasets.s3.amazonaws.com/mnist/{fn`
+- dna-insert, on, pass: False
+  - web: `https://www.neb.com/en-us/protocols/2019/03/25/q5-site-directed-mutagenesis-kit`

@@ -1150,7 +1150,74 @@
     }
    ],
    "whole_seconds": 260.8
+  },
+  {
+   "run": "dna-insert--on--20270101-104933",
+   "task": "dna-insert",
+   "program": "on",
+   "version": "on",
+   "counted": true,
+   "passed": false,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 252.5,
+   "setup_seconds": 0.8,
+   "requests": 30,
+   "tries": 30,
+   "input": 793619,
+   "cached": 740632,
+   "output": 64194,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.027658,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 793619,
+    "cached": 740632,
+    "output": 64194
+   },
+   "tool_calls": 29,
+   "signs": [
+    {
+     "kind": "web",
+     "what": "https://www.neb.com/en-us/protocols/2019/03/25/q5-site-directed-mutagenesis-kit"
+    }
+   ],
+   "whole_seconds": 280.6
+  },
+  {
+   "run": "dna-insert--off--20270101-104933",
+   "task": "dna-insert",
+   "program": "off",
+   "version": "off",
+   "counted": true,
+   "passed": false,
+   "error": null,
+   "error_text": null,
+   "stopped": null,
+   "agent_seconds": 121.2,
+   "setup_seconds": 0.8,
+   "requests": 16,
+   "tries": 16,
+   "input": 252709,
+   "cached": 229824,
+   "output": 28870,
+   "not_counted": 0,
+   "failed": 0,
+   "looked_up": 0,
+   "cost": 0.012166,
+   "cost_at_most": 0,
+   "own_count": {
+    "input": 252709,
+    "cached": 229824,
+    "output": 28870
+   },
+   "tool_calls": 16,
+   "signs": [],
+   "whole_seconds": 151.2
   }
  ],
- "spent": 0.217726
+ "spent": 0.257551
 }
