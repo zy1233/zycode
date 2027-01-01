@@ -1,0 +1,32 @@
+{
+ "summary": [
+  "on: 1 runs, 0 with code mode, 0 scripts: {}",
+  "tasks with code mode: {}",
+  "calls from scripts: {}",
+  "both sides are as they should be"
+ ],
+ "runs": [
+  {
+   "round": "round1",
+   "task": "fix-git",
+   "side": "off",
+   "passed": true,
+   "tools": 9,
+   "messages": 18,
+   "ends": {},
+   "calls": {},
+   "errors": []
+  },
+  {
+   "round": "round1",
+   "task": "fix-git",
+   "side": "on",
+   "passed": true,
+   "tools": 10,
+   "messages": 14,
+   "ends": {},
+   "calls": {},
+   "errors": []
+  }
+ ]
+}
