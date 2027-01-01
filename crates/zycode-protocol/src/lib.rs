@@ -1,6 +1,7 @@
 //! Canonical zycode protocol types, RM-1 `SessionStateSnapshot`, RM-2 daemon discovery,
 //! RM-3 Project Trust policy, and RM-7 home-directory resolution.
 
+pub mod avatar;
 pub mod blocks;
 pub mod daemon;
 pub mod home;
@@ -16,6 +17,7 @@ pub mod subagent;
 pub mod user_mcp;
 pub mod workspace;
 
+pub use avatar::*;
 pub use blocks::*;
 pub use daemon::*;
 pub use home::*;

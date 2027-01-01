@@ -3374,7 +3374,10 @@ impl Agent {
         let mut options = {
             let (cwd, config) = (cwd.clone(), config.clone());
             zycode_core::panic_scope::spawn_blocking(move || {
-                load_prompt_files(&cwd, &config, trusted)
+                let mut opts = load_prompt_files(&cwd, &config, trusted)?;
+                let avatar_cfg = zycode_protocol::inspect_avatar_config(&config.home);
+                opts.avatar_persona = zycode_protocol::render_avatar_persona_prompt(&avatar_cfg);
+                Ok::<_, String>(opts)
             })
             .await
             .map_err(|e| e.to_string())??

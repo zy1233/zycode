@@ -24,6 +24,7 @@ import {
 import trayIconPng from "./assets/tray-icon.png";
 import trayIconSvg from "./assets/tray-icon.svg";
 import { ApprovalCenter } from "./src/ade/ApprovalCenter";
+import { AvatarStudioDialog } from "./src/ade/AvatarStudio";
 import { ChatWorkspace } from "./src/ade/ChatWorkspace";
 import {
   buildApplicationMenu,
@@ -184,6 +185,10 @@ function ZycodeAdeRoot() {
       store.activeMenu.set(null);
       return;
     }
+    if (store.avatarStudioOpen()) {
+      store.closeAvatarStudio();
+      return;
+    }
     if (store.commandPaletteOpen() && !store.commandPaletteComposing()) {
       store.commandPaletteOpen.set(false);
       return;
@@ -241,6 +246,7 @@ function ZycodeAdeRoot() {
     }
     const needsEscape =
       store.activeMenu() !== null ||
+      store.avatarStudioOpen() ||
       (store.commandPaletteOpen() && !store.commandPaletteComposing()) ||
       (store.btwOpen() && !store.btwComposing());
     if (!needsEscape) return;
@@ -468,6 +474,7 @@ function ZycodeAdeRoot() {
 
         <DesktopStatusBar store={store} />
         <CommandPalette store={store} actions={actions} />
+        <AvatarStudioDialog store={store} />
       </View>
     </Window>
   );

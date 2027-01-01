@@ -11,6 +11,7 @@ const FIRST: Status = {
   permission_mode: "",
   error: null,
   approvals: [],
+  companion: { mood: "thinking", activity: "connecting" },
 };
 
 const SOON = 10_000;
@@ -52,7 +53,13 @@ export function follow(watch: Watch) {
     }
   };
   run().catch((error) => {
-    if (open) show({ ...status(), link: { state: "offline", why: reason(error), retry: false } });
+    if (open) {
+      show({
+        ...status(),
+        link: { state: "offline", why: reason(error), retry: false },
+        companion: { mood: "idle", activity: "offline" },
+      });
+    }
   });
 
   effect(() => {

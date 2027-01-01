@@ -1440,6 +1440,7 @@ async fn dispatch_authenticated(
                 primary_model: None,
                 models: None,
                 skills: Some(skills),
+                avatar: None,
             };
             let doc =
                 tokio::task::spawn_blocking(move || save_agent_config_update(&home, &req_update))

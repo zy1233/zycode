@@ -201,3 +201,62 @@ def test_all_seven_tools_listed():
     )
     for name in ("read", "bash", "edit", "write", "grep", "find", "ls"):
         assert f"- {name}:" in prompt
+
+
+def test_switching_builtin_avatars_leaves_system_prompt_byte_identical(tmp_path: Path):
+    from pi_agent_cli.factory import _read_avatar_persona_block
+
+    tools = create_coding_tools(_CWD)
+    active = [tool.name for tool in tools]
+
+    def build_for_home() -> str:
+        block = _read_avatar_persona_block(tmp_path)
+        options = BuildSystemPromptOptions(cwd=_CWD, append_system_prompt=block)
+        return build_coding_agent_harness_system_prompt(
+            cwd=_CWD,
+            tools=tools,
+            active_tool_names=active,
+            system_prompt_options=options,
+        )
+
+    baseline = build_for_home()
+    config = tmp_path / "agent.toml"
+
+    # Switching across built-in presets, changing display name, hiding the avatar, or keeping
+    # draft persona text while persona_enabled is false must leave the prompt byte-identical.
+    for content in (
+        '[avatar]\nenabled = true\nname = "Pipi"\n'
+        'active_id = "preset:pipi"\npersona_enabled = false\n',
+        '[avatar]\nenabled = true\nname = "Mochi"\n'
+        'active_id = "preset:mochi"\npersona_enabled = false\n',
+        '[avatar]\nenabled = true\nname = "Kuro"\n'
+        'active_id = "preset:kuro"\npersona_enabled = false\n',
+        '[avatar]\nenabled = false\nname = "Boba"\n'
+        'active_id = "preset:kuro"\npersona_enabled = false\n'
+        'persona = "Draft persona"\n',
+        '[avatar]\nname = "Mochi"\npersona = "Legacy persona without opt-in flag"\n',
+    ):
+        config.write_text(content, encoding="utf-8")
+        assert _read_avatar_persona_block(tmp_path) is None
+        assert build_for_home().encode("utf-8") == baseline.encode("utf-8")
+
+
+def test_avatar_persona_block_only_injected_when_opted_in_without_name(tmp_path: Path):
+    from pi_agent_cli.factory import _read_avatar_persona_block
+
+    config = tmp_path / "agent.toml"
+    config.write_text(
+        '[avatar]\nenabled = false\nname = "Mochi"\n'
+        'persona_enabled = true\npersona = "Speak calmly and concisely."\n',
+        encoding="utf-8",
+    )
+    block = _read_avatar_persona_block(tmp_path)
+    assert block == "## Assistant Persona\nSpeak calmly and concisely."
+    assert "Mochi" not in block
+
+    # Blank persona with persona_enabled = true still produces None.
+    config.write_text(
+        '[avatar]\nname = "Kuro"\npersona_enabled = true\npersona = "   "\n',
+        encoding="utf-8",
+    )
+    assert _read_avatar_persona_block(tmp_path) is None

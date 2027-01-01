@@ -130,7 +130,8 @@
       "languageJa": "日本語",
       "languageKo": "한국어",
       "languageFr": "Français",
-      "languageEs": "Español"
+      "languageEs": "Español",
+      "avatarStudio": "Avatar Studio…"
     }
   },
   "tray": {
@@ -228,7 +229,8 @@
       "modeAuto": "Permission Mode: Auto",
       "modePlan": "Permission Mode: Plan",
       "wsCursor": "Open Active Workspace in Cursor",
-      "wsZed": "Open Active Workspace in Zed"
+      "wsZed": "Open Active Workspace in Zed",
+      "avatarStudio": "Open Avatar Studio…"
     },
     "navHint": "↑↓ Navigate · Enter Run · Esc Close"
   },
@@ -471,7 +473,8 @@
     "approvalToolBadge": "Permission Required",
     "pasteImageTooLarge": "Pasted image is too large: %{name}",
     "newlineHint": "Enter to send · Shift+Enter for newline",
-    "pasteUnsupportedImage": "Unsupported image format: %{name} (PNG, JPEG, GIF, or WebP only)."
+    "pasteUnsupportedImage": "Unsupported image format: %{name} (PNG, JPEG, GIF, or WebP only).",
+    "slashAvatarDesc": "Open Avatar Studio or customize your coding companion"
   },
   "context": {
     "title": "Context",
@@ -920,6 +923,11 @@
     "activity": {
       "toggle": "%{chevron} Recent Activity (%{count})",
       "ariaLabel": "Toggle recent daemon activity log"
+    },
+    "avatar": {
+      "title": "Agent Companion & Avatar",
+      "description": "Active companion: %{name}. Reacts to thinking, tools, Swarm, and approvals.",
+      "openStudio": "Open Avatar Studio…"
     }
   },
   "updates": {
@@ -1228,5 +1236,111 @@
     "approvalBody": "Action waiting for approval: %{tool}",
     "questionTitle": "zycode has a question for you",
     "questionBody": "The agent waits for your answer."
+  },
+  "avatar": {
+    "headerA11y": "%{name} companion avatar (%{mood})",
+    "emptyGreeting": "Hi, I'm %{name}. Ready to build together.",
+    "emptyCustomize": "Customize Avatar",
+    "mood": {
+      "idle": "Ready",
+      "thinking": "Thinking",
+      "working": "Working",
+      "waitingApproval": "Waiting on you",
+      "done": "All done",
+      "error": "Hit a snag",
+      "offline": "Offline",
+      "connecting": "Connecting"
+    },
+    "activity": {
+      "offline": "Connect to the daemon to start a coding session.",
+      "idle": "Standing by for your next task.",
+      "thinking": "Reasoning through your request…",
+      "responding": "Writing out the answer…",
+      "tool": "Running %{tool}…",
+      "swarm": "Swarm running (%{done}/%{total} tasks)",
+      "approval": "%{count} approval waiting for your decision",
+      "question": "%{count} question waiting for your reply",
+      "done": "Finished the last turn cleanly.",
+      "error": "The last turn ran into an error.",
+      "connecting": "Connecting to the daemon…"
+    },
+    "popover": {
+      "reviewPending": "Review pending items",
+      "inspectSwarm": "Inspect running Swarm",
+      "quickSwitch": "Quick switch",
+      "openStudio": "Open Avatar Studio…",
+      "importMedia": "Import Media"
+    },
+    "presets": {
+      "sectionTitle": "Built-in Companions",
+      "pipi": {
+        "name": "Pipi",
+        "tagline": "Warm studio buddy with 6 live moods"
+      },
+      "mochi": {
+        "name": "Mochi",
+        "tagline": "Calm botanical sprout spirit"
+      },
+      "kuro": {
+        "name": "Kuro",
+        "tagline": "Studio cat with amber glasses"
+      }
+    },
+    "studio": {
+      "title": "Avatar Studio",
+      "subtitle": "Pick a built-in companion, import local images or clips, and optionally configure a separate system prompt persona.",
+      "nameLabel": "Name",
+      "namePlaceholder": "Pipi",
+      "saveName": "Save",
+      "shownInChat": "Shown in Chat",
+      "hiddenInChat": "Hidden in Chat",
+      "savedNotice": "Avatar settings saved.",
+      "saveFailed": "Could not save avatar settings.",
+      "displayOnlyHint": "Display name and companion appearance are visual only and never change the system prompt."
+    },
+    "tabs": {
+      "presets": "Companions & Persona",
+      "import": "Local Media"
+    },
+    "custom": {
+      "sectionTitle": "Your Saved Avatars",
+      "count": "%{count} saved",
+      "empty": "No custom avatars yet. Import a local image, GIF, or short looping video.",
+      "meta": "%{source} · %{moods}/6 moods",
+      "sourceImported": "Imported",
+      "useBtn": "Use",
+      "activeBadge": "Active",
+      "deleteA11y": "Delete avatar %{name}",
+      "deleteFailed": "Could not delete custom avatar."
+    },
+    "persona": {
+      "title": "Assistant Persona (Optional)",
+      "description": "Separate opt-in instruction appended to the system prompt. Independent of avatar visibility, preset, and display name.",
+      "placeholder": "Example: Speak warmly and concisely like a seasoned pair-programming partner.",
+      "hint": "Off by default. Stored in agent.toml under [avatar]. Never includes the display name.",
+      "saveBtn": "Save Persona",
+      "savedNotice": "Assistant persona saved.",
+      "enableToggleOn": "System Prompt: On",
+      "enableToggleOff": "System Prompt: Off",
+      "enabledNotice": "Custom persona enabled for new turns.",
+      "disabledNotice": "Custom persona disabled. System prompt stays default."
+    },
+    "import": {
+      "title": "Import Local Image, GIF, or Short Video",
+      "description": "Use your own artwork, animated GIF, or silent looping MP4/WebM clip. Stored locally under your zycode home.",
+      "asNewFace": "Create new avatar",
+      "asMoodSlot": "Add mood slot to active avatar",
+      "moodSlotLabel": "Target mood slot",
+      "faceNameLabel": "Avatar name (optional)",
+      "faceNamePlaceholder": "My Studio Mascot",
+      "filePathLabel": "Local file path",
+      "filePathPlaceholder": "/path/to/avatar.png, .gif, or .mp4",
+      "browseBtn": "Choose File…",
+      "formatsHint": "PNG / JPG / WebP / GIF <= 10 MiB · MP4 / WebM / MOV <= 30 MiB",
+      "importBtn": "Import",
+      "pathRequired": "Choose or enter a local file path first.",
+      "successNotice": "Imported avatar %{name}.",
+      "failed": "Could not import local media."
+    }
   }
 }

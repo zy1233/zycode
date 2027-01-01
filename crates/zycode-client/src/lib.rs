@@ -2,6 +2,7 @@
 //! and `zypi attach`.
 
 pub mod client;
+pub mod companion;
 pub mod discovery;
 pub mod engine;
 pub mod phone;
@@ -15,6 +16,10 @@ use thiserror::Error;
 use zycode_protocol::RpcError;
 
 pub use client::ZycodeClient;
+pub use companion::{
+    CompanionActivity, CompanionExtras, CompanionInput, CompanionLinkState, CompanionState,
+    derive_companion_state, derive_companion_state_from_projection,
+};
 pub use discovery::{
     ConnectOptions, StopOutcome, daemon_is_older, daemon_running, discover_or_spawn,
     read_discovery, spawn_detached_daemon, stop_daemon, wait_for_daemon_exit,

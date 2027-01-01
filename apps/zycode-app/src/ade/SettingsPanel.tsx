@@ -1,5 +1,6 @@
 import { colorScheme, effect, Scroll, signal, Text, View } from "nsh";
 import { Button, Collapsible } from "nsh/base";
+import { AvatarPortrait } from "./AvatarPortrait";
 import { ThemedInput } from "./ThemedInput";
 import type { TranslationKey } from "nsh/i18n";
 import { type LocalePref, resolvedLocaleName, t } from "./i18n";
@@ -574,6 +575,67 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                   </Button>
                 );
               })}
+            </View>
+          </View>
+        ) : null}
+
+        {/* Agent Companion & Avatar */}
+        {show("models") ? (
+          <View
+            testID="settings-avatar-card"
+            class="rounded-xl border border-border bg-card p-4 gap-3"
+          >
+            <View class="flex-row flex-wrap items-center justify-between gap-3">
+              <View class="flex-row items-center gap-3 min-w-0">
+                <AvatarPortrait
+                  store={store}
+                  mood="idle"
+                  size={44}
+                  showMoodDot
+                  testID="settings-avatar-preview"
+                />
+                <View class="gap-0.5 min-w-0">
+                  <Text class="text-sm font-semibold text-foreground">
+                    {t("settings.avatar.title")}
+                  </Text>
+                  <Text class="text-xs text-muted-foreground">
+                    {t("settings.avatar.description", {
+                      name: store.avatarConfig().name.trim() || "Pipi",
+                    })}
+                  </Text>
+                </View>
+              </View>
+              <View class="flex-row items-center gap-2">
+                <Button
+                  testID="settings-avatar-toggle-btn"
+                  selected={store.avatarConfig().enabled}
+                  onPress={() => {
+                    const cur = store.avatarConfig();
+                    store.saveAvatarConfig({ ...cur, enabled: !cur.enabled });
+                  }}
+                  class={
+                    store.avatarConfig().enabled
+                      ? "min-h-7 rounded-lg border border-primary/40 bg-primary/12 px-3 py-1 hover:opacity-90 focus-visible:ring-2 focus-visible:ring-ring"
+                      : "min-h-7 rounded-lg border border-border bg-background px-3 py-1 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+                  }
+                >
+                  <Text class="text-xs font-medium text-foreground">
+                    {store.avatarConfig().enabled
+                      ? t("avatar.studio.shownInChat")
+                      : t("avatar.studio.hiddenInChat")}
+                  </Text>
+                </Button>
+                <Button
+                  testID="settings-avatar-studio-btn"
+                  onPress={() => store.openAvatarStudio({ tab: "presets" })}
+                  class="min-h-7 flex-row items-center gap-1.5 rounded-lg bg-primary px-3 py-1 hover:opacity-90 focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  <AppIcon name="sparkles" size={12} class="tint-primary-foreground" />
+                  <Text class="text-xs font-medium text-primary-foreground">
+                    {t("settings.avatar.openStudio")}
+                  </Text>
+                </Button>
+              </View>
             </View>
           </View>
         ) : null}

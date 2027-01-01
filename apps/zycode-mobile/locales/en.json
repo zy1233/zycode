@@ -66,5 +66,18 @@
     "running": "The test runs…",
     "again": "Run again",
     "run": "%{run}: %{rate} frames/s, %{slow} % late, longest %{worst} ms, memory %{memory} MB"
+  },
+  "avatar": {
+    "a11y": "Companion avatar (%{mood})",
+    "mood": {
+      "idle": "Ready",
+      "offline": "Offline",
+      "connecting": "Connecting",
+      "thinking": "Thinking",
+      "working": "Working",
+      "waitingApproval": "Waiting on you",
+      "done": "All done",
+      "error": "Hit a snag"
+    }
   }
 }

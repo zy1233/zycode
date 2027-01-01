@@ -1,5 +1,7 @@
 // TypeScript mirrors of canonical crates/zycode-protocol JSON wire contracts.
 
+import type { AvatarConfig } from "./avatarModel";
+
 export type SessionStatus = "idle" | "busy" | "aborting";
 
 export interface ContextUsage {
@@ -606,6 +608,7 @@ export interface AgentConfigDocument {
   models: ModelEntryConfig[];
   skills: SkillsConfigSummary;
   computer_use: ComputerUseConfig;
+  avatar?: AvatarConfig;
 }
 
 export interface AgentConfigUpdateRequest {
@@ -616,6 +619,7 @@ export interface AgentConfigUpdateRequest {
   primary_model?: ModelEntryConfig | null;
   models?: ModelEntryConfig[] | null;
   skills?: SkillsConfigSummary | null;
+  avatar?: AvatarConfig | null;
 }
 
 export interface SecretStatusEntry {

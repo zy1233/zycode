@@ -8,6 +8,7 @@ import logging
 import os
 import threading
 import time
+import tomllib
 from collections.abc import Awaitable, Callable, Iterable, Sequence
 from concurrent.futures import Future
 from dataclasses import replace
@@ -535,6 +536,10 @@ async def create_session_harness(
             home=home_path,
             trusted=trust.trusted if trust is not None else None,
         )
+        avatar_block = _read_avatar_persona_block(home_path)
+        if avatar_block:
+            appended = [t for t in (options.append_system_prompt, avatar_block) if t]
+            options = replace(options, append_system_prompt="\n\n".join(appended))
         if pdd is not None:
             # After ``append_system_prompt``, as in pi-rust (``PromptOptions::pdd_kit``).
             # The servers are final by the time the prompt is built (``set_client_mcp_servers``
@@ -642,3 +647,27 @@ async def create_session_harness(
             ),
         )
     return harness
+
+
+def _read_avatar_persona_block(home: Path) -> str | None:
+    """Render ``## Assistant Persona`` from ``<home>/agent.toml`` ``[avatar]`` only when opted in.
+
+    Avatar appearance and display ``name`` never alter the system prompt.
+    """
+    config_path = home / "agent.toml"
+    if not config_path.is_file():
+        return None
+    try:
+        parsed = tomllib.loads(config_path.read_text(encoding="utf-8"))
+    except (OSError, tomllib.TOMLDecodeError):
+        return None
+    table = parsed.get("avatar")
+    if not isinstance(table, dict):
+        return None
+    if table.get("persona_enabled") is not True:
+        return None
+    raw_persona = table.get("persona")
+    persona = raw_persona.strip() if isinstance(raw_persona, str) else ""
+    if not persona:
+        return None
+    return f"## Assistant Persona\n{persona}"

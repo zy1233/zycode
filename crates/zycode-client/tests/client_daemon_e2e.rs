@@ -941,6 +941,7 @@ async fn e2e_new_rpcs_history_compact_config_secrets_mcp_skills_and_workspace() 
             }),
             models: None,
             skills: None,
+            avatar: None,
         })
         .await
         .expect("config_update");

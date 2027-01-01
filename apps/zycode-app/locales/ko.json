@@ -130,7 +130,8 @@
       "languageFr": "Français",
       "languageEs": "Español",
       "settingsAndTrust": "설정 및 신뢰",
-      "spikeLab": "벤치마크"
+      "spikeLab": "벤치마크",
+      "avatarStudio": "아바타 스튜디오…"
     }
   },
   "tray": {
@@ -228,7 +229,8 @@
       "modeAuto": "권한 모드: 자동 (auto)",
       "modePlan": "권한 모드: 계획 (plan)",
       "wsCursor": "현재 워크스페이스를 Cursor에서 열기",
-      "wsZed": "현재 워크스페이스를 Zed에서 열기"
+      "wsZed": "현재 워크스페이스를 Zed에서 열기",
+      "avatarStudio": "아바타 스튜디오 열기…"
     },
     "navHint": "↑↓ 이동 · Enter 실행 · Esc 닫기"
   },
@@ -471,7 +473,8 @@
     "approvalToolBadge": "권한 필요",
     "pasteImageTooLarge": "붙여넣은 이미지가 너무 큽니다: %{name}",
     "newlineHint": "Enter로 전송 · Shift+Enter로 줄바꿈",
-    "pasteUnsupportedImage": "지원하지 않는 이미지 형식입니다: %{name} (PNG, JPEG, GIF, WebP만 지원)."
+    "pasteUnsupportedImage": "지원하지 않는 이미지 형식입니다: %{name} (PNG, JPEG, GIF, WebP만 지원).",
+    "slashAvatarDesc": "아바타 스튜디오 열기 또는 코딩 동반자 커스터마이즈"
   },
   "context": {
     "title": "컨텍스트",
@@ -920,6 +923,11 @@
     "activity": {
       "toggle": "%{chevron} 최근 활동 (%{count})",
       "ariaLabel": "최근 데몬 활동 로그 전환"
+    },
+    "avatar": {
+      "title": "에이전트 동반자 및 아바타",
+      "description": "활성 동반자: %{name}. 사고, 도구 실행, Swarm, 승인 대기 상태에 실시간으로 반응합니다.",
+      "openStudio": "아바타 스튜디오 열기…"
     }
   },
   "updates": {
@@ -1228,5 +1236,111 @@
     "approvalBody": "승인 대기 작업: %{tool}",
     "questionTitle": "zycode가 질문을 보냈습니다",
     "questionBody": "에이전트가 답변을 기다리고 있습니다."
+  },
+  "avatar": {
+    "headerA11y": "%{name} 동반자 아바타 (%{mood})",
+    "emptyGreeting": "안녕하세요, %{name}입니다. 함께 개발을 시작해 볼까요?",
+    "emptyCustomize": "아바타 꾸미기",
+    "mood": {
+      "idle": "대기 중",
+      "thinking": "생각 중",
+      "working": "작업 중",
+      "waitingApproval": "확인 대기",
+      "done": "완료",
+      "error": "오류 발생",
+      "offline": "오프라인",
+      "connecting": "연결 중"
+    },
+    "activity": {
+      "offline": "데몬에 연결하면 코딩 세션을 시작할 수 있습니다.",
+      "idle": "다음 작업을 기다리고 있습니다.",
+      "thinking": "요청을 분석하고 생각 중입니다…",
+      "responding": "답변을 작성하고 있습니다…",
+      "tool": "%{tool} 실행 중…",
+      "swarm": "Swarm 실행 중 (%{done}/%{total} 완료)",
+      "approval": "%{count}개의 승인이 결정을 기다리고 있습니다",
+      "question": "%{count}개의 질문이 답변을 기다리고 있습니다",
+      "done": "이전 턴을 깔끔하게 완료했습니다.",
+      "error": "이전 턴에서 오류가 발생했습니다.",
+      "connecting": "데몬에 연결하는 중…"
+    },
+    "popover": {
+      "reviewPending": "대기 중인 항목 검토",
+      "inspectSwarm": "실행 중인 Swarm 보기",
+      "quickSwitch": "빠른 전환",
+      "openStudio": "아바타 스튜디오 열기…",
+      "importMedia": "미디어 가져오기"
+    },
+    "presets": {
+      "sectionTitle": "기본 제공 동반자",
+      "pipi": {
+        "name": "Pipi",
+        "tagline": "6가지 표정을 가진 따뜻한 스튜디오 버디"
+      },
+      "mochi": {
+        "name": "Mochi",
+        "tagline": "차분한 새싹 모찌 정령"
+      },
+      "kuro": {
+        "name": "Kuro",
+        "tagline": "호박색 안경을 쓴 스튜디오 검은 고양이"
+      }
+    },
+    "studio": {
+      "title": "아바타 스튜디오",
+      "subtitle": "내장 컴패니언을 선택하거나 로컬 이미지·영상을 가져오고, 별도 페르소나를 선택적으로 설정하세요.",
+      "nameLabel": "이름",
+      "namePlaceholder": "Pipi",
+      "saveName": "저장",
+      "shownInChat": "채팅에 표시 중",
+      "hiddenInChat": "채팅에서 숨김",
+      "savedNotice": "아바타 설정을 저장했습니다.",
+      "saveFailed": "아바타 설정을 저장할 수 없습니다.",
+      "displayOnlyHint": "표시 이름과 아바타 외형은 화면 표시 전용이며 시스템 프롬프트를 변경하지 않습니다."
+    },
+    "tabs": {
+      "presets": "동반자 및 페르소나",
+      "import": "로컬 미디어"
+    },
+    "custom": {
+      "sectionTitle": "저장된 커스텀 아바타",
+      "count": "%{count}개 저장됨",
+      "empty": "저장된 커스텀 아바타가 없습니다. 로컬 이미지, GIF 또는 짧은 반복 영상을 가져오세요.",
+      "meta": "%{source} · %{moods}/6 표정",
+      "sourceImported": "가져옴",
+      "useBtn": "사용",
+      "activeBadge": "사용 중",
+      "deleteA11y": "아바타 %{name} 삭제",
+      "deleteFailed": "커스텀 아바타를 삭제할 수 없습니다."
+    },
+    "persona": {
+      "title": "어시스턴트 페르소나 (선택 사항)",
+      "description": "직접 켤 때만 시스템 프롬프트에 추가되는 별도 설정입니다. 아바타 표시 여부·프리셋·이름과 무관합니다.",
+      "placeholder": "예: 숙련된 페어 프로그래밍 파트너처럼 따뜻하고 간결하게 답해 주세요.",
+      "hint": "기본적으로 꺼져 있습니다. agent.toml의 [avatar]에 저장되며 표시 이름은 포함되지 않습니다.",
+      "saveBtn": "페르소나 저장",
+      "savedNotice": "어시스턴트 페르소나를 저장했습니다.",
+      "enableToggleOn": "시스템 프롬프트: 켜짐",
+      "enableToggleOff": "시스템 프롬프트: 꺼짐",
+      "enabledNotice": "커스텀 페르소나를 켰습니다.",
+      "disabledNotice": "커스텀 페르소나를 껐습니다. 기본 시스템 프롬프트가 유지됩니다."
+    },
+    "import": {
+      "title": "로컬 이미지, GIF 또는 짧은 동영상 가져오기",
+      "description": "직접 만든 일러스트, 움직이는 GIF 또는 무음 반복 MP4/WebM 클립을 로컬 zycode 홈에 저장합니다.",
+      "asNewFace": "새 아바타로 만들기",
+      "asMoodSlot": "활성 커스텀 아바타의 표정 슬롯에 추가",
+      "moodSlotLabel": "대상 상태 슬롯",
+      "faceNameLabel": "아바타 이름 (선택)",
+      "faceNamePlaceholder": "나만의 스튜디오 마스코트",
+      "filePathLabel": "로컬 파일 경로",
+      "filePathPlaceholder": "/path/to/avatar.png, .gif 또는 .mp4",
+      "browseBtn": "파일 선택…",
+      "formatsHint": "PNG / JPG / WebP / GIF <= 10 MiB · MP4 / WebM / MOV <= 30 MiB",
+      "importBtn": "가져오기",
+      "pathRequired": "먼저 로컬 파일 경로를 선택하거나 입력하세요.",
+      "successNotice": "아바타 %{name}을(를) 가져왔습니다.",
+      "failed": "로컬 미디어를 가져올 수 없습니다."
+    }
   }
 }

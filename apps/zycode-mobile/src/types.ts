@@ -31,6 +31,36 @@ export interface Approval {
   options: { id: string; name: string; kind: string }[];
 }
 
+export type AvatarMood =
+  | "idle"
+  | "thinking"
+  | "working"
+  | "waiting_approval"
+  | "done"
+  | "error";
+
+export type CompanionActivity =
+  | "idle"
+  | "offline"
+  | "connecting"
+  | "thinking"
+  | "responding"
+  | "tool"
+  | "swarm"
+  | "approval"
+  | "question"
+  | "done"
+  | "error";
+
+export interface CompanionState {
+  mood: AvatarMood;
+  activity: CompanionActivity;
+  tool_name?: string;
+  swarm_done?: number;
+  swarm_total?: number;
+  waiting_count?: number;
+}
+
 export interface Status {
   link: Link;
   cwd: string;
@@ -39,6 +69,7 @@ export interface Status {
   permission_mode: string;
   error: string | null;
   approvals: Approval[];
+  companion: CompanionState;
 }
 
 /** The new rows are the first `head` old ones, then `rows`, then the last `tail` old ones. */

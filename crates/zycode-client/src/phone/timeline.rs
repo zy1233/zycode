@@ -11,7 +11,10 @@ use zycode_protocol::{
 };
 
 use super::parts::parts;
-use crate::ClientSessionProjection;
+use crate::{
+    ClientSessionProjection, CompanionExtras, CompanionLinkState, CompanionState,
+    derive_companion_state_from_projection,
+};
 
 /// How much of the output of a tool the list shows: its end.
 const TOOL_LINES: usize = 8;
@@ -83,8 +86,18 @@ pub enum Link {
     },
 }
 
+impl From<&Link> for CompanionLinkState {
+    fn from(link: &Link) -> Self {
+        match link {
+            Link::Connecting => Self::Connecting,
+            Link::Online => Self::Online,
+            Link::Offline { .. } => Self::Offline,
+        }
+    }
+}
+
 /// All that is not in the list.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Status {
     pub link: Link,
     pub cwd: String,
@@ -93,6 +106,22 @@ pub struct Status {
     pub permission_mode: String,
     pub error: Option<String>,
     pub approvals: Vec<Approval>,
+    pub companion: CompanionState,
+}
+
+impl Default for Status {
+    fn default() -> Self {
+        Self {
+            link: Link::Connecting,
+            cwd: String::new(),
+            busy: false,
+            model: None,
+            permission_mode: String::new(),
+            error: None,
+            approvals: Vec::new(),
+            companion: CompanionState::connecting(),
+        }
+    }
 }
 
 /// The new list is the first `head` rows of the old one, then `rows`, then the last `tail` rows of
@@ -243,10 +272,16 @@ fn end_of(text: &str, lines: usize) -> &str {
 }
 
 fn status_of(session: &ClientSessionProjection, link: &Link) -> Status {
+    let companion = derive_companion_state_from_projection(
+        session,
+        CompanionLinkState::from(link),
+        CompanionExtras::default(),
+    );
     let link = link.clone();
     let Some(meta) = &session.session_meta else {
         return Status {
             link,
+            companion,
             ..Status::default()
         };
     };
@@ -258,6 +293,7 @@ fn status_of(session: &ClientSessionProjection, link: &Link) -> Status {
         permission_mode: meta.permission_mode.clone(),
         error: meta.last_error.clone(),
         approvals: session.pending_approvals.values().map(approval).collect(),
+        companion,
     }
 }
 
@@ -537,6 +573,70 @@ mod tests {
             1 => Just(Event::SteerAnnounced { steer_id: "q".to_owned() }),
             1 => Just(Event::TurnFinished { stop_reason: "end_turn".to_owned() }),
         ]
+    }
+
+    #[test]
+    fn phone_status_companion_reports_offline_without_error() {
+        let mut session = started();
+        let offline = status_of(
+            &session,
+            &Link::Offline {
+                why: "the computer is off".to_owned(),
+                retry: true,
+            },
+        );
+        assert_eq!(offline.companion.mood, zycode_protocol::AvatarMood::Idle);
+        assert_eq!(
+            offline.companion.activity,
+            crate::CompanionActivity::Offline
+        );
+
+        let connecting = status_of(&session, &Link::Connecting);
+        assert_eq!(
+            connecting.companion.mood,
+            zycode_protocol::AvatarMood::Thinking
+        );
+        assert_eq!(
+            connecting.companion.activity,
+            crate::CompanionActivity::Connecting
+        );
+
+        let online_idle = status_of(&session, &Link::Online);
+        assert_eq!(
+            online_idle.companion.mood,
+            zycode_protocol::AvatarMood::Idle
+        );
+        assert_eq!(
+            online_idle.companion.activity,
+            crate::CompanionActivity::Idle
+        );
+
+        // Busy session with a running tool reports Working/Tool.
+        tell(
+            &mut session,
+            Event::SessionStatusChanged {
+                status: SessionStatus::Busy,
+            },
+        );
+        tell(
+            &mut session,
+            Event::ToolStart {
+                tool_call_id: "t1".to_owned(),
+                name: "bash".to_owned(),
+                tool_name: Some("bash".to_owned()),
+                raw_input: None,
+            },
+        );
+        let online_tool = status_of(&session, &Link::Online);
+        assert_eq!(
+            online_tool.companion.mood,
+            zycode_protocol::AvatarMood::Working
+        );
+        assert_eq!(
+            online_tool.companion.activity,
+            crate::CompanionActivity::Tool
+        );
+        assert_eq!(online_tool.companion.tool_name.as_deref(), Some("bash"));
     }
 
     proptest! {
