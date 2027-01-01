@@ -33,8 +33,8 @@ We do not take the part that is expensive and has risk: the model does not write
 | `progress` | a summary line and rows: a board of tasks with status and worker (`swarm`), or a step count and the last step (`task`) | `task`, `swarm` | yes (X14) |
 | `table` | columns (name, align) and up to 50 rows of short cells | the final board of `swarm` (task, status, worker, time, tokens); `web_search` results (title, site) | yes (X15) |
 | `facts` | up to 12 label/value pairs | the final result of `task` (tool calls, tokens, cost, time); `advisor` (model, tokens) | yes for `task` (X15) |
-| `checklist` | items with `todo`, `doing`, `done`, `blocked`, `failed` | `goal_update` and `goal_complete` (the steps of the goal of `/goal`); no new tool | yes (X15) |
-| `files` | paths with an optional line number and a count | `grep` (path, first line, number of matches) and `find` (path) | yes (X15) |
+| `checklist` | items with `todo`, `doing`, `done`, `blocked`, `failed` | `goal_update` and `goal_complete` (the steps of the goal of `/goal`); no new tool. Later also `codemode` of `pi-rust` (the calls of the script, while it runs too) | yes (X15) |
+| `files` | paths with an optional line number and a count | `grep` (path, first line, number of matches) and `find` (path). Later also `codemode` of `pi-rust` (the files that the script changed) | yes (X15) |
 
 `progress` already covers a board. `table` and `facts` give the most value next, because two existing tools (`swarm` at its end, `task` at its end) already have the data in `details`.
 

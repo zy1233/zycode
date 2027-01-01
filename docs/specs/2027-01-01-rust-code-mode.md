@@ -5,8 +5,8 @@ Status: decided 2027-01-01 (the user: write it now, without a test of the benefi
 | PR | Content | State |
 |---|---|---|
 | 1 | The crate `crates/zycode-codemode`: the worker process, the script API, the limits. | #314 |
-| 2 | The tool `codemode` in `pi-rust` and in `zypi`: permissions, Auto, Plan mode, `[codemode]`, `/codemode`. Off by default. | this PR |
-| 3 | What the clients show while a script runs, and the user documentation. | not written |
+| 2 | The tool `codemode` in `pi-rust` and in `zypi`: permissions, Auto, Plan mode, `[codemode]`, `/codemode`. Off by default. | #315 |
+| 3 | What the clients show while a script runs, and the user documentation. | this PR |
 
 The Python engine has code mode since 2026-11-24 ([`2026-11-24-code-mode-design.md`](2026-11-24-code-mode-design.md)). This is the same idea with another script language: JavaScript (D4 of the [roadmap](2026-11-25-zycode-refactor-and-roadmap.md), the user, 2026-12-09). A project that has Python scripts keeps `engine = "python"`.
 
@@ -98,12 +98,16 @@ Code: `crates/zycode-acp/src/codemode.rs`.
 - Auto: each call waits for the one before it (`exclusive`), so it is judged on the files as they are then (Invariant 9 d). The guard against a parallel batch ignores the `codemode` call that the script belongs to, and nothing else. The record of a decision has the id of that call (`codemode`).
 - Plan mode: an edit is refused, as for a direct call.
 
-**What is kept.** The client and the session file have one tool call, `codemode`, and no events for the calls inside (Invariant 1). The `details` of the result have the tool and the end of each call, not its arguments.
+**What is kept.** The client and the session file have one tool call, `codemode`, and no events for the calls inside (Invariant 1). The `details` of the result have the tool and the end of each call, and the two blocks below. They do not have the arguments or the results.
+
+**What the client shows.** X15 blocks on the one tool call, so each client has a drawing for them. The kind of the call is `other`, not `execute` as in `pi-python`: a client draws `execute` as a shell command, with no place for blocks. The collapsed line of `zypi` shows the title of the checklist (`3 of 12 calls`). A `checklist` has the calls with the titles of direct calls. It comes while the script runs, at most every 150 ms, and shows 30 calls: those around the first one that has not ended. A `bash` command that ended with an error code is `done`, because the call itself worked. At the end a `files` block has the files that `edit` and `write` changed. It does not have those that a `bash` command changed. A script that fails sends the same blocks, but a reopened session does not show them, because an error has no `details`.
 
 ## 7. Tests
 
 `crates/zycode-codemode/tests/scripts.rs` runs scripts in a real worker, with tools of the test. CI runs them on Linux and Windows, and on macOS after a merge.
 
-`crates/zycode-acp/tests/codemode.rs` runs the real `pi-rust` with a fake model: each permission mode, the order in Auto, Plan mode, the modes of the tool and the time of a question. `crates/zycode-tools/tests/script_tools.rs` has the results.
+`crates/zycode-acp/tests/codemode.rs` runs the real `pi-rust` with a fake model: each permission mode, the order in Auto, Plan mode, the modes of the tool, the time of a question, and the blocks. `crates/zycode-tools/tests/script_tools.rs` has the results.
 
-Not tested: a real model, and a break-out of QuickJS.
+Not tested: a break-out of QuickJS, and a script in Plan mode with a real model (a scripted model covers it).
+
+**With a real model (2027-01-01, `muse-ember-1.1` only).** Asked for a script, the model wrote one that gave the right answer in 15 of 15 runs, and no call passed the permission check without a permission. Not asked, it never used code mode: 0 of 12 small jobs, and 0 of 48 runs of the 24 FrontierHarness Arena Lite tasks, which `bash` does well. Code mode made each request 402 tokens longer there. So it stays off by default (the user, 2027-01-01). A change of the default needs a shown gain, in jobs that `bash` cannot do, such as many MCP calls.

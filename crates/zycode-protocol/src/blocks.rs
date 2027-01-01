@@ -3,8 +3,10 @@
 //!
 //! The value is a list of blocks, each with a `kind`. This version has four kinds: `facts`
 //! (label/value pairs; the final result of `task`), `table` (columns and rows; the final board
-//! of `swarm`, the results of `web_search`), `files` (paths with a line and a count; `grep` and
-//! `find`) and `checklist` (items with a status; the steps of a goal). The progress card of X14 keeps its own key, `_meta["pi/progress"]`.
+//! of `swarm`, the results of `web_search`), `files` (paths with a line and a count; `grep`,
+//! `find`, and the files that a `codemode` script changed) and `checklist` (items with a status;
+//! the steps of a goal, the calls of a `codemode` script). The progress card of X14 keeps its own
+//! key, `_meta["pi/progress"]`.
 //! A block is data: a client draws it with its own controls and never runs it. The `content`
 //! text of the update stays as before, so a client that does not know the key loses nothing.
 //! A client ignores a block of a kind that it does not know.

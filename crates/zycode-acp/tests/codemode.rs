@@ -183,7 +183,8 @@ async fn a_program_reads_with_no_question_and_only_its_output_comes_back() {
     let calls = run.client.updates("tool_call");
     assert_eq!(calls.len(), 1, "{calls:?}");
     assert_eq!(calls[0]["title"], "codemode (3 lines)");
-    assert_eq!(calls[0]["kind"], "execute");
+    // Not `execute`: a client would draw a shell command, with no place for the blocks.
+    assert_eq!(calls[0]["kind"], "other");
 }
 
 #[tokio::test]
@@ -389,4 +390,59 @@ async fn a_program_with_an_error_says_what_ran() {
         text.contains("What these calls did stays done:\n1. write"),
         "{text}"
     );
+}
+
+/// X15: the lists of blocks that the client got for the `codemode` call, in order.
+fn blocks(run: &Run) -> Vec<Value> {
+    let updates = run.client.updates("tool_call_update");
+    let blocks = updates.iter().map(|u| u["_meta"]["pi/blocks"].clone());
+    blocks.filter(Value::is_array).collect()
+}
+
+#[tokio::test]
+async fn the_client_sees_the_calls_while_they_run_and_the_changed_files_at_the_end() {
+    // The second call ends only after the client has seen the first one as done.
+    let code = r#"
+        await tools.write({path: "a.txt", content: "one"});
+        await tools.bash({command: "sleep 1"});
+        await tools.edit({path: "a.txt", edits: [{oldText: "one", newText: "two"}]});
+        await tools.read({path: "missing.txt"}).catch(() => {});
+        return "ok";
+    "#;
+    let (run, text) = Run::result("always-approve", ON, code, reject()).await;
+    assert!(text.contains("ok"), "{text}");
+    let seen = blocks(&run);
+    let running = json!([
+        {"text": "write a.txt", "status": "done"},
+        {"text": "sleep 1", "status": "doing"},
+    ]);
+    assert!(seen.iter().any(|b| b[0]["items"] == running), "{seen:?}");
+    assert_eq!(
+        seen.last().unwrap(),
+        &json!([
+            {"kind": "checklist", "title": "4 of 4 calls, 1 failed", "items": [
+                {"text": "write a.txt", "status": "done"},
+                {"text": "sleep 1", "status": "done"},
+                {"text": "edit a.txt", "status": "done"},
+                {"text": "read missing.txt", "status": "failed"},
+            ]},
+            {"kind": "files", "title": "1 file changed", "items": [{"path": "a.txt"}]},
+        ])
+    );
+}
+
+#[tokio::test]
+async fn a_failed_script_still_shows_what_it_changed() {
+    let code = r#"await tools.write({path: "a.txt", content: "one"}); throw new Error("stop");"#;
+    let (run, text) = Run::result("always-approve", ON, code, reject()).await;
+    assert!(text.contains("stop"), "{text}");
+    let seen = blocks(&run);
+    assert_eq!(seen.last().unwrap()[1]["title"], "1 file changed");
+}
+
+#[tokio::test]
+async fn a_script_with_no_calls_has_no_blocks() {
+    let (run, text) = Run::result("always-approve", ON, "return 1 + 1", reject()).await;
+    assert!(text.contains('2'), "{text}");
+    assert_eq!(blocks(&run), Vec::<Value>::new());
 }

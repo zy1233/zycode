@@ -88,7 +88,7 @@ The **Thinking** menu in the chat header shows the thinking level that the runni
 The package holds two agent programs. The setting `zycode.engine` picks the one that the chat view runs:
 
 - `python` (default): `zycode-agent`, the Python agent. It has all features.
-- `rust`: `pi-rust`, the Rust agent (alpha). It has no `workflow`, no `codemode`, no computer use and no Python extensions. It has run on Linux mostly.
+- `rust`: `pi-rust`, the Rust agent (alpha). It has no `workflow`, no computer use and no Python extensions. After agent 1.12.0 it has its own code mode, off by default (`/codemode on`): the scripts are JavaScript, one card shows the calls of a script, and a call asks as a direct call does. It has run on Linux mostly.
 
 Both read the same `agent.toml`, the same keys and the same chats, so a chat of one opens in the other. After you change the setting, the extension asks to restart the agent. The setting is not used while `zycode.agentPath` is set. The Agents window does not read it: its daemon has its own engine. **Run setup** always uses the Python agent, because only that one has the setup questions; the result is for both.
 
