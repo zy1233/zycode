@@ -309,7 +309,7 @@ pub fn tool_kind(tool_name: Option<&str>) -> &'static str {
     match tool_name.unwrap_or("") {
         "read" => "read",
         "edit" | "write" => "edit",
-        "bash" | "codemode" => "execute",
+        "bash" => "execute",
         "grep" | "find" | "ls" | "tool_search" => "search",
         _ => "other",
     }

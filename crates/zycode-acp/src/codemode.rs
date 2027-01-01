@@ -8,19 +8,26 @@
 //! it left them (invariant 9d).
 //!
 //! The calls are not in the session file and the client gets no tool call for them (invariant
-//! 1): the one tool call is `codemode`, and its result says what ran.
+//! 1): the one tool call is `codemode`, and its result says what ran. While the script runs, the
+//! client shows its calls as a checklist, and at the end the files that it changed (X15).
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use async_trait::async_trait;
 use serde_json::{Map, Value, json};
 use tokio_util::sync::CancellationToken;
 use zycode_codemode::report::{Options, report};
-use zycode_codemode::{CallStatus, Clock, Limits, Outcome, ToolCall, ToolHost, ToolMeta, Worker};
+use zycode_codemode::{
+    CallRecord, CallStatus, Clock, Limits, Outcome, ToolCall, ToolHost, ToolMeta, Worker,
+};
 use zycode_core::agent_loop::BeforeToolCallResult;
 use zycode_core::tool::UpdateSink;
 use zycode_core::{AgentTool, ContentBlock, ExecutionMode, ToolAnnotations, ToolRef, ToolResult};
+use zycode_protocol::BLOCK_MAX_CHECKLIST;
+use zycode_tools::blocks::{FileEntry, block_cell, counted, files_block};
+
+use crate::projection::tool_title;
 
 /// For `main` of each program that has the agent in it: the worker is the program itself.
 pub use zycode_codemode::run_if_worker;
@@ -40,6 +47,10 @@ pub const COMMAND_USAGE: &str = "Usage: /codemode [status | on | only | off]";
 pub const ENTRY_TYPE: &str = "pi.codemode_mode";
 
 const MIN_TIMEOUT_MS: u64 = 1_000;
+
+/// How often the client gets the calls of a script that runs: a script can make a hundred calls
+/// in a second.
+const SHOW_EVERY: Duration = Duration::from_millis(150);
 
 /// Whether the model has the tool.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -307,7 +318,7 @@ impl AgentTool for CodemodeTool {
         tool_call_id: &str,
         args: Value,
         signal: CancellationToken,
-        _on_update: UpdateSink,
+        on_update: UpdateSink,
     ) -> Result<ToolResult, String> {
         let code = args.get("code").and_then(Value::as_str).unwrap_or_default();
         let most = self.settings.timeout_seconds;
@@ -326,12 +337,22 @@ impl AgentTool for CodemodeTool {
             tools: &self.tools,
             parent: tool_call_id,
             run: uuid::Uuid::new_v4().simple().to_string()[..8].to_string(),
+            view: Mutex::default(),
         };
         let worker = Worker::this_program().map_err(|e| start_error(&e))?;
-        let outcome =
-            zycode_codemode::run(&worker, code, &metas(&self.tools), &host, &limits, &signal)
-                .await
-                .map_err(|e| start_error(&e))?;
+        let metas = metas(&self.tools);
+        let mut run = std::pin::pin!(zycode_codemode::run(
+            &worker, code, &metas, &host, &limits, &signal
+        ));
+        let mut tick = tokio::time::interval(SHOW_EVERY);
+        let outcome = loop {
+            tokio::select! {
+                outcome = &mut run => break outcome.map_err(|e| start_error(&e))?,
+                _ = tick.tick() => host.show(&on_update),
+            }
+        };
+        // Here, not only in the result: a script that failed gives an error, which has no blocks.
+        host.show(&on_update);
         let report = report(
             &outcome,
             &Options {
@@ -343,7 +364,11 @@ impl AgentTool for CodemodeTool {
         if report.failed {
             return Err(report.text);
         }
-        let details = details(&outcome);
+        let mut details = details(&outcome);
+        let blocks = host.blocks();
+        if !blocks.is_empty() {
+            details["blocks"] = blocks.into();
+        }
         let mut content = vec![ContentBlock::text(report.text)];
         content.extend(outcome.images.into_iter().map(|image| ContentBlock::Image {
             data: image.data,
@@ -368,8 +393,8 @@ fn start_error(error: &std::io::Error) -> String {
     format!("The process for the script did not start: {error}. Call the tools directly.")
 }
 
-/// What the session file keeps of the calls: the tools and how each call ended, not the
-/// arguments and not the results.
+/// What the session file keeps of all calls: the tools and how each call ended, not the
+/// arguments and not the results. (The checklist has the titles of some.)
 fn details(outcome: &Outcome) -> Value {
     let calls: Vec<Value> = outcome
         .calls
@@ -397,12 +422,108 @@ struct Host<'a> {
     /// Keeps the ids of the calls apart from those of other scripts: the ids of the model can
     /// come again.
     run: String,
+    view: Mutex<View>,
+}
+
+/// What the client sees of a script.
+#[derive(Default)]
+struct View {
+    checklist: Option<Value>,
+    /// The files that `edit` and `write` changed, in order.
+    changed: Vec<String>,
+    /// It changed after the last time that the client got it.
+    new: bool,
 }
 
 impl Host<'_> {
     fn tool(&self, name: &str) -> Option<&ToolRef> {
         self.tools.iter().find(|tool| tool.name() == name)
     }
+
+    fn view(&self) -> std::sync::MutexGuard<'_, View> {
+        self.view.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The result blocks (X15): the calls, and the changed files.
+    fn blocks(&self) -> Vec<Value> {
+        let view = self.view();
+        let mut blocks: Vec<Value> = view.checklist.iter().cloned().collect();
+        if !view.changed.is_empty() {
+            let title = format!("{} changed", counted(view.changed.len(), "file", "files"));
+            let entry = |path: &String| FileEntry {
+                path: path.clone(),
+                line: None,
+                count: None,
+            };
+            let entries: Vec<FileEntry> = view.changed.iter().map(entry).collect();
+            blocks.push(files_block(&title, &entries));
+        }
+        blocks
+    }
+
+    /// Send the blocks when there is something new in them.
+    fn show(&self, on_update: &UpdateSink) {
+        if !std::mem::take(&mut self.view().new) {
+            return;
+        }
+        on_update(ToolResult {
+            content: Vec::new(),
+            details: json!({"blocks": self.blocks()}),
+            terminate: None,
+            event_details: None,
+        });
+    }
+}
+
+/// The calls as a `checklist` block, with the titles of direct calls. Of more calls than the
+/// block takes, it shows those around the first call that has not ended, or the last ones.
+fn checklist(calls: &[CallRecord]) -> Value {
+    let open = |record: &CallRecord| {
+        matches!(
+            record.status,
+            CallStatus::Waiting | CallStatus::Running | CallStatus::NotStarted
+        )
+    };
+    let count = |test: &dyn Fn(&CallRecord) -> bool| calls.iter().filter(|r| test(r)).count();
+    let mut title = format!(
+        "{} of {}",
+        count(&|r| !open(r)),
+        counted(calls.len(), "call", "calls")
+    );
+    for (n, what) in [
+        (
+            count(&|r| matches!(r.status, CallStatus::Failed(_))),
+            "failed",
+        ),
+        (count(&|r| r.status == CallStatus::Stopped), "stopped"),
+    ] {
+        if n > 0 {
+            title.push_str(&format!(", {n} {what}"));
+        }
+    }
+    let first = calls
+        .iter()
+        .position(open)
+        .map_or(usize::MAX, |index| {
+            index.saturating_sub(BLOCK_MAX_CHECKLIST / 3)
+        })
+        .min(calls.len().saturating_sub(BLOCK_MAX_CHECKLIST));
+    let items: Vec<Value> = calls[first..]
+        .iter()
+        .take(BLOCK_MAX_CHECKLIST)
+        .map(|record| {
+            json!({
+                "text": block_cell(&tool_title(&record.call.tool, &record.call.args)),
+                "status": match record.status {
+                    CallStatus::Waiting | CallStatus::NotStarted => "todo",
+                    CallStatus::Running => "doing",
+                    CallStatus::Done => "done",
+                    CallStatus::Failed(_) | CallStatus::Stopped => "failed",
+                },
+            })
+        })
+        .collect();
+    json!({"kind": "checklist", "title": title, "items": items})
 }
 
 #[async_trait]
@@ -451,8 +572,26 @@ impl ToolHost for Host<'_> {
         let result = tool
             .execute(&id, args.clone(), cancel.clone(), quiet)
             .await?;
+        if matches!(tool.name(), "edit" | "write")
+            && let Some(path) = args.get("path").and_then(Value::as_str)
+        {
+            let mut view = self.view();
+            if !view.changed.iter().any(|changed| changed == path) {
+                view.changed.push(path.to_string());
+                view.new = true;
+            }
+        }
         let note = self.session.after(tool.name(), &args, cancel).await;
         Ok(script_value(tool.name(), result, note))
+    }
+
+    fn progress(&self, calls: &[CallRecord]) {
+        // At the end of a script with no calls too.
+        if !calls.is_empty() {
+            let mut view = self.view();
+            view.checklist = Some(checklist(calls));
+            view.new = true;
+        }
     }
 }
 
@@ -533,6 +672,53 @@ mod tests {
             script_value("read", picture, None),
             json!({"data": "AAAA", "mimeType": "image/png"})
         );
+    }
+
+    #[test]
+    fn the_checklist_shows_the_calls_that_matter_now() {
+        let record = |seq: u64, status: CallStatus| CallRecord {
+            call: ToolCall {
+                seq,
+                tool: "read".into(),
+                args: json!({"path": format!("{seq}.txt")}),
+            },
+            status,
+        };
+        let few = checklist(&[
+            record(1, CallStatus::Done),
+            record(2, CallStatus::Failed("no".into())),
+            record(3, CallStatus::Running),
+            record(4, CallStatus::Waiting),
+        ]);
+        assert_eq!(
+            few,
+            json!({"kind": "checklist", "title": "2 of 4 calls, 1 failed", "items": [
+                {"text": "read 1.txt", "status": "done"},
+                {"text": "read 2.txt", "status": "failed"},
+                {"text": "read 3.txt", "status": "doing"},
+                {"text": "read 4.txt", "status": "todo"},
+            ]})
+        );
+
+        let many = |ended: u64| {
+            let calls: Vec<CallRecord> = (1..=100)
+                .map(|seq| {
+                    let status = if seq <= ended {
+                        CallStatus::Done
+                    } else {
+                        CallStatus::Waiting
+                    };
+                    record(seq, status)
+                })
+                .collect();
+            let block = checklist(&calls);
+            let items = block["items"].as_array().unwrap();
+            assert_eq!(items.len(), 30);
+            (items[0]["text"].clone(), items[29]["text"].clone())
+        };
+        assert_eq!(many(0), ("read 1.txt".into(), "read 30.txt".into()));
+        assert_eq!(many(50), ("read 41.txt".into(), "read 70.txt".into()));
+        assert_eq!(many(100), ("read 71.txt".into(), "read 100.txt".into()));
     }
 
     #[test]
