@@ -197,8 +197,8 @@ pub struct PromptOptions {
     pub swarm_mode: bool,
     /// Plan mode is on (`MODE_GUIDELINE` of [`crate::plan`]); `Some(true)`: with PDD Kit.
     pub plan_mode: Option<bool>,
-    /// Optional assistant display name and persona from `[avatar]` in `<home>/agent.toml`,
-    /// present only when explicitly customized beyond defaults.
+    /// Optional custom assistant persona from `[avatar]` in `<home>/agent.toml`,
+    /// present only when explicitly opted in via `persona_enabled = true`.
     pub avatar_persona: Option<String>,
     /// The PDD Kit bridge loaded this session's environment ([`crate::pdd_kit::prompt_block`]):
     /// its text, after `append_system_prompt`.
@@ -996,17 +996,85 @@ mod tests {
     }
 
     #[test]
-    fn avatar_persona_is_included_only_when_customized() {
+    fn switching_builtin_avatars_leaves_system_prompt_byte_identical() {
         let cwd = Path::new("/work");
-        let default_prompt = build_system_prompt(cwd, &["read"], &PromptOptions::default());
-        assert!(!default_prompt.contains("## Assistant Identity"));
+        let home = tempfile::tempdir().unwrap();
+        let baseline = build_system_prompt(cwd, &["read", "bash"], &PromptOptions::default());
 
-        let block = zycode_protocol::render_avatar_persona_prompt(&zycode_protocol::AvatarConfig {
+        // Switching across every built-in preset, changing display names, hiding the avatar,
+        // or storing draft persona text while persona_enabled=false must NOT change a single byte.
+        let cases = [
+            zycode_protocol::AvatarConfig {
+                enabled: true,
+                name: "Pipi".to_owned(),
+                active_id: "preset:pipi".to_owned(),
+                persona_enabled: false,
+                persona: String::new(),
+            },
+            zycode_protocol::AvatarConfig {
+                enabled: true,
+                name: "Mochi".to_owned(),
+                active_id: "preset:mochi".to_owned(),
+                persona_enabled: false,
+                persona: String::new(),
+            },
+            zycode_protocol::AvatarConfig {
+                enabled: true,
+                name: "Kuro".to_owned(),
+                active_id: "preset:kuro".to_owned(),
+                persona_enabled: false,
+                persona: String::new(),
+            },
+            zycode_protocol::AvatarConfig {
+                enabled: false,
+                name: "Custom Display Name".to_owned(),
+                active_id: "preset:kuro".to_owned(),
+                persona_enabled: false,
+                persona: "Draft persona not opted in.".to_owned(),
+            },
+        ];
+
+        for cfg in &cases {
+            zycode_protocol::save_avatar_config(home.path(), cfg).unwrap();
+            let loaded = zycode_protocol::inspect_avatar_config(home.path());
+            let opts = PromptOptions {
+                avatar_persona: zycode_protocol::render_avatar_persona_prompt(&loaded),
+                ..PromptOptions::default()
+            };
+            let prompt = build_system_prompt(cwd, &["read", "bash"], &opts);
+            assert_eq!(
+                prompt.as_bytes(),
+                baseline.as_bytes(),
+                "system prompt must stay byte-identical for avatar config {cfg:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn avatar_persona_is_included_only_when_opted_in_without_display_name() {
+        let cwd = Path::new("/work");
+        let home = tempfile::tempdir().unwrap();
+        let baseline = build_system_prompt(cwd, &["read"], &PromptOptions::default());
+        assert!(!baseline.contains("## Assistant Persona"));
+        assert!(!baseline.contains("## Assistant Identity"));
+
+        let cfg = zycode_protocol::AvatarConfig {
+            enabled: false,
             name: "Marlo".to_owned(),
+            active_id: "preset:mochi".to_owned(),
+            persona_enabled: true,
             persona: "Calm and direct coding partner.".to_owned(),
-            ..zycode_protocol::AvatarConfig::default()
-        })
-        .expect("custom persona should render");
+        };
+        zycode_protocol::save_avatar_config(home.path(), &cfg).unwrap();
+        let loaded = zycode_protocol::inspect_avatar_config(home.path());
+        let block = zycode_protocol::render_avatar_persona_prompt(&loaded)
+            .expect("opted-in persona should render");
+        assert_eq!(
+            block,
+            "## Assistant Persona\nCalm and direct coding partner."
+        );
+        assert!(!block.contains("Marlo"));
+
         let with_persona = build_system_prompt(
             cwd,
             &["read"],
@@ -1016,5 +1084,6 @@ mod tests {
             },
         );
         assert!(with_persona.contains(&block));
+        assert!(!with_persona.contains("Marlo"));
     }
 }

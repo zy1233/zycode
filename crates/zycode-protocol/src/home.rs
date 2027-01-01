@@ -2834,15 +2834,6 @@ pub fn collect_referenced_secret_envs(home_dir: &Path) -> Vec<String> {
             names.insert(def.to_owned());
         }
     }
-    if let Some(ref env_name) = doc.avatar.image_api_key_env {
-        if !env_name.trim().is_empty() {
-            names.insert(env_name.trim().to_owned());
-        }
-    } else if let Some(def) =
-        crate::avatar::default_image_api_key_env(doc.avatar.image_provider.as_deref())
-    {
-        names.insert(def.to_owned());
-    }
     for srv in load_user_mcp_servers(home_dir) {
         for v in srv.env.values() {
             extract_placeholder_env_vars(v, &mut names);

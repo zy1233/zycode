@@ -649,11 +649,11 @@ async def create_session_harness(
     return harness
 
 
-_DEFAULT_AVATAR_NAME = "Pipi"
-
-
 def _read_avatar_persona_block(home: Path) -> str | None:
-    """Render ``## Assistant Identity`` from ``<home>/agent.toml`` ``[avatar]`` when customized."""
+    """Render ``## Assistant Persona`` from ``<home>/agent.toml`` ``[avatar]`` only when opted in.
+
+    Avatar appearance and display ``name`` never alter the system prompt.
+    """
     config_path = home / "agent.toml"
     if not config_path.is_file():
         return None
@@ -664,21 +664,10 @@ def _read_avatar_persona_block(home: Path) -> str | None:
     table = parsed.get("avatar")
     if not isinstance(table, dict):
         return None
-    raw_name = table.get("name")
-    raw_persona = table.get("persona")
-    if raw_name is None:
-        name = _DEFAULT_AVATAR_NAME
-    elif isinstance(raw_name, str):
-        name = raw_name.strip()
-    else:
-        name = ""
-    persona = raw_persona.strip() if isinstance(raw_persona, str) else ""
-    custom_name = bool(name) and name != _DEFAULT_AVATAR_NAME
-    if not custom_name and not persona:
+    if table.get("persona_enabled") is not True:
         return None
-    lines = ["## Assistant Identity"]
-    if name:
-        lines.append(f'Your display name is "{name}".')
-    if persona:
-        lines.append(persona)
-    return "\n".join(lines)
+    raw_persona = table.get("persona")
+    persona = raw_persona.strip() if isinstance(raw_persona, str) else ""
+    if not persona:
+        return None
+    return f"## Assistant Persona\n{persona}"

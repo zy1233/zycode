@@ -1,8 +1,9 @@
 //! Canonical Agent Avatar & Persona configuration (`[avatar]` in `<home>/agent.toml`)
 //! and local asset storage under `<home>/avatars/<face_id>/`.
 //!
-//! Secrets (image provider API keys) NEVER live here or in `agent.toml`: only the
-//! environment/keychain variable name (`image_api_key_env`) is persisted.
+//! Companion appearance (`enabled`, `active_id`) and display `name` are strictly visual and
+//! never alter agent system prompts. Custom persona text is injected only when explicitly
+//! opted in via `persona_enabled = true`.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -11,9 +12,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
-use crate::home::{
-    atomic_write_file, has_control_or_newline, is_valid_env_name, set_owner_only_dir,
-};
+use crate::home::{atomic_write_file, has_control_or_newline, set_owner_only_dir};
 
 /// Default assistant display name when `[avatar].name` is unset.
 pub const DEFAULT_AVATAR_NAME: &str = "Pipi";
@@ -23,9 +22,6 @@ pub const DEFAULT_AVATAR_ACTIVE_ID: &str = "preset:pipi";
 
 /// Built-in preset slugs shipped directly in the desktop/mobile UI.
 pub const BUILTIN_AVATAR_PRESETS: &[&str] = &["pipi", "mochi", "kuro"];
-
-/// Supported BYOK image providers for Avatar Studio.
-pub const VALID_IMAGE_PROVIDERS: &[&str] = &["openai", "gemini", "dashscope", "openai-compatible"];
 
 /// Maximum allowed byte size for an imported image avatar (10 MiB).
 pub const MAX_AVATAR_IMAGE_BYTES: u64 = 10 * 1024 * 1024;
@@ -110,20 +106,17 @@ fn default_avatar_active_id() -> String {
 pub struct AvatarConfig {
     #[serde(default = "default_avatar_enabled")]
     pub enabled: bool,
+    /// Display-only companion name shown in desktop/mobile UI (never injected into system prompt).
     #[serde(default = "default_avatar_name")]
     pub name: String,
+    /// Explicit opt-in switch controlling whether `persona` is appended to the system prompt.
+    #[serde(default)]
+    pub persona_enabled: bool,
+    /// Optional custom assistant persona instructions (active only when `persona_enabled` is true).
     #[serde(default)]
     pub persona: String,
     #[serde(default = "default_avatar_active_id")]
     pub active_id: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub image_provider: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub image_model: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub image_base_url: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub image_api_key_env: Option<String>,
 }
 
 impl Default for AvatarConfig {
@@ -131,61 +124,27 @@ impl Default for AvatarConfig {
         Self {
             enabled: true,
             name: DEFAULT_AVATAR_NAME.to_owned(),
+            persona_enabled: false,
             persona: String::new(),
             active_id: DEFAULT_AVATAR_ACTIVE_ID.to_owned(),
-            image_provider: None,
-            image_model: None,
-            image_base_url: None,
-            image_api_key_env: None,
         }
     }
 }
 
-/// Default API key environment variable name for an image provider.
-pub fn default_image_api_key_env(provider: Option<&str>) -> Option<&'static str> {
-    match provider
-        .map(str::trim)
-        .unwrap_or("")
-        .to_ascii_lowercase()
-        .as_str()
-    {
-        "openai" | "openai-compatible" => Some("OPENAI_API_KEY"),
-        "gemini" | "google" | "google_genai" => Some("GEMINI_API_KEY"),
-        "dashscope" | "bailian" => Some("DASHSCOPE_API_KEY"),
-        _ => None,
-    }
-}
-
-/// Default image generation model ID for an image provider.
-pub fn default_image_model_for_provider(provider: &str) -> Option<&'static str> {
-    match provider.trim().to_ascii_lowercase().as_str() {
-        "openai" | "openai-compatible" => Some("gpt-image-1"),
-        "gemini" | "google" | "google_genai" => Some("gemini-2.5-flash-image"),
-        "dashscope" | "bailian" => Some("qwen-image-plus"),
-        _ => None,
-    }
-}
-
-/// Render an optional `## Assistant Identity` prompt block for `pi-rust` and `pi-python`.
+/// Render an optional `## Assistant Persona` prompt block for `pi-rust` and `pi-python`.
 ///
-/// Returns `None` when the user has not customized the persona or name beyond defaults,
-/// keeping stock system prompts byte-identical.
+/// Avatar appearance (`enabled`, `active_id`) and display `name` NEVER alter the system prompt.
+/// Returns `Some(...)` only when the user explicitly opts in via `persona_enabled = true` AND
+/// provides non-empty `persona` text.
 pub fn render_avatar_persona_prompt(cfg: &AvatarConfig) -> Option<String> {
-    let name = cfg.name.trim();
-    let persona = cfg.persona.trim();
-    let custom_name = !name.is_empty() && name != DEFAULT_AVATAR_NAME;
-    if !custom_name && persona.is_empty() {
+    if !cfg.persona_enabled {
         return None;
     }
-    let mut lines = Vec::with_capacity(3);
-    lines.push("## Assistant Identity".to_owned());
-    if !name.is_empty() {
-        lines.push(format!("Your display name is \"{name}\"."));
+    let persona = cfg.persona.trim();
+    if persona.is_empty() {
+        return None;
     }
-    if !persona.is_empty() {
-        lines.push(persona.to_owned());
-    }
-    Some(lines.join("\n"))
+    Some(format!("## Assistant Persona\n{persona}"))
 }
 
 /// Validate a custom avatar face identifier (`[a-zA-Z0-9_-]{1,64}`, never `.` or path separators).
@@ -242,39 +201,6 @@ pub fn validate_avatar_config(cfg: &AvatarConfig) -> Result<(), String> {
         return Err("avatar persona must not contain control characters".to_owned());
     }
     validate_active_avatar_id(&cfg.active_id)?;
-
-    if let Some(ref provider) = cfg.image_provider {
-        let p = provider.trim();
-        if !p.is_empty() && !VALID_IMAGE_PROVIDERS.contains(&p) {
-            return Err(format!(
-                "unsupported image_provider '{p}' (expected one of: {})",
-                VALID_IMAGE_PROVIDERS.join(", ")
-            ));
-        }
-    }
-    if let Some(ref model) = cfg.image_model {
-        let m = model.trim();
-        if !m.is_empty() && has_control_or_newline(m) {
-            return Err("image_model must be a single-line string".to_owned());
-        }
-    }
-    if let Some(ref url) = cfg.image_base_url {
-        let u = url.trim();
-        if !u.is_empty() {
-            if has_control_or_newline(u) || u.chars().any(char::is_whitespace) {
-                return Err("image_base_url must not contain spaces or control characters".into());
-            }
-            if !(u.starts_with("https://") || u.starts_with("http://")) {
-                return Err("image_base_url must start with http:// or https://".into());
-            }
-        }
-    }
-    if let Some(ref env_name) = cfg.image_api_key_env {
-        let e = env_name.trim();
-        if !e.is_empty() && !is_valid_env_name(e) {
-            return Err(format!("invalid image_api_key_env '{e}'"));
-        }
-    }
     Ok(())
 }
 
@@ -295,6 +221,9 @@ pub fn parse_avatar_config(value: Option<&toml::Value>) -> AvatarConfig {
     {
         cfg.name = name.to_owned();
     }
+    if let Some(persona_enabled) = tbl.get("persona_enabled").and_then(toml::Value::as_bool) {
+        cfg.persona_enabled = persona_enabled;
+    }
     if let Some(persona) = tbl.get("persona").and_then(toml::Value::as_str) {
         cfg.persona = persona.to_owned();
     }
@@ -307,30 +236,6 @@ pub fn parse_avatar_config(value: Option<&toml::Value>) -> AvatarConfig {
     {
         cfg.active_id = active_id.to_owned();
     }
-    cfg.image_provider = tbl
-        .get("image_provider")
-        .and_then(toml::Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned);
-    cfg.image_model = tbl
-        .get("image_model")
-        .and_then(toml::Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned);
-    cfg.image_base_url = tbl
-        .get("image_base_url")
-        .and_then(toml::Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned);
-    cfg.image_api_key_env = tbl
-        .get("image_api_key_env")
-        .and_then(toml::Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned);
     cfg
 }
 
@@ -352,29 +257,22 @@ pub(crate) fn write_avatar_config_into_doc(doc: &mut toml_edit::DocumentMut, cfg
             t.insert(key, toml_edit::value(val));
         }
     };
-    let set_opt_str = |t: &mut dyn toml_edit::TableLike, key: &str, val: Option<&str>| {
-        if let Some(v) = val.map(str::trim).filter(|s| !s.is_empty()) {
-            set_str(t, key, v);
+    let set_bool = |t: &mut dyn toml_edit::TableLike, key: &str, val: bool| {
+        if let Some(existing) = t.get_mut(key) {
+            *existing = toml_edit::value(val);
         } else {
-            t.remove(key);
+            t.insert(key, toml_edit::value(val));
         }
     };
-    if let Some(existing) = tbl.get_mut("enabled") {
-        *existing = toml_edit::value(cfg.enabled);
-    } else {
-        tbl.insert("enabled", toml_edit::value(cfg.enabled));
-    }
+    set_bool(tbl, "enabled", cfg.enabled);
     set_str(tbl, "name", cfg.name.trim());
+    set_bool(tbl, "persona_enabled", cfg.persona_enabled);
     if cfg.persona.trim().is_empty() {
         tbl.remove("persona");
     } else {
         set_str(tbl, "persona", cfg.persona.trim());
     }
     set_str(tbl, "active_id", cfg.active_id.trim());
-    set_opt_str(tbl, "image_provider", cfg.image_provider.as_deref());
-    set_opt_str(tbl, "image_model", cfg.image_model.as_deref());
-    set_opt_str(tbl, "image_base_url", cfg.image_base_url.as_deref());
-    set_opt_str(tbl, "image_api_key_env", cfg.image_api_key_env.as_deref());
 }
 
 /// Inspect `[avatar]` from `<home>/agent.toml`, returning defaults when absent.
@@ -478,11 +376,6 @@ pub struct AvatarResolvedMedia {
 /// Directory containing all custom avatars (`<home>/avatars`).
 pub fn avatars_dir(home_dir: &Path) -> PathBuf {
     home_dir.join("avatars")
-}
-
-/// Directory for staging candidate portraits before adoption (`<home>/avatars/.staging`).
-pub fn avatars_staging_dir(home_dir: &Path) -> PathBuf {
-    avatars_dir(home_dir).join(".staging")
 }
 
 /// Validated directory path for a custom avatar face (`<home>/avatars/<face_id>`).
@@ -974,67 +867,78 @@ mod tests {
             &AvatarConfig {
                 enabled: true,
                 name: "Marlo".to_owned(),
+                persona_enabled: true,
                 persona: "Warm, concise pair programmer.".to_owned(),
                 active_id: "preset:mochi".to_owned(),
-                image_provider: Some("openai".to_owned()),
-                image_model: Some("gpt-image-1".to_owned()),
-                image_base_url: Some("https://api.openai.com/v1".to_owned()),
-                image_api_key_env: Some("OPENAI_API_KEY".to_owned()),
             },
         )
         .unwrap();
 
         assert_eq!(saved.name, "Marlo");
         assert_eq!(saved.active_id, "preset:mochi");
-        assert_eq!(saved.image_provider.as_deref(), Some("openai"));
-        assert_eq!(saved.image_api_key_env.as_deref(), Some("OPENAI_API_KEY"));
+        assert!(saved.persona_enabled);
+        assert_eq!(saved.persona, "Warm, concise pair programmer.");
 
         let raw = std::fs::read_to_string(&cfg_path).unwrap();
         assert!(raw.contains("# keep my comment"));
         assert!(raw.contains("permission = \"auto\""));
         assert!(raw.contains("[avatar]"));
+        assert!(raw.contains("persona_enabled = true"));
     }
 
     #[test]
-    fn render_persona_prompt_omits_default_and_formats_custom() {
+    fn render_persona_prompt_ignores_display_name_and_requires_opt_in() {
         assert_eq!(render_avatar_persona_prompt(&AvatarConfig::default()), None);
 
-        let named_only = AvatarConfig {
+        // Changing display name, switching built-in preset, or hiding avatar never injects prompt text.
+        let preset_switch = AvatarConfig {
+            enabled: true,
             name: "Kuro".to_owned(),
-            ..AvatarConfig::default()
+            active_id: "preset:kuro".to_owned(),
+            persona_enabled: false,
+            persona: String::new(),
         };
-        let rendered = render_avatar_persona_prompt(&named_only).unwrap();
-        assert!(rendered.contains("## Assistant Identity"));
-        assert!(rendered.contains("Your display name is \"Kuro\"."));
+        assert_eq!(render_avatar_persona_prompt(&preset_switch), None);
 
-        let with_persona = AvatarConfig {
-            name: "Pipi".to_owned(),
+        // Saved persona text stays inactive until persona_enabled is explicitly turned on.
+        let opted_out = AvatarConfig {
+            enabled: true,
+            name: "Mochi".to_owned(),
+            active_id: "preset:mochi".to_owned(),
+            persona_enabled: false,
             persona: "Speak warmly and keep updates brief.".to_owned(),
-            ..AvatarConfig::default()
         };
-        let rendered = render_avatar_persona_prompt(&with_persona).unwrap();
-        assert!(rendered.contains("Speak warmly and keep updates brief."));
+        assert_eq!(render_avatar_persona_prompt(&opted_out), None);
+
+        // Opted-in persona renders only the persona text, never the display name.
+        let opted_in = AvatarConfig {
+            enabled: false,
+            name: "Mochi".to_owned(),
+            active_id: "preset:mochi".to_owned(),
+            persona_enabled: true,
+            persona: "Speak warmly and keep updates brief.".to_owned(),
+        };
+        let rendered = render_avatar_persona_prompt(&opted_in).unwrap();
+        assert_eq!(
+            rendered,
+            "## Assistant Persona\nSpeak warmly and keep updates brief."
+        );
+        assert!(!rendered.contains("Mochi"));
     }
 
     #[test]
-    fn rejects_path_traversal_and_invalid_providers() {
+    fn rejects_path_traversal_and_invalid_avatar_fields() {
         assert!(validate_face_id("../etc").is_err());
         assert!(validate_face_id(".staging").is_err());
         assert!(validate_face_id("a/b").is_err());
         assert!(validate_active_avatar_id("preset:unknown").is_err());
         assert!(validate_active_avatar_id("preset:pipi").is_ok());
 
-        let bad_provider = AvatarConfig {
-            image_provider: Some("not-a-provider".to_owned()),
+        let bad_name = AvatarConfig {
+            name: "Line1\nLine2".to_owned(),
             ..AvatarConfig::default()
         };
-        assert!(validate_avatar_config(&bad_provider).is_err());
-
-        let bad_url = AvatarConfig {
-            image_base_url: Some("file:///etc/passwd".to_owned()),
-            ..AvatarConfig::default()
-        };
-        assert!(validate_avatar_config(&bad_url).is_err());
+        assert!(validate_avatar_config(&bad_name).is_err());
     }
 
     #[test]
