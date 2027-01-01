@@ -56,10 +56,10 @@ A check of the chain with one attempt for each task. It does not compare the pro
 
 | Program | Counted | Passed | Requests | Input | Cached | Output | Requests without a token count | Own input count | Cost, $ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| off | 18 | 18 | 296 | 5,279,189 | 94% | 273,768 | 0 | 5,279,189 | 0.1288 |
-| on | 18 | 17 | 330 | 9,062,720 | 96% | 299,497 | 0 | 9,062,720 | 0.1487 |
+| off | 19 | 19 | 318 | 5,551,064 | 94% | 296,639 | 0 | 5,551,064 | 0.1386 |
+| on | 19 | 18 | 345 | 9,202,327 | 96% | 344,301 | 0 | 9,202,327 | 0.1656 |
 
-Spent in all: $0.2782 of $0.85, with the checks and the runs that do not count.
+Spent in all: $0.3049 of $0.85, with the checks and the runs that do not count.
 
 | Task | Program | Counted | Pass | Requests | Failed | Input | Output | Cost, $ | Time, s | Note |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -99,6 +99,8 @@ Spent in all: $0.2782 of $0.85, with the checks and the runs that do not count.
 | pytorch-model-cli | on | yes | False | 32 | 0 | 821,124 | 27,482 | 0.0140 | 174.6 | look at: web 1 |
 | dna-insert | off | yes | True | 14 | 0 | 181,027 | 21,319 | 0.0094 | 116.3 |  |
 | dna-insert | on | yes | True | 70 | 0 | 4,940,811 | 83,832 | 0.0483 | 377.2 | look at: web 5, search 3 |
+| large-scale-text-editing | off | yes | True | 22 | 0 | 271,875 | 22,871 | 0.0098 | 271.0 |  |
+| large-scale-text-editing | on | yes | True | 15 | 0 | 139,607 | 44,804 | 0.0169 | 348.7 |  |
 
 To look at, before a pass counts (a mark is no verdict):
 
