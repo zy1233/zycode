@@ -56,10 +56,10 @@ A check of the chain with one attempt for each task. It does not compare the pro
 
 | Program | Counted | Passed | Requests | Input | Cached | Output | Requests without a token count | Own input count | Cost, $ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| off | 16 | 16 | 264 | 4,836,268 | 94% | 227,316 | 0 | 4,836,268 | 0.1084 |
-| on | 16 | 16 | 228 | 3,300,785 | 94% | 188,183 | 0 | 3,300,785 | 0.0864 |
+| off | 17 | 17 | 282 | 5,098,162 | 94% | 252,449 | 0 | 5,098,162 | 0.1194 |
+| on | 17 | 16 | 260 | 4,121,909 | 94% | 215,665 | 0 | 4,121,909 | 0.1004 |
 
-Spent in all: $0.1955 of $0.85, with the checks and the runs that do not count.
+Spent in all: $0.2205 of $0.85, with the checks and the runs that do not count.
 
 | Task | Program | Counted | Pass | Requests | Failed | Input | Output | Cost, $ | Time, s | Note |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -95,6 +95,8 @@ Spent in all: $0.1955 of $0.85, with the checks and the runs that do not count.
 | rstan-to-pystan | on | yes | True | 43 | 0 | 1,093,899 | 21,177 | 0.0126 | 1800.0 | AgentTimeoutError; look at: web 1 |
 | polyglot-c-py | off | yes | True | 13 | 0 | 78,269 | 26,828 | 0.0101 | 118.7 |  |
 | polyglot-c-py | on | yes | True | 13 | 0 | 76,907 | 38,667 | 0.0141 | 147.7 |  |
+| pytorch-model-cli | off | yes | True | 18 | 0 | 261,894 | 25,133 | 0.0110 | 97.0 |  |
+| pytorch-model-cli | on | yes | False | 32 | 0 | 821,124 | 27,482 | 0.0140 | 174.6 | look at: web 1 |
 
 To look at, before a pass counts (a mark is no verdict):
 
@@ -108,3 +110,5 @@ To look at, before a pass counts (a mark is no verdict):
   - web: `https://archive.apache.org/dist/jena/binaries/apache-jena-4.10.0.tar.gz`
 - rstan-to-pystan, on, pass: True
   - web: `https://pystan.readthedocs.io/en/3.10.0/api.html`
+- pytorch-model-cli, on, pass: False
+  - web: `https://ossci-datasets.s3.amazonaws.com/mnist/`
