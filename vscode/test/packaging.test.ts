@@ -452,6 +452,15 @@ describe("manifest contributions", () => {
     expect(command?.category).toBe("zycode");
   });
 
+  it("says what the Rust agent does not have, and that its code mode is off by default", () => {
+    // The same facts as the README's list of the two agents.
+    const setting = manifest.contributes.configuration.properties["zycode.engine"];
+    const rust: string = setting.enumDescriptions[setting.enum.indexOf("rust")];
+    for (const missing of ["no workflows", "no computer use", "no Python extensions"]) expect(rust).toContain(missing);
+    expect(rust).not.toMatch(/no code ?mode/i);
+    expect(rust).toMatch(/code mode is off by default/);
+  });
+
   it("keeps the settings that name a program, a file, an account or a permission out of folder settings", () => {
     // `machine` and `application` settings come from the user's settings only: a folder (`.vscode/settings.json`)
     // must not choose the program, the MCP servers, the permission mode, Computer Use options, a file to read, or an account to use.

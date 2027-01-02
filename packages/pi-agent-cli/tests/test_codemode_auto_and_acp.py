@@ -335,6 +335,8 @@ async def test_factory_wires_codemode_only_mode_and_extension_settings(world: _W
     assert "mcp__demo__ping" in harness.deferred_tool_names
     assert seen_prompts and "<deferred_tools>" in seen_prompts[0]
     assert "mcp__demo__ping" in seen_prompts[0]
+    # The scripts still search files, so the rule about where to search stays.
+    assert "Stay within the current working directory when searching files" in seen_prompts[0]
 
 
 # --------------------------------------------------------------- Auto mode runtime gating & redteam

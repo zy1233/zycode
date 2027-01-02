@@ -193,6 +193,9 @@ pub struct PromptOptions {
     /// The list of sub-agent definitions, the second guideline of `task` (built from the
     /// definitions of the session, so it is not in the static table).
     pub agents_guideline: Option<String>,
+    /// The tools that only the scripts of `codemode` can call (`/codemode only`): the model does
+    /// not see them, but what it does with them has the same rules.
+    pub script_only_tools: Vec<String>,
     /// Swarm mode is on (`/swarm`): the second guideline of `swarm` (`MODE_GUIDELINE`).
     pub swarm_mode: bool,
     /// Plan mode is on (`MODE_GUIDELINE` of [`crate::plan`]); `Some(true)`: with PDD Kit.
@@ -302,6 +305,7 @@ pub fn load_prompt_files(
         skills: Vec::new(),
         git_status: None,
         agents_guideline: None,
+        script_only_tools: Vec::new(),
         swarm_mode: false,
         plan_mode: None,
         pdd_kit: None,
@@ -503,7 +507,11 @@ fn build_coding_prompt(cwd: &Path, tools: &[&str], options: &PromptOptions) -> S
         add(PARALLEL_TOOL_CALLS_GUIDELINE);
     }
     add("Be concise in your responses");
-    if has("bash") || has("find") || has("grep") || has("ls") {
+    let script_only = |n: &str| options.script_only_tools.iter().any(|tool| tool == n);
+    if ["bash", "find", "grep", "ls"]
+        .iter()
+        .any(|n| has(n) || script_only(n))
+    {
         add(WORKSPACE_SCOPE_GUIDELINE);
     }
     add("Show file paths clearly when working with files");

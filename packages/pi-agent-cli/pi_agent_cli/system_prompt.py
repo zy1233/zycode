@@ -136,7 +136,8 @@ def build_system_prompt(options: BuildSystemPromptOptions) -> str:
     if visible_tools:
         add_guideline(PARALLEL_TOOL_CALLS_GUIDELINE)
     add_guideline("Be concise in your responses")
-    if {"bash", "find", "grep", "ls"} & set(visible_tools):
+    # A deferred tool counts too: with `/codemode only`, only scripts call the tools.
+    if {"bash", "find", "grep", "ls"} & {*visible_tools, *(options.deferred_tool_names or [])}:
         add_guideline(WORKSPACE_SCOPE_GUIDELINE)
     add_guideline("Show file paths clearly when working with files")
     add_guideline(VERIFIED_CLAIMS_GUIDELINE)

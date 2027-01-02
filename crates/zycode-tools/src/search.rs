@@ -145,8 +145,9 @@ impl AgentTool for FindTool {
         let pattern = req_str(&args, "pattern")?.to_string();
         let root = resolve_to_cwd(opt_str(&args, "path").unwrap_or("."), &self.cwd);
         let given = opt_u64(&args, "limit").map(|l| l as usize);
+        // For a script, one more than the limit: then "more than the limit" is a fact.
         let limit = given.unwrap_or(if self.script {
-            SCRIPT_RESULT_LIMIT
+            SCRIPT_RESULT_LIMIT + 1
         } else {
             DEFAULT_FIND_LIMIT
         });
@@ -162,7 +163,7 @@ impl AgentTool for FindTool {
         abort_check(&signal)?;
         if self.script {
             let cut = results.len() >= limit && given.is_none();
-            return listing_for_script(&results, cut.then_some(limit));
+            return listing_for_script(&results, cut.then_some(SCRIPT_RESULT_LIMIT));
         }
         if results.is_empty() {
             return Ok(ToolResult::text("No files found matching pattern"));
@@ -338,8 +339,9 @@ impl AgentTool for GrepTool {
         let is_dir = root.is_dir();
         let context = usize::try_from(opt_u64(&args, "context").unwrap_or(0)).unwrap_or(usize::MAX);
         let given = opt_u64(&args, "limit").map(|l| (l as usize).max(1));
+        // As in `find`: one more than the limit for a script.
         let limit = given.unwrap_or(if self.script {
-            SCRIPT_RESULT_LIMIT
+            SCRIPT_RESULT_LIMIT + 1
         } else {
             DEFAULT_GREP_LIMIT
         });
@@ -369,7 +371,7 @@ impl AgentTool for GrepTool {
         let (rows, lines_truncated) = format_matches(&matches, &root, is_dir, context);
         if self.script {
             let cut = limit_reached && given.is_none();
-            return listing_for_script(&rows, cut.then_some(limit));
+            return listing_for_script(&rows, cut.then_some(SCRIPT_RESULT_LIMIT));
         }
         let mut notices = Vec::new();
         let mut details = Map::new();

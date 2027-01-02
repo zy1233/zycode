@@ -89,11 +89,30 @@ async fn listings_have_no_notes_and_say_when_they_are_cut() {
             ""
         );
     }
-    for i in 1_200..10_001 {
-        std::fs::write(dir.path().join(format!("{i:05}.txt")), "").unwrap();
+    for i in 1_200..10_000 {
+        std::fs::write(dir.path().join(format!("{i:05}.txt")), "needle\n").unwrap();
     }
-    for (name, args) in [("ls", json!({})), ("find", json!({"pattern": "*.txt"}))] {
-        let error = call(dir.path(), name, args).await.unwrap_err();
+    // The limit itself is not too many: nothing is left out.
+    let all = [
+        ("ls", json!({})),
+        ("find", json!({"pattern": "*.txt"})),
+        ("grep", json!({"pattern": "needle"})),
+        ("grep", json!({"pattern": "needle", "path": "one"})),
+    ];
+    let one = tempfile::tempdir().unwrap();
+    std::fs::write(one.path().join("one"), "needle\n".repeat(10_000)).unwrap();
+    for (name, args) in &all {
+        let cwd = if args["path"] == "one" { &one } else { &dir };
+        let got = call(cwd.path(), name, args.clone()).await;
+        let got = got.unwrap_or_else(|error| panic!("{name} {args}: {error}"));
+        let lines = got.content[0].as_text().unwrap().lines().count();
+        assert_eq!(lines, 10_000, "{name} {args}");
+    }
+    std::fs::write(dir.path().join("10000.txt"), "needle\n").unwrap();
+    std::fs::write(one.path().join("one"), "needle\n".repeat(10_001)).unwrap();
+    for (name, args) in all {
+        let cwd = if args["path"] == "one" { &one } else { &dir };
+        let error = call(cwd.path(), name, args).await.unwrap_err();
         assert!(error.contains("more than 10000"), "{name}: {error}");
     }
 }
