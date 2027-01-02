@@ -181,6 +181,8 @@ CRATE_DEPENDS_ON: dict[str, set[str]] = {
     # The typed session service (Phase 3, S1): its types and the client port, no zycode crate.
     "zycode-session": set(),
     "zycode-protocol": set(),
+    # Paid clips of the companion: only the desktop app depends on it, and no crate here.
+    "zycode-avatar": {"zycode-protocol"},
     "zycode-ahp": {"zycode-protocol"},
     # The encrypted channel of a paired device: bytes only, no `zycode/*` method.
     "zycode-remote": set(),

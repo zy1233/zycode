@@ -1,9 +1,10 @@
 // Avatar Studio modal dialog: browse built-in 6-mood mascots, manage display-only name,
 // configure the separate opt-in system prompt persona setting, and import local
-// images/GIFs/short video loops.
+// images/GIFs/short video loops. The page for clips of a provider is AvatarClipPanel.tsx.
 
-import { linkedSignal, platform, Scroll, signal, Text, untracked, View } from "nsh";
+import { effect, linkedSignal, platform, Scroll, signal, Text, untracked, View } from "nsh";
 import { Button, Dialog } from "nsh/base";
+import { AvatarClipPanel } from "./AvatarClipPanel";
 import { AvatarPortrait } from "./AvatarPortrait";
 import {
   ALL_AVATAR_MOODS,
@@ -222,6 +223,18 @@ export function AvatarStudioDialog(props: { store: AdeStore }) {
     return isCustomFaceId(id) ? id : null;
   };
 
+  const activeCustomFace = () =>
+    store.avatarFaces().find((face) => face.id === activeCustomFaceId()) ?? null;
+
+  // The key store is read only when the page that needs it opens.
+  effect(() => {
+    void store.avatarStudioRequestSeq();
+    if (!store.avatarStudioOpen() || activeTab() !== "clips") return;
+    void store.loadAvatarClipOptions().then((res) => {
+      if (!res.ok) statusError.set(res.error || t("avatar.studio.saveFailed"));
+    });
+  });
+
   return (
     <Dialog
       testID="avatar-studio-dialog"
@@ -372,6 +385,7 @@ export function AvatarStudioDialog(props: { store: AdeStore }) {
             [
               { id: "presets", icon: "sparkles", label: t("avatar.tabs.presets") },
               { id: "import", icon: "upload", label: t("avatar.tabs.import") },
+              { id: "clips", icon: "play", label: t("avatar.tabs.clips") },
             ] as const
           ).map((tab) => {
             const selected = () => activeTab() === tab.id;
@@ -812,6 +826,20 @@ export function AvatarStudioDialog(props: { store: AdeStore }) {
               </View>
             </View>
           </View>
+        ) : null}
+
+        {/* TAB 3: Clips that a provider makes from the picture of the avatar */}
+        {activeTab() === "clips" ? (
+          <AvatarClipPanel
+            store={store}
+            face={activeCustomFace()}
+            mood={previewMood()}
+            moodLabel={moodLabel(previewMood())}
+            onImport={() => activeTab.set("import")}
+            onNotice={(text) => statusNotice.set(text)}
+            onError={(text) => statusError.set(text)}
+            onClearFeedback={clearFeedback}
+          />
         ) : null}
       </Scroll>
     </Dialog>

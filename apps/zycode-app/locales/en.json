@@ -1310,7 +1310,8 @@
     },
     "tabs": {
       "presets": "Companions & Persona",
-      "import": "Local Media"
+      "import": "Local Media",
+      "clips": "Clips"
     },
     "custom": {
       "sectionTitle": "Your Saved Avatars",
@@ -1352,6 +1353,50 @@
       "pathRequired": "Choose or enter a local file path first.",
       "successNotice": "Imported avatar %{name}.",
       "failed": "Could not import local media."
+    },
+    "clips": {
+      "title": "A moving clip from your picture",
+      "description": "Google makes a short loop from the picture of this avatar, and you pay Google for it with your own key. Nothing starts without your press.",
+      "needAvatar": "A clip starts from a picture of yours. Import one, and it becomes your avatar.",
+      "needPicture": "There is no still picture for this mood. Import a PNG, JPEG or WebP first.",
+      "keyTitle": "Google API key",
+      "keyNone": "No key for clips yet. It stays on this computer, and the app does not show it again.",
+      "keyOwn": "A key for clips is set.",
+      "keyChat": "The Gemini key of your chat model pays for clips.",
+      "keyPlaceholder": "Paste your Gemini API key",
+      "keySave": "Save key",
+      "keyForget": "Stop using this key",
+      "keyChatHint": "You have a Gemini key for the chat. It pays for clips only if you allow it here.",
+      "keyUseChat": "Use it for clips too",
+      "needKey": "Set a key first.",
+      "forMood": "Clip for “%{mood}” (pick another mood at the top)",
+      "quality": "%{quality} · about $%{usd}",
+      "replaceHint": "This mood has a clip. The new one takes its place.",
+      "make": "Make a clip…",
+      "confirmTitle": "Send this picture to Google?",
+      "confirmCost": "1 request to %{provider}, model %{model}: %{seconds} seconds, %{quality}. About $%{usd} on your key, by the price list of January 2027.",
+      "confirmPrivacy": "Google gets this picture and a fixed text about the mood, and nothing of your chats. Send only a picture that you may use. Google does not allow pictures of children in the EEA, Switzerland and the UK, or of some well-known people. Its API is for adults only.",
+      "confirmBtn": "Send and pay about $%{usd}",
+      "working": "Google makes the clip. This can take some minutes, and you can close this window. If you stop now, Google can still charge for it.",
+      "stop": "Stop waiting",
+      "remove": "Remove the clip",
+      "made": "The clip for “%{mood}” is ready.",
+      "removed": "The clip is removed.",
+      "error": {
+        "noKey": "No key for clips is set.",
+        "picture": "This picture cannot be read.",
+        "keyRejected": "Google does not accept this key for clips.",
+        "payment": "Google needs payment first: check the billing of your Google project.",
+        "quota": "The limit of your Google project is reached. Try again later.",
+        "blocked": "Google does not allow this picture. Try another one.",
+        "provider": "Google answered with an error.",
+        "noClip": "Google sent no clip.",
+        "network": "No connection to Google.",
+        "timeout": "Google did not answer in time. It can still charge for the clip.",
+        "save": "The clip could not be saved.",
+        "busy": "Another clip is on its way.",
+        "cancelled": "You stopped it. Google can still charge for the clip."
+      }
     },
     "window": {
       "title": "zycode companion",

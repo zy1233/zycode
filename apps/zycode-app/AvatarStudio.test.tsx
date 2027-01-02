@@ -401,6 +401,20 @@ describe("ZycodeEnv native avatar persistence", () => {
     expect(reloaded.config.active_id).toBe("preset:kuro");
     expect(reloaded.config.persona_enabled).toBe(true);
   });
+
+  test("no clip is asked for before the user chose a key", async () => {
+    const sandbox = JSON.parse(ZycodeEnv.createE2eSandbox("avatar-clips")) as { home: string };
+    const options = JSON.parse(await ZycodeEnv.avatarClipOptions(sandbox.home));
+    expect(options.key.chosen).toBe("");
+    expect(options.qualities[0]).toEqual({ id: "360p", usd: 0.07 });
+    let error = "";
+    await ZycodeEnv.generateAvatarClip("custom-cat", "idle", "360p", sandbox.home).catch(
+      (err: unknown) => {
+        error = String(err);
+      },
+    );
+    expect(error.includes("clip:no_key")).toBe(true);
+  });
 });
 
 describe("Avatar Companion & Studio headless UI", () => {
@@ -571,6 +585,108 @@ describe("Avatar Companion & Studio headless UI", () => {
     const inside = () => typesInside(app.layoutTree(), "chat-avatar-portrait");
     await app.waitUntil(() => inside() !== null, { timeout: 5000 });
     expect(inside()).toContain("video");
+  });
+
+  /** Opens the page for clips with an avatar of the user. */
+  async function openClips(params: AvatarHarnessParams = {}) {
+    const harness = await openHarness(params);
+    const { app, until } = harness;
+    await importPicture(app, until, "Pixel Cat");
+    await app.press("id:avatar-studio-tab-clips");
+    await app.waitFor("id:avatar-clip-key-input");
+    return harness;
+  }
+
+  async function saveKey(app: HarnessApp) {
+    await app.type("id:avatar-clip-key-input", "secret-key");
+    await app.press("id:avatar-clip-key-save");
+    await app.waitFor("id:avatar-clip-key-forget");
+  }
+
+  test("a clip goes out only after the price was shown, one request for one press", async () => {
+    const { app, until, shows } = await openClips();
+    expect(app.layout("id:avatar-clip-make")).toBe(null);
+    expect(shows("Set a key first.")).toBe(true);
+    await saveKey(app);
+    expect(shows("key:own:10")).toBe(true);
+    expect(shows("secret-key")).toBe(false);
+
+    await app.press("id:avatar-studio-mood-working");
+    await app.press("id:avatar-clip-quality-720p");
+    await app.press("id:avatar-clip-make");
+    await until("1 request to Google, model test-model: 3 seconds, 720p. About $0.21");
+    expect(shows("Google gets this picture and a fixed text")).toBe(true);
+    expect(shows("|clip:")).toBe(false);
+
+    // Another size has another price, so the question has to be asked again.
+    await app.press("id:avatar-clip-quality-360p");
+    expect(app.layout("id:avatar-clip-question")).toBe(null);
+    await app.press("id:avatar-clip-make");
+    await until("About $0.07");
+    await app.press("id:avatar-clip-confirm");
+    await until("The clip for “Working” is ready.");
+    const calls = app.texts().find((text) => text.startsWith("calls:"))!;
+    expect(calls.split("|").filter((call) => call.startsWith("clip:"))).toEqual([
+      "clip:imported-1:working:360p",
+    ]);
+
+    await app.press("id:avatar-clip-remove");
+    await until("The clip is removed.");
+    expect(app.layout("id:avatar-clip-remove")).toBe(null);
+  });
+
+  test("the key of the chat pays for clips only after the user allows it", async () => {
+    const { app, until, shows } = await openClips({ chatKey: true });
+    expect(shows("It pays for clips only if you allow it here.")).toBe(true);
+    expect(app.layout("id:avatar-clip-make")).toBe(null);
+    await app.press("id:avatar-clip-key-chat");
+    await until("The Gemini key of your chat model pays for clips.");
+    expect(shows("key:chat:0")).toBe(true);
+    await app.press("id:avatar-clip-key-forget");
+    await until("No key for clips yet.");
+    expect(app.layout("id:avatar-clip-make")).toBe(null);
+  });
+
+  test("an error of the provider is shown with its text, and the picture stays", async () => {
+    const clipError = "clip:quota: HTTP 429 quota_exceeded: Daily quota.";
+    const { app, until } = await openClips({ clipError });
+    await saveKey(app);
+    await app.press("id:avatar-clip-make");
+    await app.press("id:avatar-clip-confirm");
+    await until(
+      "The limit of your Google project is reached. Try again later. (HTTP 429 quota_exceeded: Daily quota.)",
+    );
+    expect(app.layout("id:avatar-clip-make")).not.toBe(null);
+    expect(app.layout("id:avatar-clip-remove")).toBe(null);
+  });
+
+  test("a clip on its way can be stopped, also after the Studio was closed", async () => {
+    const { app, until } = await openClips({ clipWaits: true });
+    await saveKey(app);
+    await app.press("id:avatar-clip-make");
+    await app.press("id:avatar-clip-confirm");
+    await app.waitFor("id:avatar-clip-working");
+    expect(app.layout("id:avatar-clip-make")).toBe(null);
+    await app.press("id:avatar-studio-close-btn");
+    await app.type("id:chat-composer", "/avatar clips");
+    await app.press("id:chat-send-btn");
+    await app.waitFor("id:avatar-clip-working");
+    await app.press("id:avatar-clip-stop");
+    await until("You stopped it. Google can still charge for the clip.");
+  });
+
+  test("a clip needs a still picture of the user", async () => {
+    const { app, until } = await openHarness({ pickedFile: "/tmp/cat.mp4" });
+    await app.press("id:chat-empty-customize-avatar-btn");
+    await app.press("id:avatar-studio-tab-clips");
+    await until("A clip starts from a picture of yours.");
+    await app.press("id:avatar-studio-close-btn");
+    await importPicture(app, until, "Moving Cat");
+    await app.press("id:avatar-studio-tab-clips");
+    await app.waitFor("id:avatar-clip-key-input");
+    await saveKey(app);
+    expect(app.layout("id:avatar-clip-make")).toBe(null);
+    await until("There is no still picture for this mood.");
   });
 
   test("text after /avatar that is no option is shown, and only the Studio opens", async () => {

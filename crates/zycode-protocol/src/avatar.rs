@@ -124,6 +124,10 @@ pub struct AvatarConfig {
     /// The daemon writes `<home>/daemon/companion.json` for the bar of the desktop (Omarchy).
     #[serde(default)]
     pub status_file: bool,
+    /// The key that may pay for clips of a provider: `own` (typed for this), `chat` (the key of the
+    /// chat model, which the user allowed for this too), or empty for none.
+    #[serde(default)]
+    pub clip_key: String,
 }
 
 fn default_avatar_motion() -> bool {
@@ -141,6 +145,7 @@ impl Default for AvatarConfig {
             motion: true,
             window: false,
             status_file: false,
+            clip_key: String::new(),
         }
     }
 }
@@ -265,6 +270,9 @@ pub fn parse_avatar_config(value: Option<&toml::Value>) -> AvatarConfig {
     if let Some(status_file) = tbl.get("status_file").and_then(toml::Value::as_bool) {
         cfg.status_file = status_file;
     }
+    if let Some(name) = tbl.get("clip_key").and_then(toml::Value::as_str) {
+        cfg.clip_key = name.trim().to_owned();
+    }
     cfg
 }
 
@@ -283,6 +291,7 @@ pub struct AvatarConfigPatch {
     pub motion: Option<bool>,
     pub window: Option<bool>,
     pub status_file: Option<bool>,
+    pub clip_key: Option<String>,
 }
 
 impl From<&AvatarConfig> for AvatarConfigPatch {
@@ -296,6 +305,7 @@ impl From<&AvatarConfig> for AvatarConfigPatch {
             motion: Some(cfg.motion),
             window: Some(cfg.window),
             status_file: Some(cfg.status_file),
+            clip_key: Some(cfg.clip_key.clone()),
         }
     }
 }
@@ -352,6 +362,9 @@ fn write_avatar_patch_into_doc(doc: &mut toml_edit::DocumentMut, patch: &AvatarC
     }
     if let Some(status_file) = patch.status_file {
         set("status_file", toml_edit::value(status_file));
+    }
+    if let Some(name) = &patch.clip_key {
+        set("clip_key", toml_edit::value(name.trim()));
     }
     match patch.persona.as_deref().map(str::trim) {
         Some("") => {
@@ -441,6 +454,17 @@ pub struct AvatarMoodAsset {
     pub mime_type: String,
     pub media_kind: AvatarMediaKind,
     pub byte_size: u64,
+    /// The picture that this clip took the place of. It shows where the clip cannot play, and a new
+    /// clip can be made from it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub still: Option<AvatarStill>,
+}
+
+/// A picture beside a clip of the same mood.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AvatarStill {
+    pub file_name: String,
+    pub mime_type: String,
 }
 
 /// Persisted manifest `<home>/avatars/<face_id>/manifest.json`.
@@ -490,6 +514,9 @@ pub struct AvatarResolvedMedia {
     /// Local `file://...` URL for the native `<Image>` and `<Video>`, which read and decode it off
     /// the main thread.
     pub file_url: String,
+    /// The same kind of URL for the picture beside a clip: shown where the clip cannot play.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub still_url: Option<String>,
 }
 
 /// Directory containing all custom avatars (`<home>/avatars`).
@@ -698,6 +725,8 @@ pub fn validate_media_magic_bytes(mime: &str, bytes: &[u8]) -> Result<(), String
 /// Write `bytes` as the picture or clip of `mood`, save the manifest, and only then remove the
 /// file that it replaces. When a step fails, the old picture and the old manifest stay.
 ///
+/// A clip that takes the place of a picture keeps it as its `still`. Any other replaced file goes.
+///
 /// Each write gets a file name of its own: the UI caches a picture by its URL, so the same name
 /// would go on showing the old one.
 pub fn replace_mood_media(
@@ -729,29 +758,92 @@ pub fn replace_mood_media(
     atomic_write_file(&dest, bytes, false).map_err(|e| format!("write {}: {e}", dest.display()))?;
 
     let mut next = manifest.clone();
-    let replaced = next.moods.insert(
+    let replaced = next.moods.remove(mood.as_str());
+    let (still, unused) = match replaced {
+        Some(old) if media_kind == AvatarMediaKind::Image => {
+            let still = old.still.map(|still| still.file_name);
+            (None, vec![Some(old.file_name), still])
+        }
+        Some(old) if old.media_kind == AvatarMediaKind::Image => {
+            let still = AvatarStill {
+                file_name: old.file_name,
+                mime_type: old.mime_type,
+            };
+            (Some(still), Vec::new())
+        }
+        Some(old) => (old.still, vec![Some(old.file_name)]),
+        None => (None, Vec::new()),
+    };
+    next.moods.insert(
         mood.as_str().to_owned(),
         AvatarMoodAsset {
             file_name,
             mime_type: canonical_mime.to_owned(),
             media_kind,
             byte_size: bytes.len() as u64,
+            still,
         },
     );
     if let Err(e) = save_avatar_face_manifest(home_dir, &next) {
         let _ = std::fs::remove_file(&dest);
         return Err(e);
     }
-    if let Some(old) = replaced.and_then(|asset| asset_path(&dir, &asset)) {
-        let _ = std::fs::remove_file(old);
+    for name in unused.into_iter().flatten() {
+        if let Some(path) = plain_file(&dir, &name) {
+            let _ = std::fs::remove_file(path);
+        }
     }
     *manifest = next;
     Ok(())
 }
 
-/// The file of `asset` in `dir`. `None` when its name is not one plain file name.
-fn asset_path(dir: &Path, asset: &AvatarMoodAsset) -> Option<PathBuf> {
-    let mut parts = Path::new(&asset.file_name).components();
+/// Take the clip of `mood` away. The picture beside it comes back; a mood without one shows `idle`
+/// again. `idle` itself needs something to show, so a clip without a picture stays there.
+pub fn remove_mood_clip(
+    home_dir: &Path,
+    face_id: &str,
+    mood: AvatarMood,
+) -> Result<AvatarFaceManifest, String> {
+    let Some(mut manifest) = load_avatar_face(home_dir, face_id)? else {
+        return Err(format!("avatar '{face_id}' does not exist any more"));
+    };
+    let dir = avatar_face_dir(home_dir, face_id)?;
+    let clip = match manifest.moods.get(mood.as_str()) {
+        Some(asset) if asset.media_kind == AvatarMediaKind::Video => asset.clone(),
+        _ => return Err(format!("the mood '{}' has no clip", mood.as_str())),
+    };
+    let still = clip.still.as_ref().and_then(|still| {
+        let size = std::fs::metadata(plain_file(&dir, &still.file_name)?).ok()?;
+        Some((still, size.len()))
+    });
+    match still {
+        Some((still, byte_size)) => {
+            let picture = AvatarMoodAsset {
+                file_name: still.file_name.clone(),
+                mime_type: still.mime_type.clone(),
+                media_kind: AvatarMediaKind::Image,
+                byte_size,
+                still: None,
+            };
+            manifest.moods.insert(mood.as_str().to_owned(), picture);
+        }
+        None if mood == AvatarMood::Idle => {
+            return Err("this clip is all that the avatar has to show".to_owned());
+        }
+        None => {
+            manifest.moods.remove(mood.as_str());
+        }
+    }
+    save_avatar_face_manifest(home_dir, &manifest)?;
+    if let Some(path) = plain_file(&dir, &clip.file_name) {
+        let _ = std::fs::remove_file(path);
+    }
+    Ok(manifest)
+}
+
+/// The file `name` in `dir`. `None` when `name` is not one plain file name.
+fn plain_file(dir: &Path, name: &str) -> Option<PathBuf> {
+    let mut parts = Path::new(name).components();
     match (parts.next(), parts.next()) {
         (Some(std::path::Component::Normal(name)), None) => Some(dir.join(name)),
         _ => None,
@@ -862,7 +954,7 @@ pub fn resolve_avatar_asset_path(
     };
     for candidate in candidates {
         if let Some(asset) = manifest.moods.get(candidate.as_str()) {
-            let Some(full) = asset_path(&dir, asset) else {
+            let Some(full) = plain_file(&dir, &asset.file_name) else {
                 continue;
             };
             if full.is_file() {
@@ -884,6 +976,12 @@ pub fn read_avatar_resolved_media(
         return Ok(None);
     };
     let file_url = path_to_file_url(&path);
+    let still_url = asset
+        .still
+        .as_ref()
+        .and_then(|still| plain_file(path.parent()?, &still.file_name))
+        .filter(|still| still.is_file())
+        .map(|still| path_to_file_url(&still));
     Ok(Some(AvatarResolvedMedia {
         face_id: face_id.to_owned(),
         requested_mood: mood,
@@ -891,6 +989,33 @@ pub fn read_avatar_resolved_media(
         media_kind: asset.media_kind,
         mime_type: asset.mime_type,
         file_url,
+        still_url,
+    }))
+}
+
+/// The picture that a new clip of `mood` can start from: the picture of that mood, or the one beside
+/// its clip, or the same of `idle`. `None` when the avatar has none. A GIF moves already, so it
+/// does not count.
+pub fn avatar_still_for_mood(
+    home_dir: &Path,
+    face_id: &str,
+    mood: AvatarMood,
+) -> Result<Option<(PathBuf, String)>, String> {
+    let Some(manifest) = load_avatar_face(home_dir, face_id)? else {
+        return Err(format!("avatar '{face_id}' does not exist any more"));
+    };
+    let dir = avatar_face_dir(home_dir, face_id)?;
+    Ok([mood, AvatarMood::Idle].into_iter().find_map(|mood| {
+        let asset = manifest.moods.get(mood.as_str())?;
+        let (name, mime) = match asset.media_kind {
+            AvatarMediaKind::Image => (&asset.file_name, &asset.mime_type),
+            AvatarMediaKind::Video => {
+                let still = asset.still.as_ref()?;
+                (&still.file_name, &still.mime_type)
+            }
+        };
+        let path = plain_file(&dir, name).filter(|path| path.is_file())?;
+        (mime != "image/gif").then(|| (path, mime.clone()))
     }))
 }
 
@@ -985,6 +1110,7 @@ mod tests {
                 active_id: "preset:mochi".to_owned(),
                 motion: false,
                 status_file: false,
+                clip_key: String::new(),
                 window: true,
             },
         )
@@ -1249,6 +1375,82 @@ mod tests {
         assert_ne!(first.file_url, second.file_url);
         let face_dir = avatar_face_dir(dir.path(), &face.id).unwrap();
         assert_eq!(std::fs::read_dir(&face_dir).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn a_clip_keeps_the_picture_beside_it_and_gives_it_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        let png = home.join("cat.png");
+        std::fs::write(&png, sample_png()).unwrap();
+        let mut face = import_avatar_media_file(home, &png, None, AvatarMood::Idle, None).unwrap();
+        let picture = face.moods["idle"].file_name.clone();
+        let files = || {
+            let dir = avatar_face_dir(home, &face.id).unwrap();
+            std::fs::read_dir(dir).unwrap().count()
+        };
+        let source = |mood| {
+            avatar_still_for_mood(home, &face.id, mood)
+                .unwrap()
+                .unwrap()
+                .0
+        };
+
+        // A mood without a picture starts from the one of `idle`.
+        assert!(source(AvatarMood::Done).ends_with(&picture));
+        let mut next = face.clone();
+        // The second clip takes the place of the first one, and the picture stays.
+        for _ in 0..2 {
+            replace_mood_media(
+                home,
+                &mut next,
+                AvatarMood::Idle,
+                "video/mp4",
+                &sample_mp4(),
+            )
+            .unwrap();
+            assert_eq!(files(), 3, "manifest, picture and clip");
+        }
+        assert!(source(AvatarMood::Idle).ends_with(&picture));
+        let shown = read_avatar_resolved_media(home, &face.id, AvatarMood::Idle)
+            .unwrap()
+            .unwrap();
+        assert_eq!(shown.media_kind, AvatarMediaKind::Video);
+        assert!(shown.still_url.unwrap().ends_with(&picture));
+
+        let back = remove_mood_clip(home, &face.id, AvatarMood::Idle).unwrap();
+        assert_eq!(back.moods["idle"], face.moods["idle"]);
+        assert_eq!(files(), 2);
+        assert!(remove_mood_clip(home, &face.id, AvatarMood::Idle).is_err());
+
+        // The clip of a mood that had no picture goes, and the mood shows `idle` again.
+        face = back;
+        replace_mood_media(
+            home,
+            &mut face,
+            AvatarMood::Done,
+            "video/mp4",
+            &sample_mp4(),
+        )
+        .unwrap();
+        let back = remove_mood_clip(home, &face.id, AvatarMood::Done).unwrap();
+        assert!(!back.moods.contains_key("done"));
+    }
+
+    #[test]
+    fn the_only_clip_of_an_avatar_stays() {
+        let dir = tempfile::tempdir().unwrap();
+        let mp4 = dir.path().join("cat.mp4");
+        std::fs::write(&mp4, sample_mp4()).unwrap();
+        let face =
+            import_avatar_media_file(dir.path(), &mp4, None, AvatarMood::Idle, None).unwrap();
+        assert!(
+            avatar_still_for_mood(dir.path(), &face.id, AvatarMood::Idle)
+                .unwrap()
+                .is_none()
+        );
+        assert!(remove_mood_clip(dir.path(), &face.id, AvatarMood::Idle).is_err());
+        assert_eq!(list_avatar_faces(dir.path()), [face]);
     }
 
     #[test]

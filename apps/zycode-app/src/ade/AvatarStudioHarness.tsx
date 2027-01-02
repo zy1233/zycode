@@ -25,6 +25,12 @@ export interface AvatarHarnessParams {
   shippedDefaults?: boolean;
   /** The file that the file picker gives (default: a PNG). */
   pickedFile?: string;
+  /** There is a Gemini key of the chat model. */
+  chatKey?: boolean;
+  /** What the request for a clip ends with, in place of a clip. */
+  clipError?: string;
+  /** The request for a clip goes on until the user stops it. */
+  clipWaits?: boolean;
 }
 
 function makeSnapshot(
@@ -100,6 +106,7 @@ function Harness() {
           asset.media_kind === "image"
             ? SAMPLE_PNG_URL
             : `file:///tmp/avatars/${faceId}/${asset.file_name}`,
+        ...(asset.still ? { still_url: SAMPLE_PNG_URL } : {}),
       });
     },
     deleteAvatarFace: (faceId) => {
@@ -141,6 +148,55 @@ function Harness() {
     },
     pickAvatarMedia: async () => params.pickedFile ?? "/tmp/picked-mascot.png",
   };
+
+  const clipOptions = () =>
+    JSON.stringify({
+      key: { chosen: memConfig.clip_key, chat_available: Boolean(params.chatKey) },
+      provider: "Google",
+      model: "test-model",
+      seconds: 3,
+      qualities: [
+        { id: "360p", usd: 0.07 },
+        { id: "720p", usd: 0.21 },
+      ],
+    });
+  let stopClip: (() => void) | null = null;
+  Object.assign(mockAvatarEnv, {
+    avatarClipOptions: async () => clipOptions(),
+    setAvatarClipKey: async (choice, value) => {
+      memConfig = { ...memConfig, clip_key: choice };
+      note(`key:${choice || "none"}:${value?.length ?? 0}`);
+      return clipOptions();
+    },
+    generateAvatarClip: async (faceId, mood, quality) => {
+      note(`clip:${faceId}:${mood}:${quality}`);
+      if (params.clipWaits) {
+        await new Promise<void>((resolve) => {
+          stopClip = resolve;
+        });
+        throw new Error("clip:cancelled: stopped");
+      }
+      if (params.clipError) throw new Error(params.clipError);
+      const face = memFaces.find((f) => f.id === faceId)!;
+      const old = face.moods[mood];
+      face.moods[mood] = {
+        file_name: `${mood}.mp4`,
+        mime_type: "video/mp4",
+        media_kind: "video",
+        byte_size: 68,
+        still: old?.media_kind === "image" ? old : old?.still,
+      };
+    },
+    cancelAvatarClip: () => stopClip?.(),
+    removeAvatarClip: (faceId, mood) => {
+      const face = memFaces.find((f) => f.id === faceId)!;
+      const still = face.moods[mood]?.still;
+      if (still) face.moods[mood] = { ...still, media_kind: "image", byte_size: 68 };
+      else delete face.moods[mood];
+      note(`remove-clip:${faceId}:${mood}`);
+      return JSON.stringify(currentState());
+    },
+  } satisfies Partial<AvatarEnvBridge>);
 
   const store = createAdeStore({
     homeOverride: params.initialHome,

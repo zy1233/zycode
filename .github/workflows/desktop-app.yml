@@ -24,6 +24,7 @@ on:
     paths:
       - "apps/zycode-app/**"
       - "crates/zycode-protocol/**"
+      - "crates/zycode-avatar/**"
       - "crates/zycode-client/**"
       - "crates/zycode-daemon/**"
       # `pi-rust`, the engine of the app's sessions, is in the package.
@@ -36,6 +37,7 @@ on:
     paths:
       - "apps/zycode-app/**"
       - "crates/zycode-protocol/**"
+      - "crates/zycode-avatar/**"
       - "crates/zycode-client/**"
       - "crates/zycode-daemon/**"
       # `pi-rust`, the engine of the app's sessions, is in the package.

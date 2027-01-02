@@ -1310,7 +1310,8 @@
     },
     "tabs": {
       "presets": "内置形象与人设",
-      "import": "本地素材导入"
+      "import": "本地素材导入",
+      "clips": "动态短片"
     },
     "custom": {
       "sectionTitle": "已保存的自定义形象",
@@ -1352,6 +1353,50 @@
       "pathRequired": "请先选择或输入本地文件路径。",
       "successNotice": "已导入形象 %{name}。",
       "failed": "导入本地素材失败。"
+    },
+    "clips": {
+      "title": "用你的图片生成动态短片",
+      "description": "Google 用这个形象的图片生成一段循环短片，费用用你自己的密钥付给 Google。你不点，就不会开始。",
+      "needAvatar": "短片从你自己的图片开始。请先导入一张，它会成为你的形象。",
+      "needPicture": "这个状态没有静态图片。请先导入 PNG、JPEG 或 WebP。",
+      "keyTitle": "Google API 密钥",
+      "keyNone": "还没有用于短片的密钥。密钥只保存在这台电脑上，应用不会再显示它。",
+      "keyOwn": "用于短片的密钥已设置。",
+      "keyChat": "短片用对话模型的 Gemini 密钥付费。",
+      "keyPlaceholder": "粘贴你的 Gemini API 密钥",
+      "keySave": "保存密钥",
+      "keyForget": "不再使用这个密钥",
+      "keyChatHint": "你有一个用于对话的 Gemini 密钥。只有你在这里允许，它才会为短片付费。",
+      "keyUseChat": "也用于短片",
+      "needKey": "请先设置密钥。",
+      "forMood": "“%{mood}”的短片（在上方选择其他状态）",
+      "quality": "%{quality} · 约 $%{usd}",
+      "replaceHint": "这个状态已有短片，新的会替换它。",
+      "make": "生成短片…",
+      "confirmTitle": "把这张图片发送给 Google？",
+      "confirmCost": "向 %{provider} 发送 1 次请求，模型 %{model}：%{seconds} 秒，%{quality}。按 2027 年 1 月的价目表，约 $%{usd}，由你的密钥付费。",
+      "confirmPrivacy": "Google 会收到这张图片和一段关于状态的固定文字，不会收到对话内容。请只发送你有权使用的图片。在欧洲经济区、瑞士和英国，Google 不允许儿童的图片；部分知名人物的图片也不允许。它的 API 只供成年人使用。",
+      "confirmBtn": "发送并支付约 $%{usd}",
+      "working": "Google 正在生成短片，可能要几分钟，你可以关闭这个窗口。如果现在停止，Google 仍可能收费。",
+      "stop": "停止等待",
+      "remove": "移除短片",
+      "made": "“%{mood}”的短片已生成。",
+      "removed": "短片已移除。",
+      "error": {
+        "noKey": "还没有设置用于短片的密钥。",
+        "picture": "无法读取这张图片。",
+        "keyRejected": "Google 不接受用这个密钥生成短片。",
+        "payment": "Google 要求先付费：请检查你的 Google 项目的结算设置。",
+        "quota": "你的 Google 项目已达到限额，请稍后再试。",
+        "blocked": "Google 不允许这张图片，请换一张。",
+        "provider": "Google 返回了错误。",
+        "noClip": "Google 没有返回短片。",
+        "network": "无法连接 Google。",
+        "timeout": "Google 没有及时回答，但仍可能收费。",
+        "save": "无法保存短片。",
+        "busy": "另一段短片正在生成。",
+        "cancelled": "你已停止。Google 仍可能收费。"
+      }
     },
     "window": {
       "title": "zycode 伙伴",
