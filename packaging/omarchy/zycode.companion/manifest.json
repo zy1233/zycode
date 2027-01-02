@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "id": "zycode.companion",
+  "name": "zycode companion",
+  "version": "0.1.0",
+  "author": "zycode",
+  "license": "MIT",
+  "description": "What your zycode sessions do: the progress of a swarm, and how many approvals and questions wait for you.",
+  "kinds": ["bar-widget"],
+  "entryPoints": {
+    "barWidget": "Widget.qml"
+  },
+  "barWidget": {
+    "displayName": "zycode companion",
+    "description": "One icon that shows when zycode works, waits for you, is done or has an error.",
+    "category": "AI",
+    "allowMultiple": false,
+    "defaultSection": "right",
+    "defaults": {
+      "home": "",
+      "openCommand": "hyprctl dispatch focuswindow class:dev.zycode.app",
+      "hideWhenOffline": true
+    },
+    "schema": [
+      {
+        "key": "home",
+        "type": "path",
+        "label": "zycode home",
+        "defaultValue": "",
+        "description": "Optional. Empty: ~/.zycode."
+      },
+      {
+        "key": "openCommand",
+        "type": "string",
+        "label": "Command of a click",
+        "defaultValue": "hyprctl dispatch focuswindow class:dev.zycode.app",
+        "description": "Use the command that starts zycode on your computer to open a window that is in the tray."
+      },
+      {
+        "key": "hideWhenOffline",
+        "type": "boolean",
+        "label": "Hide while zycode does not run",
+        "defaultValue": true
+      }
+    ]
+  }
+}

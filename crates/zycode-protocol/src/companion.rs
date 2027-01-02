@@ -7,7 +7,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::avatar::AvatarMood;
-use crate::snapshot::SessionStatus;
+use crate::progress::ToolProgress;
+use crate::snapshot::{InFlightAssistant, RunningTool, SessionMeta, SessionStatus, ToolCallRecord};
 
 /// Connection state between a client surface and its daemon.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -110,6 +111,51 @@ pub struct CompanionInput {
     pub session_error: Option<String>,
     pub last_stop_reason: Option<String>,
     pub recently_completed: bool,
+}
+
+impl CompanionInput {
+    /// The signals of a live session, from the state that the daemon keeps of it.
+    pub fn of_session<'a>(
+        meta: &SessionMeta,
+        running_tools: impl IntoIterator<Item = &'a RunningTool>,
+        active_tool_calls: &[ToolCallRecord],
+        in_flight_assistant: Option<&InFlightAssistant>,
+        pending_approvals_count: usize,
+        pending_questions_count: usize,
+    ) -> Self {
+        let active = || {
+            active_tool_calls.iter().filter(|call| {
+                matches!(call.status.as_str(), "running" | "in_progress" | "pending")
+            })
+        };
+        let board = active().find_map(|call| match &call.progress {
+            Some(ToolProgress::Swarm { counts, .. }) => Some(counts),
+            _ => None,
+        });
+        let count = |n: u64| usize::try_from(n).unwrap_or(usize::MAX);
+        // A call without a name has only a title, and a title can hold the command: it stays out.
+        let tool = running_tools
+            .into_iter()
+            .map(|tool| tool.name.trim())
+            .chain(active().filter_map(|call| call.tool_name.as_deref().map(str::trim)))
+            .find(|name| !name.is_empty())
+            .map(str::to_owned);
+        Self {
+            link: CompanionLinkState::Online,
+            session_status: Some(meta.status),
+            pending_approvals_count,
+            pending_questions_count,
+            running_swarm_done: board.map(|c| count(c.get("done").copied().unwrap_or(0))),
+            running_swarm_total: board.map(|c| count(c.values().sum())),
+            active_tool_name: tool,
+            has_in_flight_thinking: in_flight_assistant
+                .is_some_and(|a| !a.thinking.trim().is_empty()),
+            has_in_flight_text: in_flight_assistant.is_some_and(|a| !a.text.trim().is_empty()),
+            session_error: meta.last_error.clone(),
+            last_stop_reason: meta.last_stop_reason.clone(),
+            recently_completed: false,
+        }
+    }
 }
 
 /// Single authoritative state-machine projection for companion mood and activity.
@@ -371,6 +417,40 @@ mod tests {
             },
             ended_unseen: false,
         }
+    }
+
+    #[test]
+    fn a_live_session_gives_the_name_of_a_tool_and_the_board_of_a_swarm_but_no_command() {
+        let meta = SessionMeta {
+            status: SessionStatus::Busy,
+            ..SessionMeta::default()
+        };
+        let call = |name: Option<&str>, progress: Option<ToolProgress>| ToolCallRecord {
+            title: "rm -rf secret".to_owned(),
+            tool_name: name.map(str::to_owned),
+            status: "running".to_owned(),
+            progress,
+            ..ToolCallRecord::default()
+        };
+        let nameless = CompanionInput::of_session(&meta, [], &[call(None, None)], None, 0, 0);
+        assert_eq!(nameless.active_tool_name, None);
+
+        let board = ToolProgress::Swarm {
+            goal: "secret goal".to_owned(),
+            counts: [("done", 2), ("doing", 1), ("todo", 4)]
+                .map(|(status, n)| (status.to_owned(), n))
+                .into(),
+            tasks: Vec::new(),
+            more: 0,
+        };
+        let swarm =
+            CompanionInput::of_session(&meta, [], &[call(Some("swarm"), Some(board))], None, 0, 0);
+        assert_eq!(
+            (swarm.running_swarm_done, swarm.running_swarm_total),
+            (Some(2), Some(7))
+        );
+        let text = serde_json::to_string(&derive_companion_state(&swarm)).unwrap();
+        assert!(!text.contains("secret"), "{text}");
     }
 
     fn online(sessions: &[CompanionSession]) -> CompanionOverview {

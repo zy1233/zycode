@@ -121,6 +121,9 @@ pub struct AvatarConfig {
     /// A small window of the desktop app that stays above the others and shows all sessions.
     #[serde(default)]
     pub window: bool,
+    /// The daemon writes `<home>/daemon/companion.json` for the bar of the desktop (Omarchy).
+    #[serde(default)]
+    pub status_file: bool,
 }
 
 fn default_avatar_motion() -> bool {
@@ -137,6 +140,7 @@ impl Default for AvatarConfig {
             active_id: DEFAULT_AVATAR_ACTIVE_ID.to_owned(),
             motion: true,
             window: false,
+            status_file: false,
         }
     }
 }
@@ -258,6 +262,9 @@ pub fn parse_avatar_config(value: Option<&toml::Value>) -> AvatarConfig {
     if let Some(window) = tbl.get("window").and_then(toml::Value::as_bool) {
         cfg.window = window;
     }
+    if let Some(status_file) = tbl.get("status_file").and_then(toml::Value::as_bool) {
+        cfg.status_file = status_file;
+    }
     cfg
 }
 
@@ -275,6 +282,7 @@ pub struct AvatarConfigPatch {
     pub active_id: Option<String>,
     pub motion: Option<bool>,
     pub window: Option<bool>,
+    pub status_file: Option<bool>,
 }
 
 impl From<&AvatarConfig> for AvatarConfigPatch {
@@ -287,6 +295,7 @@ impl From<&AvatarConfig> for AvatarConfigPatch {
             active_id: Some(cfg.active_id.clone()),
             motion: Some(cfg.motion),
             window: Some(cfg.window),
+            status_file: Some(cfg.status_file),
         }
     }
 }
@@ -340,6 +349,9 @@ fn write_avatar_patch_into_doc(doc: &mut toml_edit::DocumentMut, patch: &AvatarC
     }
     if let Some(window) = patch.window {
         set("window", toml_edit::value(window));
+    }
+    if let Some(status_file) = patch.status_file {
+        set("status_file", toml_edit::value(status_file));
     }
     match patch.persona.as_deref().map(str::trim) {
         Some("") => {
