@@ -297,6 +297,8 @@ paths = ["~/.zycode/skills", ".pi/skills"]
 # window = false             # true: the desktop app shows all sessions in a small window of its own
 # status_file = false        # true: the daemon writes <home>/daemon/companion.json for the bar of a
 #                            # desktop (the Omarchy plugin in packaging/omarchy reads it)
+# clip_key = ""              # the key that pays for clips of Google in the desktop app: "own" (typed
+#                            # there for clips) | "chat" (GEMINI_API_KEY) | "": none. Never a key
 
 [post_edit_checks]
 # Commands that run after a successful `edit` or `write` of a file that their glob matches

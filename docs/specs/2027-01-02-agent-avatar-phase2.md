@@ -8,7 +8,7 @@ Phase 1: [`2027-01-01-agent-avatar-phase1.md`](2027-01-01-agent-avatar-phase1.md
 | A small window that shows all sessions | `window` | `false` |
 | A status file for the bar of a desktop | `status_file` | `false` |
 
-Not in this phase: clips that a provider makes from an image (see "Left out").
+The clips that a provider makes from a picture are in a document of their own: [`2027-01-02-agent-avatar-clips.md`](2027-01-02-agent-avatar-clips.md).
 
 ## 1. One state for all sessions
 
@@ -61,7 +61,6 @@ The daemon knows all sessions, also when only `zypi` or VS Code is open. With `s
 
 ## 5. Left out
 
-- **Clips that a provider makes from an image, with the key of the user.** They need the consent, cost and key rules of phase 1b (see phase 1, §6), and a provider has to be chosen and tried with a real key. An imported clip already plays in phase 1. This is a pull request of its own.
 - **A 2D mesh.** The parts are enough for the built-in companions, and an imported picture has no mesh.
 - **Answers to approvals in the bar or in the small window.** A wrong click there would run a command.
 

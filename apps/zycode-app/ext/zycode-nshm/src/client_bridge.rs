@@ -31,8 +31,8 @@ use zycode_protocol::{
     SkillsConfigSummary, SteerRequest, WorkspaceCreatePrRequest, WorkspaceRevertRequest,
     daemon_discovery_path, daemon_ipc_endpoint, delete_avatar_face, import_avatar_media_file,
     inspect_agent_config, inspect_avatar_config, list_avatar_faces, migrate_legacy_home,
-    read_agent_engine, read_avatar_resolved_media, resolve_home, save_computer_use_config,
-    save_initial_agent_config, trust_store_path, update_avatar_config,
+    read_agent_engine, read_avatar_resolved_media, remove_mood_clip, resolve_home,
+    save_computer_use_config, save_initial_agent_config, trust_store_path, update_avatar_config,
 };
 
 /// Shared multi-threaded Tokio runtime driving `zycode_client` Local IPC sockets off the UI thread.
@@ -700,8 +700,7 @@ impl ZycodeEnv {
         home_override: Option<String>,
     ) -> Result<Option<String>, JsError> {
         let home = resolve_env_home_dir(home_override.as_deref(), false)?;
-        let parsed_mood = AvatarMood::parse(&mood)
-            .ok_or_else(|| JsError::Error(format!("invalid avatar mood '{mood}'")))?;
+        let parsed_mood = parse_avatar_mood(&mood)?;
         let resolved =
             read_avatar_resolved_media(&home, &face_id, parsed_mood).map_err(JsError::Error)?;
         match resolved {
@@ -733,8 +732,7 @@ impl ZycodeEnv {
         let home = resolve_env_home_dir(home_override.as_deref(), true)?;
         let expanded = expand_tilde_simple(path.trim());
         let parsed_mood = match mood.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-            Some(raw) => AvatarMood::parse(raw)
-                .ok_or_else(|| JsError::Error(format!("invalid avatar mood '{raw}'")))?,
+            Some(raw) => parse_avatar_mood(raw)?,
             None => AvatarMood::Idle,
         };
         let target_id = target_face_id
@@ -775,6 +773,108 @@ impl ZycodeEnv {
             .and_then(|mut paths| paths.drain(..).next())
             .map(|p| p.to_string_lossy().into_owned()))
     }
+
+    /// Which key pays for clips, and what one costs: `{ key, provider, model, seconds, qualities }`.
+    /// It never has the value of a key.
+    pub async fn avatar_clip_options(home_override: Option<String>) -> Result<String, JsError> {
+        let home = resolve_env_home_dir(home_override.as_deref(), false)?;
+        clip_options(move || Ok(zycode_avatar::key_state(&home))).await
+    }
+
+    /// Sets the key for clips: `own` with the typed `value`, `chat` for the key of the chat model,
+    /// or empty for none. Returns the same as `avatar_clip_options`.
+    pub async fn set_avatar_clip_key(
+        choice: String,
+        value: Option<String>,
+        home_override: Option<String>,
+    ) -> Result<String, JsError> {
+        let home = resolve_env_home_dir(home_override.as_deref(), true)?;
+        let choice = zycode_avatar::KeyChoice::parse(&choice);
+        clip_options(move || zycode_avatar::choose_key(&home, choice, value.as_deref())).await
+    }
+
+    /// Asks the provider for one clip: **one paid request**, which the user has just confirmed.
+    /// The clip is saved in the avatar. An error starts with `clip:` and a code of `ClipError`.
+    pub async fn generate_avatar_clip(
+        face_id: String,
+        mood: String,
+        quality: String,
+        home_override: Option<String>,
+    ) -> Result<(), JsError> {
+        let home = resolve_env_home_dir(home_override.as_deref(), true)?;
+        let mood = parse_avatar_mood(&mood)?;
+        let quality = zycode_avatar::ClipQuality::parse(&quality)
+            .ok_or_else(|| JsError::Error(format!("invalid clip quality '{quality}'")))?;
+        let (tx, rx) = oneshot::channel();
+        {
+            let mut job = clip_job();
+            if job.as_ref().is_some_and(|job| !job.is_finished()) {
+                return Err(JsError::Error("clip:busy: a clip is on its way".to_owned()));
+            }
+            let task = client_runtime().spawn(async move {
+                let made = zycode_avatar::generate_clip(&home, &face_id, mood, quality).await;
+                let _ = tx.send(made);
+            });
+            *job = Some(task.abort_handle());
+        }
+        match rx.await {
+            Ok(Ok(_face)) => Ok(()),
+            Ok(Err(e)) => Err(JsError::Error(format!("clip:{e}"))),
+            Err(_) => Err(JsError::Error("clip:cancelled: stopped".to_owned())),
+        }
+    }
+
+    /// Stops to wait for the clip. The provider can still charge for it.
+    pub fn cancel_avatar_clip() {
+        if let Some(job) = clip_job().take() {
+            job.abort();
+        }
+    }
+
+    /// Takes the clip of a mood away and returns refreshed avatar state JSON.
+    pub fn remove_avatar_clip(
+        face_id: String,
+        mood: String,
+        home_override: Option<String>,
+    ) -> Result<String, JsError> {
+        let home = resolve_env_home_dir(home_override.as_deref(), true)?;
+        remove_mood_clip(&home, &face_id, parse_avatar_mood(&mood)?).map_err(JsError::Error)?;
+        Ok(avatar_state_json(&home).to_string())
+    }
+}
+
+/// The request for a clip that runs now: one at a time.
+fn clip_job() -> std::sync::MutexGuard<'static, Option<tokio::task::AbortHandle>> {
+    static JOB: std::sync::Mutex<Option<tokio::task::AbortHandle>> = std::sync::Mutex::new(None);
+    JOB.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+fn parse_avatar_mood(raw: &str) -> Result<AvatarMood, JsError> {
+    AvatarMood::parse(raw).ok_or_else(|| JsError::Error(format!("invalid avatar mood '{raw}'")))
+}
+
+/// Runs `key` (the key store can take a while) and adds what a clip costs.
+async fn clip_options<F>(key: F) -> Result<String, JsError>
+where
+    F: FnOnce() -> Result<zycode_avatar::ClipKeyState, String> + Send + 'static,
+{
+    let (tx, rx) = oneshot::channel();
+    client_runtime().spawn_blocking(move || {
+        let _ = tx.send(key());
+    });
+    let key = rx
+        .await
+        .map_err(|_| JsError::Error("the key store did not answer".to_owned()))?
+        .map_err(JsError::Error)?;
+    Ok(json!({
+        "key": key,
+        "provider": zycode_avatar::PROVIDER,
+        "model": zycode_avatar::MODEL,
+        "seconds": zycode_avatar::CLIP_SECONDS,
+        "qualities": zycode_avatar::ClipQuality::ALL,
+    })
+    .to_string())
 }
 
 fn resolve_env_home_dir(home_override: Option<&str>, for_write: bool) -> Result<PathBuf, JsError> {

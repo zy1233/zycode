@@ -15,6 +15,7 @@ import {
 import { AlertDialog } from "nsh/base";
 import { ZycodeEnv, type ZycodeEnvModule, ZycodeNativeClient } from "zycode-nshm";
 import {
+  type AvatarClipOptions,
   type AvatarConfig,
   type AvatarConfigPatch,
   type AvatarFaceManifest,
@@ -180,6 +181,11 @@ export type AvatarEnvBridge = Pick<
   | "deleteAvatarFace"
   | "importAvatarMedia"
   | "pickAvatarMedia"
+  | "avatarClipOptions"
+  | "setAvatarClipKey"
+  | "generateAvatarClip"
+  | "cancelAvatarClip"
+  | "removeAvatarClip"
 >;
 
 export interface AdeStoreDeps {
@@ -215,6 +221,26 @@ export function createAdeStore(deps?: AdeStoreDeps) {
       deps?.avatarEnv?.pickAvatarMedia
         ? deps.avatarEnv.pickAvatarMedia()
         : ZycodeEnv.pickAvatarMedia(),
+    avatarClipOptions: (home) =>
+      deps?.avatarEnv?.avatarClipOptions
+        ? deps.avatarEnv.avatarClipOptions(home)
+        : ZycodeEnv.avatarClipOptions(home),
+    setAvatarClipKey: (choice, value, home) =>
+      deps?.avatarEnv?.setAvatarClipKey
+        ? deps.avatarEnv.setAvatarClipKey(choice, value, home)
+        : ZycodeEnv.setAvatarClipKey(choice, value, home),
+    generateAvatarClip: (faceId, mood, quality, home) =>
+      deps?.avatarEnv?.generateAvatarClip
+        ? deps.avatarEnv.generateAvatarClip(faceId, mood, quality, home)
+        : ZycodeEnv.generateAvatarClip(faceId, mood, quality, home),
+    cancelAvatarClip: () =>
+      deps?.avatarEnv?.cancelAvatarClip
+        ? deps.avatarEnv.cancelAvatarClip()
+        : ZycodeEnv.cancelAvatarClip(),
+    removeAvatarClip: (faceId, mood, home) =>
+      deps?.avatarEnv?.removeAvatarClip
+        ? deps.avatarEnv.removeAvatarClip(faceId, mood, home)
+        : ZycodeEnv.removeAvatarClip(faceId, mood, home),
   };
   const mcpApps = createMcpApps({
     open: async (r) => {
@@ -264,6 +290,9 @@ export function createAdeStore(deps?: AdeStoreDeps) {
   const avatarStudioTab = signal<AvatarStudioTab>("presets");
   const avatarStudioRequestSeq = signal(0);
   const avatarStudioUnknownArgument = signal<string | null>(null);
+  const avatarClipOptions = signal<AvatarClipOptions | null>(null);
+  /** The clip that is on its way. It lives here, so it stays when the Studio closes. */
+  const avatarClipJob = signal<{ faceId: string; mood: AvatarMood } | null>(null);
   const avatarMediaCache = new Map<string, AvatarResolvedMedia | null>();
 
   const fullConfig = signal<AgentConfigDocument | null>(null);
@@ -732,6 +761,73 @@ export function createAdeStore(deps?: AdeStoreDeps) {
     } catch (err) {
       pushLog(`pick avatar media error: ${errorMessage(err)}`);
       return null;
+    }
+  };
+
+  const loadAvatarClipOptions = async (): Promise<{ ok: boolean; error?: string }> => {
+    try {
+      const raw = await avatarEnv.avatarClipOptions(homeOverride() || null);
+      avatarClipOptions.set(JSON.parse(raw) as AvatarClipOptions);
+      return { ok: true };
+    } catch (err) {
+      pushLog(`avatar clip options error: ${errorMessage(err)}`);
+      return { ok: false, error: errorMessage(err) };
+    }
+  };
+
+  const setAvatarClipKey = async (
+    choice: "own" | "chat" | "",
+    value?: string,
+  ): Promise<{ ok: boolean; error?: string }> => {
+    try {
+      const raw = await avatarEnv.setAvatarClipKey(choice, value ?? null, homeOverride() || null);
+      avatarClipOptions.set(JSON.parse(raw) as AvatarClipOptions);
+      refreshAvatarState();
+      return { ok: true };
+    } catch (err) {
+      const msg = errorMessage(err);
+      pushLog(`avatar clip key error: ${msg}`);
+      return { ok: false, error: msg };
+    }
+  };
+
+  /** One paid request. Call it only from a press that showed the price. */
+  const generateAvatarClip = async (
+    faceId: string,
+    mood: AvatarMood,
+    quality: string,
+  ): Promise<{ ok: boolean; error?: string }> => {
+    if (avatarClipJob()) return { ok: false, error: "clip:busy" };
+    avatarClipJob.set({ faceId, mood });
+    try {
+      await avatarEnv.generateAvatarClip(faceId, mood, quality, homeOverride() || null);
+      bumpAvatarMediaVersion();
+      refreshAvatarState();
+      return { ok: true };
+    } catch (err) {
+      const msg = errorMessage(err);
+      pushLog(`avatar clip error: ${msg}`);
+      return { ok: false, error: msg };
+    } finally {
+      avatarClipJob.set(null);
+    }
+  };
+
+  const cancelAvatarClip = () => avatarEnv.cancelAvatarClip();
+
+  const removeAvatarClip = (
+    faceId: string,
+    mood: AvatarMood,
+  ): { ok: boolean; error?: string } => {
+    try {
+      const raw = avatarEnv.removeAvatarClip(faceId, mood, homeOverride() || null);
+      bumpAvatarMediaVersion();
+      applyAvatarStateSnapshot(JSON.parse(raw) as AvatarStateSnapshot);
+      return { ok: true };
+    } catch (err) {
+      const msg = errorMessage(err);
+      pushLog(`remove avatar clip error: ${msg}`);
+      return { ok: false, error: msg };
     }
   };
 
@@ -2692,6 +2788,8 @@ export function createAdeStore(deps?: AdeStoreDeps) {
     configSummary,
     avatarConfig,
     avatarFaces,
+    avatarClipOptions,
+    avatarClipJob,
     avatarMediaVersion,
     avatarStudioOpen,
     avatarStudioTab,
@@ -2704,6 +2802,11 @@ export function createAdeStore(deps?: AdeStoreDeps) {
     resolveAvatarMedia,
     importAvatarMedia,
     pickAvatarMedia,
+    loadAvatarClipOptions,
+    setAvatarClipKey,
+    generateAvatarClip,
+    cancelAvatarClip,
+    removeAvatarClip,
     openAvatarStudio,
     closeAvatarStudio,
     fullConfig,

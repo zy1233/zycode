@@ -48,13 +48,15 @@ export function AvatarPortrait(props: AvatarPortraitProps) {
     return props.store.resolveAvatarMedia(id, effectiveMood());
   };
 
+  // A small icon, or a user who asked for less motion, gets a still picture: the one beside the
+  // clip, or else the first frame of the clip.
+  const clipPaused = () => effectiveSize() < MIN_PLAYING_SIZE || reduceMotion();
+
   const clip = () => {
     const media = resolvedMedia();
-    return media?.media_kind === "video" && media.file_url !== failedClip() ? media : null;
+    if (media?.media_kind !== "video" || media.file_url === failedClip()) return null;
+    return clipPaused() && media.still_url ? null : media;
   };
-
-  // A small icon, or a user who asked for less motion, gets the first frame of the clip.
-  const clipPaused = () => effectiveSize() < MIN_PLAYING_SIZE || reduceMotion();
 
   const imageSrc = (): string => {
     const id = effectiveActiveId();
@@ -62,9 +64,11 @@ export function AvatarPortrait(props: AvatarPortraitProps) {
     if (preset) return presetSvgUri(preset, effectiveMood());
     const media = resolvedMedia();
     if (media?.media_kind === "image") return media.file_url;
+    if (media?.still_url) return media.still_url;
     // A clip that this system cannot play: the still picture of the avatar, or a built-in one.
     const still = media ? props.store.resolveAvatarMedia(id, "idle") : null;
-    return still?.media_kind === "image" ? still.file_url : presetSvgUri("pipi", effectiveMood());
+    const stillUrl = still?.media_kind === "image" ? still.file_url : still?.still_url;
+    return stillUrl ?? presetSvgUri("pipi", effectiveMood());
   };
 
   const moves = () =>

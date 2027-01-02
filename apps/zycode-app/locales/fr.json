@@ -1310,7 +1310,8 @@
     },
     "tabs": {
       "presets": "Compagnons et persona",
-      "import": "Média local"
+      "import": "Média local",
+      "clips": "Clips animés"
     },
     "custom": {
       "sectionTitle": "Vos avatars enregistrés",
@@ -1352,6 +1353,50 @@
       "pathRequired": "Choisissez ou saisissez d’abord un chemin de fichier local.",
       "successNotice": "Avatar %{name} importé.",
       "failed": "Impossible d’importer ce média local."
+    },
+    "clips": {
+      "title": "Un clip animé à partir de votre image",
+      "description": "Google crée une courte boucle à partir de l’image de cet avatar, et vous payez Google avec votre propre clé. Rien ne démarre sans votre clic.",
+      "needAvatar": "Un clip part d’une image à vous. Importez-en une : elle devient votre avatar.",
+      "needPicture": "Il n’y a pas d’image fixe pour cette humeur. Importez d’abord un PNG, JPEG ou WebP.",
+      "keyTitle": "Clé API Google",
+      "keyNone": "Pas encore de clé pour les clips. Elle reste sur cet ordinateur et l’application ne l’affiche plus.",
+      "keyOwn": "Une clé pour les clips est enregistrée.",
+      "keyChat": "La clé Gemini de votre modèle de chat paie les clips.",
+      "keyPlaceholder": "Collez votre clé API Gemini",
+      "keySave": "Enregistrer la clé",
+      "keyForget": "Ne plus utiliser cette clé",
+      "keyChatHint": "Vous avez une clé Gemini pour le chat. Elle ne paie les clips que si vous l’autorisez ici.",
+      "keyUseChat": "L’utiliser aussi pour les clips",
+      "needKey": "Enregistrez d’abord une clé.",
+      "forMood": "Clip pour « %{mood} » (choisissez une autre humeur en haut)",
+      "quality": "%{quality} · environ %{usd} $",
+      "replaceHint": "Cette humeur a déjà un clip. Le nouveau le remplace.",
+      "make": "Créer un clip…",
+      "confirmTitle": "Envoyer cette image à Google ?",
+      "confirmCost": "1 requête à %{provider}, modèle %{model} : %{seconds} secondes, %{quality}. Environ %{usd} $ sur votre clé, selon les tarifs de janvier 2027.",
+      "confirmPrivacy": "Google reçoit cette image et un texte fixe sur l’humeur, et rien de vos conversations. N’envoyez qu’une image que vous avez le droit d’utiliser. Google n’accepte pas les images d’enfants dans l’EEE, en Suisse et au Royaume-Uni, ni celles de certaines personnes connues. Son API est réservée aux adultes.",
+      "confirmBtn": "Envoyer et payer environ %{usd} $",
+      "working": "Google crée le clip. Cela peut prendre quelques minutes, et vous pouvez fermer cette fenêtre. Même si vous arrêtez maintenant, Google peut le facturer.",
+      "stop": "Ne plus attendre",
+      "remove": "Retirer le clip",
+      "made": "Le clip pour « %{mood} » est prêt.",
+      "removed": "Le clip est retiré.",
+      "error": {
+        "noKey": "Aucune clé pour les clips n’est enregistrée.",
+        "picture": "Cette image est illisible.",
+        "keyRejected": "Google n’accepte pas cette clé pour les clips.",
+        "payment": "Google demande d’abord un paiement : vérifiez la facturation de votre projet Google.",
+        "quota": "La limite de votre projet Google est atteinte. Réessayez plus tard.",
+        "blocked": "Google n’autorise pas cette image. Essayez-en une autre.",
+        "provider": "Google a renvoyé une erreur.",
+        "noClip": "Google n’a pas envoyé de clip.",
+        "network": "Pas de connexion à Google.",
+        "timeout": "Google n’a pas répondu à temps. Le clip peut quand même être facturé.",
+        "save": "Impossible d’enregistrer le clip.",
+        "busy": "Un autre clip est en cours.",
+        "cancelled": "Vous avez arrêté. Google peut quand même facturer le clip."
+      }
     },
     "window": {
       "title": "Compagnon zycode",

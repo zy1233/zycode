@@ -1310,7 +1310,8 @@
     },
     "tabs": {
       "presets": "Compañeros y persona",
-      "import": "Medios locales"
+      "import": "Medios locales",
+      "clips": "Clips animados"
     },
     "custom": {
       "sectionTitle": "Tus avatares guardados",
@@ -1352,6 +1353,50 @@
       "pathRequired": "Elige o escribe primero una ruta de archivo local.",
       "successNotice": "Avatar %{name} importado.",
       "failed": "No se pudo importar el archivo local."
+    },
+    "clips": {
+      "title": "Un clip animado a partir de tu imagen",
+      "description": "Google crea un bucle corto a partir de la imagen de este avatar, y tú pagas a Google con tu propia clave. Nada empieza sin que lo pulses.",
+      "needAvatar": "Un clip parte de una imagen tuya. Importa una y será tu avatar.",
+      "needPicture": "No hay imagen fija para este estado. Importa primero un PNG, JPEG o WebP.",
+      "keyTitle": "Clave de API de Google",
+      "keyNone": "Aún no hay clave para clips. Se queda en este equipo y la aplicación no vuelve a mostrarla.",
+      "keyOwn": "Hay una clave guardada para clips.",
+      "keyChat": "La clave de Gemini de tu modelo de chat paga los clips.",
+      "keyPlaceholder": "Pega tu clave de API de Gemini",
+      "keySave": "Guardar clave",
+      "keyForget": "Dejar de usar esta clave",
+      "keyChatHint": "Tienes una clave de Gemini para el chat. Solo paga los clips si lo permites aquí.",
+      "keyUseChat": "Usarla también para clips",
+      "needKey": "Guarda primero una clave.",
+      "forMood": "Clip para «%{mood}» (elige otro estado arriba)",
+      "quality": "%{quality} · unos %{usd} $",
+      "replaceHint": "Este estado ya tiene un clip. El nuevo lo sustituye.",
+      "make": "Crear un clip…",
+      "confirmTitle": "¿Enviar esta imagen a Google?",
+      "confirmCost": "1 solicitud a %{provider}, modelo %{model}: %{seconds} segundos, %{quality}. Unos %{usd} $ con tu clave, según la lista de precios de enero de 2027.",
+      "confirmPrivacy": "Google recibe esta imagen y un texto fijo sobre el estado, y nada de tus chats. Envía solo una imagen que puedas usar. Google no permite imágenes de menores en el EEE, Suiza y el Reino Unido, ni de algunas personas conocidas. Su API es solo para adultos.",
+      "confirmBtn": "Enviar y pagar unos %{usd} $",
+      "working": "Google está creando el clip. Puede tardar unos minutos y puedes cerrar esta ventana. Aunque lo detengas ahora, Google puede cobrarlo.",
+      "stop": "Dejar de esperar",
+      "remove": "Quitar el clip",
+      "made": "El clip para «%{mood}» está listo.",
+      "removed": "El clip se ha quitado.",
+      "error": {
+        "noKey": "No hay ninguna clave para clips.",
+        "picture": "No se puede leer esta imagen.",
+        "keyRejected": "Google no acepta esta clave para clips.",
+        "payment": "Google pide antes un pago: revisa la facturación de tu proyecto de Google.",
+        "quota": "Has alcanzado el límite de tu proyecto de Google. Inténtalo más tarde.",
+        "blocked": "Google no permite esta imagen. Prueba con otra.",
+        "provider": "Google devolvió un error.",
+        "noClip": "Google no envió ningún clip.",
+        "network": "No hay conexión con Google.",
+        "timeout": "Google no respondió a tiempo. Aun así puede cobrar el clip.",
+        "save": "No se pudo guardar el clip.",
+        "busy": "Hay otro clip en curso.",
+        "cancelled": "Lo has detenido. Google puede cobrar el clip igualmente."
+      }
     },
     "window": {
       "title": "Compañero de zycode",

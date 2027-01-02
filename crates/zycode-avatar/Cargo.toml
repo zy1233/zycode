@@ -1,0 +1,31 @@
+[package]
+name = "zycode-avatar"
+description = "Clips of the companion that a provider makes from a picture, paid with the key of the user (only the desktop app has it)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+# Not on crates.io: only the crates that `pi-rust` needs are published.
+publish = false
+
+[features]
+# Use the proxy of the system: an app that starts from the desktop has no `HTTPS_PROXY` of a shell.
+# The desktop app turns it on. It is off here, because a build of this workspace joins the features
+# of all its crates, and `pi-rust` would get it too.
+system-proxy = ["reqwest/system-proxy"]
+
+[dependencies]
+base64 = "0.22"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+zycode-protocol.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

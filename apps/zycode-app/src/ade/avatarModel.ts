@@ -75,6 +75,8 @@ export interface AvatarConfig {
   window: boolean;
   /** The daemon writes `companion.json` for the bar of the desktop (Omarchy). */
   status_file: boolean;
+  /** The key that may pay for clips of a provider: "own", "chat", or "" for none. */
+  clip_key: string;
 }
 
 /** The fields to change; the others stay as `agent.toml` has them. */
@@ -90,6 +92,7 @@ export const DEFAULT_AVATAR_CONFIG: AvatarConfig = {
   motion: true,
   window: false,
   status_file: false,
+  clip_key: "",
 };
 
 export type AvatarMediaKind = "image" | "video";
@@ -99,6 +102,8 @@ export interface AvatarMoodAsset {
   mime_type: string;
   media_kind: AvatarMediaKind;
   byte_size: number;
+  /** The picture that this clip took the place of. */
+  still?: { file_name: string; mime_type: string };
 }
 
 export interface AvatarFaceManifest {
@@ -119,6 +124,8 @@ export interface AvatarResolvedMedia {
   media_kind: AvatarMediaKind;
   mime_type: string;
   file_url: string;
+  /** The picture beside a clip, for where the clip cannot play. */
+  still_url?: string;
 }
 
 export interface AvatarStateSnapshot {
@@ -126,7 +133,25 @@ export interface AvatarStateSnapshot {
   faces: AvatarFaceManifest[];
 }
 
-export type AvatarStudioTab = "presets" | "import";
+/** What one clip of the provider costs, and which key pays. Never the value of a key. */
+export interface AvatarClipOptions {
+  key: { chosen: "own" | "chat" | ""; chat_available: boolean };
+  provider: string;
+  model: string;
+  seconds: number;
+  qualities: { id: string; usd: number }[];
+}
+
+/** A clip of `mood` can start from a picture: its own one, or the one of "idle". A GIF moves already. */
+export function hasClipSource(face: AvatarFaceManifest, mood: AvatarMood): boolean {
+  return [mood, "idle"].some((slot) => {
+    const asset = face.moods[slot];
+    const picture = asset?.media_kind === "video" ? asset.still : asset;
+    return Boolean(picture) && picture!.mime_type !== "image/gif";
+  });
+}
+
+export type AvatarStudioTab = "presets" | "import" | "clips";
 
 export interface AvatarStudioLaunchOptions {
   tab?: AvatarStudioTab;
@@ -302,7 +327,7 @@ export function parseChatAvatarIntent(rawText: string): AvatarStudioLaunchOption
 
   const arg = (slashMatch[1] ?? "").trim();
   const option = arg.toLowerCase();
-  if (option === "import") return { tab: "import" };
+  if (option === "import" || option === "clips") return { tab: option };
   if (!option || option === "presets") return { tab: "presets" };
   return { tab: "presets", unknownArgument: arg };
 }
