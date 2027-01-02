@@ -2,6 +2,7 @@
 
 import { describe, expect, open, test } from "nsh/test";
 import type { CompanionHarnessParams } from "./src/ade/CompanionWindowHarness";
+import { firstPosition } from "./src/ade/CompanionWindow";
 import { SEEN_AFTER_MS } from "./src/ade/companionFeed";
 
 async function openHarness(params: CompanionHarnessParams = {}) {
@@ -77,6 +78,16 @@ describe("Companion window", () => {
     await app.press("id:companion-open-btn");
     await until("shown=1 tab=approvals");
     await until("Pipi · Waiting on you");
+  });
+
+  test("it opens first in the bottom right corner of the primary display", () => {
+    const display = (id: string, primary: boolean, x: number) => {
+      const bounds = { origin: { x, y: 25 }, size: { width: 1440, height: 800 } };
+      return { id, primary, name: id, scaleFactor: 2, cutouts: [], bounds, visibleBounds: bounds };
+    };
+    const all = [display("left", false, -1440), display("main", true, 0)];
+    expect(firstPosition(all)).toEqual({ x: 1440 - 264 - 16, y: 25 + 800 - 88 - 16 });
+    expect(firstPosition([])).toBe("center");
   });
 
   test("its button and its close press turn it off", async () => {

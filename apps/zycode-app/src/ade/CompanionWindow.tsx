@@ -6,9 +6,9 @@
 // name of the folder and of the tool, never the text of a prompt or a command, because it is on
 // the screen also while the user shares it.
 
-import { Text, View } from "nsh";
+import { Text, untracked, View } from "nsh";
 import { Button } from "nsh/base";
-import { Window } from "nsh/desktop";
+import { type Display, displays, Window } from "nsh/desktop";
 import { AvatarPortrait } from "./AvatarPortrait";
 import { moodRingClass } from "./avatarModel";
 import { createCompanionFeed } from "./companionFeed";
@@ -18,6 +18,20 @@ import { AppIcon } from "./icons";
 import type { AdeStore } from "./store";
 
 export const COMPANION_WINDOW_ID = "companion";
+
+const SIZE = { width: 264, height: 88 };
+const MARGIN = 16;
+
+/** Where it opens the first time: the bottom right corner, away from the work in the center. */
+export function firstPosition(all: readonly Display[]): { x: number; y: number } | "center" {
+  const display = all.find((d) => d.primary) ?? all[0];
+  if (!display) return "center";
+  const { origin, size } = display.visibleBounds;
+  return {
+    x: Math.max(origin.x, origin.x + size.width - SIZE.width - MARGIN),
+    y: Math.max(origin.y, origin.y + size.height - SIZE.height - MARGIN),
+  };
+}
 
 export interface CompanionWindowProps {
   store: AdeStore;
@@ -72,7 +86,8 @@ export function CompanionWindow(props: CompanionWindowProps) {
       shadow={false}
       resizable={false}
       workspaces="all"
-      defaultSize={{ width: 264, height: 88 }}
+      defaultSize={SIZE}
+      defaultPosition={untracked(() => firstPosition(displays()))}
       restoreBounds
       closeOnPress={false}
       onClosePress={hide}
