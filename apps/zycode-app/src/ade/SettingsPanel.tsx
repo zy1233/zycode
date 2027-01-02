@@ -72,6 +72,7 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
   const activeCat = signal<SettingsCategory>("all");
   const selectedIde = signal<"code" | "cursor" | "zed">("code");
   const rawConfigOpen = signal(false);
+  const avatarError = signal<string | null>(null);
   const activityOpen = signal(false);
 
   // Models & Secrets state
@@ -610,8 +611,10 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                   testID="settings-avatar-toggle-btn"
                   selected={store.avatarConfig().enabled}
                   onPress={() => {
-                    const cur = store.avatarConfig();
-                    store.saveAvatarConfig({ ...cur, enabled: !cur.enabled });
+                    const res = store.updateAvatarConfig({
+                      enabled: !store.avatarConfig().enabled,
+                    });
+                    avatarError.set(res.ok ? null : (res.error ?? t("avatar.studio.saveFailed")));
                   }}
                   class={
                     store.avatarConfig().enabled
@@ -637,6 +640,11 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                 </Button>
               </View>
             </View>
+            {avatarError() ? (
+              <Text testID="settings-avatar-error" role="alert" class="text-xs text-destructive">
+                {avatarError()}
+              </Text>
+            ) : null}
           </View>
         ) : null}
 

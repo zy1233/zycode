@@ -9,6 +9,8 @@ import {
   deriveCompanionState,
   moodDotClass,
   moodRingClass,
+  DEFAULT_AVATAR_CONFIG,
+  nameForLook,
   parseChatAvatarIntent,
   presetSvgUri,
 } from "./src/ade/avatarModel";
@@ -84,16 +86,60 @@ function stubSwarm(done: number, total: number): SwarmRunView {
   };
 }
 
-async function openHarness(params: AvatarHarnessParams = {}) {
+async function openHarness(params: AvatarHarnessParams = {}, height = 860) {
   const app = await open("./src/ade/AvatarStudioHarness.tsx", {
     width: 1180,
-    height: 860,
+    height,
     platform: "linux" as const,
     host: { params: params as unknown as Record<string, unknown> },
   });
   const shows = (part: string) => app.texts().some((text) => text.includes(part));
   const until = (part: string) => app.waitUntil(() => shows(part), { timeout: 5000 });
   return { app, shows, until };
+}
+
+type HarnessApp = Awaited<ReturnType<typeof openHarness>>["app"];
+
+async function importPicture(
+  app: HarnessApp,
+  until: (part: string) => Promise<unknown>,
+  name: string,
+) {
+  await app.press("id:chat-empty-customize-avatar-btn");
+  await app.waitFor("id:avatar-studio-dialog");
+  await app.press("id:avatar-studio-tab-import");
+  await app.type("id:avatar-import-name-input", name);
+  await app.press("id:avatar-import-pick-btn");
+  await app.press("id:avatar-import-submit-btn");
+  await until(`Imported avatar ${name}.`);
+}
+
+type LayoutNodes = ReturnType<HarnessApp["layoutTree"]>;
+
+/** The view types inside the view `testID`. */
+function typesInside(nodes: LayoutNodes, testID: string): string[] | null {
+  for (const node of nodes) {
+    const children = (node.children ?? []) as LayoutNodes;
+    if (node.testID === testID) return children.map((child) => child.type);
+    const found = typesInside(children, testID);
+    if (found) return found;
+  }
+  return null;
+}
+
+/** The frame of the innermost scroll view around the view `testID`. */
+function scrollAround(
+  nodes: LayoutNodes,
+  testID: string,
+  around: LayoutNodes[number]["frame"] | null = null,
+): LayoutNodes[number]["frame"] | null {
+  for (const node of nodes) {
+    if (node.testID === testID) return around;
+    const inner = node.type === "scroll" ? node.frame : around;
+    const found = scrollAround((node.children ?? []) as LayoutNodes, testID, inner);
+    if (found) return found;
+  }
+  return null;
 }
 
 describe("avatarModel & zycode-client companion state", () => {
@@ -238,6 +284,12 @@ describe("avatarModel & zycode-client companion state", () => {
     expect(parseChatAvatarIntent("/avatar import")).toEqual({ tab: "import" });
     expect(parseChatAvatarIntent("/avatar presets")).toEqual({ tab: "presets" });
 
+    // Other text after the command is not dropped in silence: the Studio shows it.
+    expect(parseChatAvatarIntent("/avatar 一只狐狸")).toEqual({
+      tab: "presets",
+      unknownArgument: "一只狐狸",
+    });
+
     // Ordinary chat prompts — including Chinese/English avatar & dress-up phrasing — must pass through.
     expect(parseChatAvatarIntent("换装系统的数据库表怎么设计？")).toBeNull();
     expect(parseChatAvatarIntent("换个形象：穿卫衣的橘猫")).toBeNull();
@@ -246,6 +298,29 @@ describe("avatarModel & zycode-client companion state", () => {
     expect(parseChatAvatarIntent("dress up avatar: cozy cardigan")).toBeNull();
     expect(parseChatAvatarIntent("create avatar component in React")).toBeNull();
     expect(parseChatAvatarIntent("/avatar-helper")).toBeNull();
+  });
+
+  test("the name follows the look until the user gives one", () => {
+    const cat = {
+      version: 1,
+      id: "custom-1",
+      name: "Pixel Cat",
+      description: "",
+      style: "",
+      source: "imported",
+      created_at_ms: 1,
+      moods: {},
+    };
+    const at = (active_id: string, name: string) => ({
+      ...DEFAULT_AVATAR_CONFIG,
+      active_id,
+      name,
+    });
+    expect(nameForLook(at("preset:pipi", "Pipi"), "preset:kuro", [cat])).toBe("Kuro");
+    expect(nameForLook(at("preset:pipi", "Pipi"), "custom-1", [cat])).toBe("Pixel Cat");
+    expect(nameForLook(at("custom-1", "Pixel Cat"), "preset:kuro", [cat])).toBe("Kuro");
+    expect(nameForLook(at("custom-1", "Boba"), "preset:kuro", [cat])).toBe("Boba");
+    expect(nameForLook(at("preset:pipi", "Boba"), "custom-1", [cat])).toBe("Boba");
   });
 
   test("built-in presets generate distinct valid SVG URIs across all 6 moods", () => {
@@ -273,7 +348,7 @@ describe("ZycodeEnv native avatar persistence", () => {
     expect(initial.config.persona_enabled).toBe(false);
 
     const saved = JSON.parse(
-      ZycodeEnv.saveAvatarConfig(
+      ZycodeEnv.updateAvatarConfig(
         JSON.stringify({
           enabled: true,
           name: "Kuro",
@@ -395,4 +470,103 @@ describe("Avatar Companion & Studio headless UI", () => {
     await until("import:imported-1:idle:/tmp/picked-mascot.png");
     await app.press("id:avatar-studio-close-btn");
   });
+
+  test("the custom avatar gives its name on import, and a preset takes it back", async () => {
+    const { app, until } = await openHarness();
+    await importPicture(app, until, "Pixel Cat");
+    await until("Pixel Cat · Ready");
+
+    await app.press("id:avatar-studio-tab-presets");
+    await app.press("id:avatar-preset-card-kuro");
+    await until("Kuro · Ready");
+  });
+
+  test("a persona that is typed but not saved stays when another setting changes", async () => {
+    const sandbox = JSON.parse(ZycodeEnv.createE2eSandbox("avatar-draft")) as { home: string };
+    const { app, until } = await openHarness({ useRealEnv: true, initialHome: sandbox.home });
+    await app.type("id:chat-composer", "/avatar");
+    await app.press("id:chat-send-btn");
+    await app.waitFor("id:avatar-studio-dialog");
+    await app.type("id:avatar-studio-persona-input", "Short answers.");
+
+    await app.press("id:avatar-studio-enabled-toggle");
+    await until("Shown in Chat");
+    await app.press("id:avatar-preset-card-mochi");
+    await until("Mochi · Ready");
+    await app.press("id:avatar-studio-persona-enabled-toggle");
+    await until("System Prompt: On");
+
+    const { config } = JSON.parse(ZycodeEnv.avatarState(sandbox.home));
+    expect(config.persona).toBe("Short answers.");
+    expect(config.persona_enabled).toBe(true);
+  });
+
+  test("the persona switch stays off while there is no persona", async () => {
+    const { app, until, shows } = await openHarness();
+    await app.press("id:chat-empty-customize-avatar-btn");
+    await app.press("id:avatar-studio-persona-enabled-toggle");
+    await until("Write the persona first.");
+    expect(shows("System Prompt: On")).toBe(false);
+  });
+
+  test("a name typed for a new avatar does not rename the one that gets a mood", async () => {
+    const { app, until } = await openHarness();
+    await importPicture(app, until, "Pixel Cat");
+    await app.type("id:avatar-import-name-input", "Another Cat");
+    await app.press("id:avatar-import-target-slot");
+    await app.press("id:avatar-import-mood-done");
+    await app.press("id:avatar-import-pick-btn");
+    await app.press("id:avatar-import-submit-btn");
+    await until("import:imported-1:done");
+    await until("Imported avatar Pixel Cat.");
+  });
+
+  test("a custom avatar goes only after a second press", async () => {
+    const { app, until, shows } = await openHarness();
+    await importPicture(app, until, "Pixel Cat");
+    await app.press("id:avatar-studio-tab-presets");
+    await app.press("id:avatar-face-delete-imported-1");
+    await app.press("id:avatar-face-delete-cancel-imported-1");
+    await app.press("id:avatar-face-delete-imported-1");
+    expect(shows("delete:imported-1")).toBe(false);
+    await app.press("id:avatar-face-delete-confirm-imported-1");
+    await until("delete:imported-1");
+  });
+
+  test("a clip is the portrait in the chat header too, not the built-in mascot", async () => {
+    const { app, until } = await openHarness({ pickedFile: "/tmp/fox.mp4" });
+    await importPicture(app, until, "Fox");
+    await app.press("id:avatar-studio-close-btn");
+    const inside = () => typesInside(app.layoutTree(), "chat-avatar-portrait");
+    await app.waitUntil(() => inside() !== null, { timeout: 5000 });
+    expect(inside()).toContain("video");
+  });
+
+  test("text after /avatar that is no option is shown, and only the Studio opens", async () => {
+    const { app, until, shows } = await openHarness();
+    await app.type("id:chat-composer", "/avatar 一只狐狸");
+    await app.press("id:chat-send-btn");
+    await until("has no option “一只狐狸”");
+    expect(shows("prompt:")).toBe(false);
+  });
+
+  test("the approval button is there for an approval", async () => {
+    const { app, until } = await openHarness();
+    await app.press("id:harness-state-approval");
+    await until("Pipi · Waiting on you");
+    await app.press("id:chat-avatar-btn");
+    await app.waitFor("id:chat-avatar-jump-approvals");
+  });
+
+  // The body had no height: the dialog ended below its tabs, and no avatar could be picked.
+  for (const height of [1000, 600]) {
+    test(`the page below the tabs is visible in a window of ${height} points`, async () => {
+      const { app } = await openHarness({}, height);
+      await app.press("id:chat-empty-customize-avatar-btn");
+      await app.waitFor("id:avatar-studio-dialog");
+      expect(app.layout("id:avatar-preset-card-pipi")?.clipped).toBe(false);
+      const page = scrollAround(app.layoutTree(), "avatar-preset-card-pipi");
+      expect(page && page.height >= 120 && page.y + page.height <= height).toBe(true);
+    });
+  }
 });

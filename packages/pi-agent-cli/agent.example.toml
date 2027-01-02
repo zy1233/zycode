@@ -284,6 +284,16 @@ paths = ["~/.zycode/skills", ".pi/skills"]
 #                            # your earlier sessions of the same project. What they find goes to the
 #                            # provider of the current model, also from sessions with another model
 
+[avatar]
+# The companion of the desktop app (`/avatar` or Settings there). The app writes this table.
+# enabled = false            # true: show the companion in the chat
+# name = "Pipi"              # the name in the app; it is never in the system prompt
+# active_id = "preset:pipi"  # "preset:pipi" | "preset:mochi" | "preset:kuro" | a folder in <home>/avatars/
+# persona_enabled = false    # true: add `persona` to the system prompt. It works for every program of
+#                            # zycode (both engines), also while the companion is hidden, and applies
+#                            # to new sessions
+# persona = ""               # at most 2000 characters when the app saves it
+
 [post_edit_checks]
 # Commands that run after a successful `edit` or `write` of a file that their glob matches
 # (both engines). A failing command adds its output to the tool result, so the model sees it at

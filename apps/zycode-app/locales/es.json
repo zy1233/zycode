@@ -1296,7 +1296,9 @@
       "hiddenInChat": "Oculto en el chat",
       "savedNotice": "Configuración del avatar guardada.",
       "saveFailed": "No se pudo guardar la configuración del avatar.",
-      "displayOnlyHint": "El nombre visible y la apariencia del compañero son solo visuales y nunca modifican el prompt del sistema."
+      "displayOnlyHint": "El nombre visible y la apariencia del compañero son solo visuales y nunca modifican el prompt del sistema.",
+      "unknownArgument": "«/avatar» no tiene la opción «%{argument}». Solo abre esta ventana; no crea imágenes.",
+      "hiddenHint": "El compañero está oculto. Pulsa «Oculto en el chat» para mostrarlo."
     },
     "tabs": {
       "presets": "Compañeros y persona",
@@ -1319,11 +1321,12 @@
       "placeholder": "Ejemplo: Responde con calidez y concisión, como un compañero experto en programación en pareja.",
       "hint": "Desactivado por defecto. Se guarda en agent.toml bajo [avatar] y nunca incluye el nombre visible.",
       "saveBtn": "Guardar persona",
-      "savedNotice": "Persona del asistente guardada.",
+      "savedNotice": "Persona guardada. Se aplica a las sesiones nuevas.",
       "enableToggleOn": "Prompt del sistema: Activado",
       "enableToggleOff": "Prompt del sistema: Desactivado",
-      "enabledNotice": "Persona personalizado activado.",
-      "disabledNotice": "Persona personalizado desactivado. El prompt del sistema permanece por defecto."
+      "enabledNotice": "Persona activada para las sesiones nuevas. Las sesiones abiertas no cambian.",
+      "disabledNotice": "Persona desactivada para las sesiones nuevas. Las sesiones abiertas no cambian.",
+      "textRequired": "Escribe primero la persona."
     },
     "import": {
       "title": "Importar imagen, GIF o video corto local",

@@ -52,8 +52,10 @@ The VS Code extension already has its own avatar system specified in [`docs/spec
   - `active_id` (string, default `"preset:pipi"`): `"preset:<slug>"` or validated custom `<face_id>`
   - `persona_enabled` (bool, default `false`): independent opt-in switch for appending `persona` to system prompt
   - `persona` (string, default `""`, max 2,000 chars): optional custom persona instructions, active only when `persona_enabled = true`
-- **Asset directory**: `<home>/avatars/<face_id>/` stores `manifest.json` and per-mood media files (`idle.<ext>`, `thinking.<ext>`, `working.<ext>`, `waiting_approval.<ext>`, `done.<ext>`, `error.<ext>`). Missing moods fall back cleanly to `idle`.
+- **Asset directory**: `<home>/avatars/<face_id>/` stores `manifest.json` (`version` 1) and one media file for each mood that has one (`<mood>-<id>.<ext>`). Each import gets a new file name, because the UI caches a picture by its URL. The new file and the manifest are written first, and the old file goes last, so a failed import keeps the old picture. Missing moods fall back to `idle`.
 - **Path & media safety**: face IDs and mood keys are strictly allow-listed (`[a-zA-Z0-9_-]`, no `.` prefix, no `..`, no path separators); imported files enforce extension allow-lists, magic-byte validation, and byte-size limits (10 MiB images, 30 MiB videos) before atomic copy into `<home>/avatars/`.
+- **One field at a time**: the app saves only the fields that the user changed (`update_avatar_config`). Its copy of the other fields can be older than the file, for example after an edit by hand.
+- **Name and look**: the name follows the look (`nameForLook`) until the user gives a name.
 - **Backward compatibility**: `[avatar]` is optional in `AgentConfigDocument` and `AgentConfigUpdateRequest`; no daemon `SessionEventKind` wire change is required in Phase 1; `zycode-client` adds zero new Cargo dependencies so `tui/Cargo.lock` and `zypi` stay untouched.
 
 ## 5. Architecture Map
@@ -64,7 +66,7 @@ The VS Code extension already has its own avatar system specified in [`docs/spec
 - [`crates/zycode-acp/src/agent.rs`](../../crates/zycode-acp/src/agent.rs), [`crates/zycode-acp/src/system_prompt.rs`](../../crates/zycode-acp/src/system_prompt.rs), and [`packages/pi-agent-cli/pi_agent_cli/factory.py`](../../packages/pi-agent-cli/pi_agent_cli/factory.py): opt-in `## Assistant Persona` injection with byte-identical prompt tests when switching built-in avatars.
 - [`apps/zycode-app/ext/zycode-nshm/src/client_bridge.rs`](../../apps/zycode-app/ext/zycode-nshm/src/client_bridge.rs): `ZycodeEnv` native bridge methods for avatar config/gallery CRUD, native media file picker, and `derive_companion_state`.
 - [`apps/zycode-app/src/ade/avatarModel.ts`](../../apps/zycode-app/src/ade/avatarModel.ts), [`AvatarPortrait.tsx`](../../apps/zycode-app/src/ade/AvatarPortrait.tsx), [`AvatarStudio.tsx`](../../apps/zycode-app/src/ade/AvatarStudio.tsx): built-in 6-mood SVG presets, Rust-backed companion state wrapper, `/avatar`-only command parser, companion header widget + popover, empty-chat greeting, Settings card, and Presets/Import studio dialog.
-- [`apps/zycode-mobile/src/MobileAvatar.tsx`](../../apps/zycode-mobile/src/MobileAvatar.tsx) & [`SessionPage.tsx`](../../apps/zycode-mobile/src/SessionPage.tsx): lightweight companion badge rendering `status.companion` directly from `zycode-client`.
+- [`apps/zycode-mobile/src/MobileAvatar.tsx`](../../apps/zycode-mobile/src/MobileAvatar.tsx) & [`SessionPage.tsx`](../../apps/zycode-mobile/src/SessionPage.tsx): lightweight companion badge rendering `status.companion` directly from `zycode-client`. The phone does not get the open questions of the agent and has no timer for the end of a turn, so it shows neither "question" nor "done". It always shows Pipi.
 
 ## 6. Future Phases (Out of Scope for Phase 1)
 
