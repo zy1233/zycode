@@ -145,7 +145,8 @@
     "keepInTray": "ウィンドウを閉じてもトレイに常駐",
     "quit": "zycode を終了",
     "pendingApprovals": "保留中の承認を確認（%{count}）",
-    "pendingQuestions": "エージェントの質問に回答（%{count}）"
+    "pendingQuestions": "エージェントの質問に回答（%{count}）",
+    "companionWindow": "コンパニオンの小窓"
   },
   "titlebar": {
     "migrateBtn": "~/.pi-python を移行",
@@ -230,7 +231,8 @@
       "modePlan": "権限モード：計画 (plan)",
       "wsCursor": "現在のワークスペースを Cursor で開く",
       "wsZed": "現在のワークスペースを Zed で開く",
-      "avatarStudio": "アバタースタジオを開く…"
+      "avatarStudio": "アバタースタジオを開く…",
+      "companionWindow": "コンパニオンの小窓：表示／非表示"
     },
     "navHint": "↑↓ 移動 · Enter 実行 · Esc 閉じる"
   },
@@ -1298,7 +1300,13 @@
       "saveFailed": "アバター設定の保存に失敗しました。",
       "displayOnlyHint": "表示名とアバターの見た目は表示専用であり、システムプロンプトを変更しません。",
       "unknownArgument": "「/avatar」に「%{argument}」という項目はありません。このウィンドウを開くだけで、画像は作成しません。",
-      "hiddenHint": "コンパニオンは非表示です。「チャットで非表示」を押すと表示されます。"
+      "hiddenHint": "コンパニオンは非表示です。「チャットで非表示」を押すと表示されます。",
+      "motionOn": "動く",
+      "motionOff": "静止",
+      "windowOn": "小窓：オン",
+      "windowOff": "小窓：オフ",
+      "windowHint": "小窓はすべてのセッションの状態を表示します。zycode がトレイにあるときも表示します。押すと zycode が開きます。承認に答えることはありません。",
+      "windowHintLinux": "Linux では、どのウィンドウが一番上かをシステムが決めます。ウィンドウマネージャーのメニューかルールで「常に最前面」を設定してください。"
     },
     "tabs": {
       "presets": "キャラとペルソナ",
@@ -1344,6 +1352,12 @@
       "pathRequired": "ファイルを選択するかパスを入力してください。",
       "successNotice": "アバター %{name} を取り込みました。",
       "failed": "ローカル素材の取り込みに失敗しました。"
+    },
+    "window": {
+      "title": "zycode コンパニオン",
+      "open": "%{name}：%{activity} zycode を開きます。",
+      "hide": "コンパニオンウィンドウを隠す",
+      "busy": "%{count} 件が作業中"
     }
   }
 }

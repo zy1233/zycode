@@ -1018,6 +1018,7 @@ mod tests {
                 active_id: "preset:pipi".to_owned(),
                 persona_enabled: false,
                 persona: String::new(),
+                ..zycode_protocol::AvatarConfig::default()
             },
             zycode_protocol::AvatarConfig {
                 enabled: true,
@@ -1025,6 +1026,7 @@ mod tests {
                 active_id: "preset:mochi".to_owned(),
                 persona_enabled: false,
                 persona: String::new(),
+                ..zycode_protocol::AvatarConfig::default()
             },
             zycode_protocol::AvatarConfig {
                 enabled: true,
@@ -1032,6 +1034,7 @@ mod tests {
                 active_id: "preset:kuro".to_owned(),
                 persona_enabled: false,
                 persona: String::new(),
+                ..zycode_protocol::AvatarConfig::default()
             },
             zycode_protocol::AvatarConfig {
                 enabled: false,
@@ -1039,6 +1042,7 @@ mod tests {
                 active_id: "preset:kuro".to_owned(),
                 persona_enabled: false,
                 persona: "Draft persona not opted in.".to_owned(),
+                ..zycode_protocol::AvatarConfig::default()
             },
         ];
 
@@ -1072,6 +1076,7 @@ mod tests {
             active_id: "preset:mochi".to_owned(),
             persona_enabled: true,
             persona: "Calm and direct coding partner.".to_owned(),
+            ..zycode_protocol::AvatarConfig::default()
         };
         zycode_protocol::save_avatar_config(home.path(), &cfg).unwrap();
         let loaded = zycode_protocol::inspect_avatar_config(home.path());

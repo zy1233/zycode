@@ -34,6 +34,7 @@ import {
   DesktopStatusBar,
   DesktopTitleBar,
 } from "./src/ade/DesktopChrome";
+import { CompanionWindow } from "./src/ade/CompanionWindow";
 import { DiffWorkbench } from "./src/ade/DiffWorkbench";
 import { APP_FONT_FAMILIES } from "./src/ade/fonts";
 import { t } from "./src/ade/i18n";
@@ -70,6 +71,7 @@ function ZycodeAdeRoot() {
   let mainWindowRef: WindowRef | null = null;
   let quitting = false;
   const mainWindowHidden = signal(false);
+  const mainWindowFocused = signal(true);
 
   /** The approvals and the agent's questions that wait for the user, in all sessions. */
   const waitingAlerts = () =>
@@ -112,6 +114,15 @@ function ZycodeAdeRoot() {
       win.minimize();
     }
   };
+
+  /** The session whose chat the user looks at now, for the companion window. */
+  const watchedSession = () =>
+    mainWindowFocused() &&
+    !mainWindowHidden() &&
+    !store.setupWizardOpen() &&
+    store.activeTab() === "chat"
+      ? store.activeSessionId()
+      : null;
 
   const toggleSidebar = () => {
     store.toggleSidebar();
@@ -402,81 +413,87 @@ function ZycodeAdeRoot() {
     showingWizard() || (store.activeTab() !== "chat" && store.activeTab() !== "diff");
 
   return (
-    <Window
-      id="main"
-      title={t("app.windowTitle")}
-      titleBar={{ style: "hidden", height: 38 }}
-      defaultSize={{ width: 1280, height: 820 }}
-      minSize={{ width: 900, height: 600 }}
-      defaultPosition="center"
-      restoreBounds
-      closeOnPress={false}
-      onClosePress={handleWindowClosePress}
-      ref={(win) => {
-        mainWindowRef = win;
-      }}
-    >
-      <View class="flex-1 flex-col bg-background">
-        <DesktopTitleBar store={store} actions={actions} />
-        <UpdateBanner updater={updater} />
+    <>
+      <Window
+        id="main"
+        title={t("app.windowTitle")}
+        titleBar={{ style: "hidden", height: 38 }}
+        defaultSize={{ width: 1280, height: 820 }}
+        minSize={{ width: 900, height: 600 }}
+        defaultPosition="center"
+        restoreBounds
+        closeOnPress={false}
+        onClosePress={handleWindowClosePress}
+        onFocusChange={({ focused }) => mainWindowFocused.set(focused)}
+        ref={(win) => {
+          mainWindowRef = win;
+        }}
+      >
+        <View class="flex-1 flex-col bg-background">
+          <DesktopTitleBar store={store} actions={actions} />
+          <UpdateBanner updater={updater} />
 
-        <View class="flex-1 min-w-0">
-          <ResizablePanelGroup
-            axis="horizontal"
-            class="flex-1 min-w-0 bg-background"
-            handleClass="bg-transparent group-hover:bg-primary/60 group-active:bg-primary"
-            handleThumbClass="h-8 w-[3px] rounded-full bg-muted-foreground opacity-0 group-hover:opacity-60 transition"
-          >
-            <ResizablePanel
-              testID="main-sidebar-panel"
-              visible={!store.sidebarCollapsed()}
-              size={store.sidebarWidth()}
-              minSize={200}
-              maxSize={420}
-              fixed
-              onResize={({ size }) => store.setSidebarWidth(size)}
-              class="flex-col min-w-0 overflow-hidden bg-sidebar"
+          <View class="flex-1 min-w-0">
+            <ResizablePanelGroup
+              axis="horizontal"
+              class="flex-1 min-w-0 bg-background"
+              handleClass="bg-transparent group-hover:bg-primary/60 group-active:bg-primary"
+              handleThumbClass="h-8 w-[3px] rounded-full bg-muted-foreground opacity-0 group-hover:opacity-60 transition"
             >
-              <If when={!store.sidebarCollapsed()}>
-                {() => <Sidebar store={store} onNavigate={handleNavigate} />}
-              </If>
-            </ResizablePanel>
+              <ResizablePanel
+                testID="main-sidebar-panel"
+                visible={!store.sidebarCollapsed()}
+                size={store.sidebarWidth()}
+                minSize={200}
+                maxSize={420}
+                fixed
+                onResize={({ size }) => store.setSidebarWidth(size)}
+                class="flex-col min-w-0 overflow-hidden bg-sidebar"
+              >
+                <If when={!store.sidebarCollapsed()}>
+                  {() => <Sidebar store={store} onNavigate={handleNavigate} />}
+                </If>
+              </ResizablePanel>
 
-            <ResizablePanel
-              testID="main-detail-panel"
-              minSize={420}
-              class="flex-col min-w-0 overflow-hidden bg-background"
-            >
-              {showDetailHeader() ? (
-                <HeaderBar title={tabMeta().title} subtitle={tabMeta().subtitle} />
-              ) : null}
-              <View class="flex-1 min-w-0 bg-background overflow-hidden">
-                {showingWizard() ? (
-                  <SetupWizard store={store} />
-                ) : (
-                  <>
-                    {store.activeTab() === "chat" ? <ChatWorkspace store={store} /> : null}
-                    {store.activeTab() === "swarm" ? <SwarmBoard store={store} /> : null}
-                    {store.activeTab() === "diff" ? <DiffWorkbench store={store} /> : null}
-                    {store.activeTab() === "approvals" ? (
-                      <ApprovalCenter store={store} />
-                    ) : null}
-                    {store.activeTab() === "settings" ? (
-                      <SettingsPanel store={store} updater={updater} />
-                    ) : null}
-                    {store.activeTab() === "spike" ? <SpikeLab /> : null}
-                  </>
-                )}
-              </View>
-            </ResizablePanel>
-          </ResizablePanelGroup>
+              <ResizablePanel
+                testID="main-detail-panel"
+                minSize={420}
+                class="flex-col min-w-0 overflow-hidden bg-background"
+              >
+                {showDetailHeader() ? (
+                  <HeaderBar title={tabMeta().title} subtitle={tabMeta().subtitle} />
+                ) : null}
+                <View class="flex-1 min-w-0 bg-background overflow-hidden">
+                  {showingWizard() ? (
+                    <SetupWizard store={store} />
+                  ) : (
+                    <>
+                      {store.activeTab() === "chat" ? <ChatWorkspace store={store} /> : null}
+                      {store.activeTab() === "swarm" ? <SwarmBoard store={store} /> : null}
+                      {store.activeTab() === "diff" ? <DiffWorkbench store={store} /> : null}
+                      {store.activeTab() === "approvals" ? (
+                        <ApprovalCenter store={store} />
+                      ) : null}
+                      {store.activeTab() === "settings" ? (
+                        <SettingsPanel store={store} updater={updater} />
+                      ) : null}
+                      {store.activeTab() === "spike" ? <SpikeLab /> : null}
+                    </>
+                  )}
+                </View>
+              </ResizablePanel>
+            </ResizablePanelGroup>
+          </View>
+
+          <DesktopStatusBar store={store} />
+          <CommandPalette store={store} actions={actions} />
+          <AvatarStudioDialog store={store} />
         </View>
-
-        <DesktopStatusBar store={store} />
-        <CommandPalette store={store} actions={actions} />
-        <AvatarStudioDialog store={store} />
-      </View>
-    </Window>
+      </Window>
+      {desktopAvailable && store.avatarConfig().window ? (
+        <CompanionWindow store={store} watched={watchedSession} showMainWindow={showMainWindow} />
+      ) : null}
+    </>
   );
 }
 

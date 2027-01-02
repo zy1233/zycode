@@ -145,7 +145,8 @@
     "keepInTray": "Keep in Tray on Window Close",
     "quit": "Quit zycode",
     "pendingApprovals": "Review Pending Approvals (%{count})",
-    "pendingQuestions": "Answer the Agent's Questions (%{count})"
+    "pendingQuestions": "Answer the Agent's Questions (%{count})",
+    "companionWindow": "Companion Window"
   },
   "titlebar": {
     "migrateBtn": "Migrate ~/.pi-python",
@@ -230,7 +231,8 @@
       "modePlan": "Permission Mode: Plan",
       "wsCursor": "Open Active Workspace in Cursor",
       "wsZed": "Open Active Workspace in Zed",
-      "avatarStudio": "Open Avatar Studio…"
+      "avatarStudio": "Open Avatar Studio…",
+      "companionWindow": "Companion Window: Show or Hide"
     },
     "navHint": "↑↓ Navigate · Enter Run · Esc Close"
   },
@@ -1298,7 +1300,13 @@
       "saveFailed": "Could not save avatar settings.",
       "displayOnlyHint": "Display name and companion appearance are visual only and never change the system prompt.",
       "unknownArgument": "“/avatar” has no option “%{argument}”. It only opens this window; it does not create pictures.",
-      "hiddenHint": "The companion is hidden. Press “Hidden in Chat” to show it."
+      "hiddenHint": "The companion is hidden. Press “Hidden in Chat” to show it.",
+      "motionOn": "Moves",
+      "motionOff": "Stands still",
+      "windowOn": "Own Window: On",
+      "windowOff": "Own Window: Off",
+      "windowHint": "The small window shows all sessions, also while zycode is in the tray. It opens zycode, and it never answers an approval.",
+      "windowHintLinux": "On Linux, the system decides what is on top: set “Always on top” in the menu or the rules of your window manager."
     },
     "tabs": {
       "presets": "Companions & Persona",
@@ -1344,6 +1352,12 @@
       "pathRequired": "Choose or enter a local file path first.",
       "successNotice": "Imported avatar %{name}.",
       "failed": "Could not import local media."
+    },
+    "window": {
+      "title": "zycode companion",
+      "open": "%{name}: %{activity} Open zycode.",
+      "hide": "Hide the companion window",
+      "busy": "%{count} working"
     }
   }
 }

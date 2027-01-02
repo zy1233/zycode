@@ -145,7 +145,8 @@
     "keepInTray": "Mantener en bandeja al cerrar",
     "quit": "Salir de zycode",
     "pendingApprovals": "Revisar aprobaciones pendientes (%{count})",
-    "pendingQuestions": "Responder a las preguntas del agente (%{count})"
+    "pendingQuestions": "Responder a las preguntas del agente (%{count})",
+    "companionWindow": "Ventana del compañero"
   },
   "titlebar": {
     "migrateBtn": "Migrar ~/.pi-python",
@@ -230,7 +231,8 @@
       "modePlan": "Modo de permisos: Plan (plan)",
       "wsCursor": "Abrir espacio activo en Cursor",
       "wsZed": "Abrir espacio activo en Zed",
-      "avatarStudio": "Abrir Estudio de Avatar…"
+      "avatarStudio": "Abrir Estudio de Avatar…",
+      "companionWindow": "Ventana del compañero: mostrar u ocultar"
     },
     "navHint": "↑↓ Navegar · Intro Ejecutar · Esc Cerrar"
   },
@@ -1298,7 +1300,13 @@
       "saveFailed": "No se pudo guardar la configuración del avatar.",
       "displayOnlyHint": "El nombre visible y la apariencia del compañero son solo visuales y nunca modifican el prompt del sistema.",
       "unknownArgument": "«/avatar» no tiene la opción «%{argument}». Solo abre esta ventana; no crea imágenes.",
-      "hiddenHint": "El compañero está oculto. Pulsa «Oculto en el chat» para mostrarlo."
+      "hiddenHint": "El compañero está oculto. Pulsa «Oculto en el chat» para mostrarlo.",
+      "motionOn": "Animado",
+      "motionOff": "Quieto",
+      "windowOn": "Ventana propia: sí",
+      "windowOff": "Ventana propia: no",
+      "windowHint": "La ventana pequeña muestra todas las sesiones, también cuando zycode está en la bandeja. Abre zycode y nunca responde a una aprobación.",
+      "windowHintLinux": "En Linux, el sistema decide qué ventana queda encima: active «Siempre visible» en el menú o en las reglas de su gestor de ventanas."
     },
     "tabs": {
       "presets": "Compañeros y persona",
@@ -1344,6 +1352,12 @@
       "pathRequired": "Elige o escribe primero una ruta de archivo local.",
       "successNotice": "Avatar %{name} importado.",
       "failed": "No se pudo importar el archivo local."
+    },
+    "window": {
+      "title": "Compañero de zycode",
+      "open": "%{name}: %{activity} Abrir zycode.",
+      "hide": "Ocultar la ventana del compañero",
+      "busy": "%{count} trabajando"
     }
   }
 }

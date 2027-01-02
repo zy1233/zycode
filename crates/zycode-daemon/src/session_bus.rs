@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use tokio::sync::{Mutex, broadcast, oneshot};
+use zycode_protocol::companion::CompanionInput;
 use zycode_protocol::{
     ApprovalKind, ApprovalOption, ApprovalOrigin, AttachResponse, CommittedMessage,
     DEFAULT_COMMITTED_WINDOW, DEFAULT_RING_MAX_BYTES, DEFAULT_RING_MAX_EVENTS, EventEnvelope,
@@ -816,6 +817,20 @@ impl SessionBus {
 
     pub async fn snapshot(&self) -> SessionStateSnapshot {
         self.state.lock().await.snapshot()
+    }
+
+    /// The signals of this session for the companion, without a copy of its messages.
+    pub async fn companion_input(&self) -> (SessionMeta, CompanionInput) {
+        let guard = self.state.lock().await;
+        let input = CompanionInput::of_session(
+            &guard.meta,
+            guard.running_tools.values(),
+            &guard.active_tool_calls,
+            guard.in_flight_assistant.as_ref(),
+            guard.pending_approvals.len(),
+            guard.pending_questions.len(),
+        );
+        (guard.meta.clone(), input)
     }
 
     pub async fn is_busy(&self) -> bool {

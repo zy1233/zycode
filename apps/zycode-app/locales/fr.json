@@ -145,7 +145,8 @@
     "keepInTray": "Garder dans la zone de notification",
     "quit": "Quitter zycode",
     "pendingApprovals": "Examiner les approbations en attente (%{count})",
-    "pendingQuestions": "Répondre aux questions de l'agent (%{count})"
+    "pendingQuestions": "Répondre aux questions de l'agent (%{count})",
+    "companionWindow": "Fenêtre du compagnon"
   },
   "titlebar": {
     "migrateBtn": "Migrer ~/.pi-python",
@@ -230,7 +231,8 @@
       "modePlan": "Mode d'autorisation : Plan (plan)",
       "wsCursor": "Ouvrir l'espace actif dans Cursor",
       "wsZed": "Ouvrir l'espace actif dans Zed",
-      "avatarStudio": "Ouvrir l’Atelier d’avatar…"
+      "avatarStudio": "Ouvrir l’Atelier d’avatar…",
+      "companionWindow": "Fenêtre du compagnon : afficher ou masquer"
     },
     "navHint": "↑↓ Naviguer · Entrée Exécuter · Échap Fermer"
   },
@@ -1298,7 +1300,13 @@
       "saveFailed": "Impossible d’enregistrer les paramètres d’avatar.",
       "displayOnlyHint": "Le nom affiché et l'apparence du compagnon sont purement visuels et ne modifient jamais le prompt système.",
       "unknownArgument": "« /avatar » n’a pas d’option « %{argument} ». La commande ouvre cette fenêtre ; elle ne crée pas d’images.",
-      "hiddenHint": "Le compagnon est masqué. Appuyez sur « Masqué dans le chat » pour l’afficher."
+      "hiddenHint": "Le compagnon est masqué. Appuyez sur « Masqué dans le chat » pour l’afficher.",
+      "motionOn": "Animé",
+      "motionOff": "Immobile",
+      "windowOn": "Fenêtre à part : oui",
+      "windowOff": "Fenêtre à part : non",
+      "windowHint": "La petite fenêtre montre toutes les sessions, même quand zycode est dans la barre système. Elle ouvre zycode et ne répond jamais à une approbation.",
+      "windowHintLinux": "Sous Linux, c'est le système qui choisit la fenêtre du dessus : réglez « Toujours au premier plan » dans le menu ou les règles de votre gestionnaire de fenêtres."
     },
     "tabs": {
       "presets": "Compagnons et persona",
@@ -1344,6 +1352,12 @@
       "pathRequired": "Choisissez ou saisissez d’abord un chemin de fichier local.",
       "successNotice": "Avatar %{name} importé.",
       "failed": "Impossible d’importer ce média local."
+    },
+    "window": {
+      "title": "Compagnon zycode",
+      "open": "%{name} : %{activity} Ouvrir zycode.",
+      "hide": "Masquer la fenêtre du compagnon",
+      "busy": "%{count} au travail"
     }
   }
 }

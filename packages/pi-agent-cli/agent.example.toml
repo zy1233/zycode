@@ -293,6 +293,10 @@ paths = ["~/.zycode/skills", ".pi/skills"]
 #                            # zycode (both engines), also while the companion is hidden, and applies
 #                            # to new sessions
 # persona = ""               # at most 2000 characters when the app saves it
+# motion = true              # false: the companion is a still picture
+# window = false             # true: the desktop app shows all sessions in a small window of its own
+# status_file = false        # true: the daemon writes <home>/daemon/companion.json for the bar of a
+#                            # desktop (the Omarchy plugin in packaging/omarchy reads it)
 
 [post_edit_checks]
 # Commands that run after a successful `edit` or `write` of a file that their glob matches

@@ -3,6 +3,7 @@
 
 pub mod avatar;
 pub mod blocks;
+pub mod companion;
 pub mod daemon;
 pub mod home;
 pub mod intelligent_ui;

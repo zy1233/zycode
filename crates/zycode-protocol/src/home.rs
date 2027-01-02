@@ -186,6 +186,12 @@ pub fn daemon_token_path(home: &Path) -> PathBuf {
     daemon_dir(home).join("daemon.token")
 }
 
+/// `<home>/daemon/companion.json`: what all sessions do, for the bar of a desktop. The daemon
+/// writes it only with `status_file = true` in `[avatar]`.
+pub fn companion_status_path(home: &Path) -> PathBuf {
+    daemon_dir(home).join("companion.json")
+}
+
 /// `<home>/daemon/remote.key`: the daemon's private key for paired devices. Every device knows the
 /// daemon by it: with another key, all of them must pair again.
 pub fn remote_key_path(home: &Path) -> PathBuf {

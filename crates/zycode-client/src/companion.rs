@@ -1,117 +1,13 @@
-//! Canonical companion avatar state machine shared by desktop (`zycode-app`) and
-//! mobile (`zycode-mobile`).
+//! The companion state of one session, from its live projection.
 //!
-//! Both surfaces evaluate companion mood and activity through [`derive_companion_state`]
-//! so connection states (`offline`, `connecting`), approvals, busy work, completions,
-//! and errors stay identical across platforms.
+//! The state machine is `zycode_protocol::companion`, which the daemon reads too.
 
-use serde::{Deserialize, Serialize};
-use zycode_protocol::{AvatarMood, SessionStatus};
+pub use zycode_protocol::companion::{
+    CompanionActivity, CompanionInput, CompanionLinkState, CompanionOverview, CompanionSession,
+    CompanionState, derive_companion_overview, derive_companion_state,
+};
 
 use crate::ClientSessionProjection;
-
-/// Connection state between a client surface and its daemon.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum CompanionLinkState {
-    #[default]
-    Offline,
-    Connecting,
-    Online,
-}
-
-/// Fine-grained activity driving visual indicators (dot color, ring style, status text).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum CompanionActivity {
-    #[default]
-    Idle,
-    Offline,
-    Connecting,
-    Thinking,
-    Responding,
-    Tool,
-    Swarm,
-    Approval,
-    Question,
-    Done,
-    Error,
-}
-
-/// Canonical companion state consumed directly by desktop and mobile UI renderers.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct CompanionState {
-    pub mood: AvatarMood,
-    pub activity: CompanionActivity,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub tool_name: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub swarm_done: Option<usize>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub swarm_total: Option<usize>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub waiting_count: Option<usize>,
-}
-
-impl Default for CompanionState {
-    fn default() -> Self {
-        Self::idle()
-    }
-}
-
-impl CompanionState {
-    pub const fn idle() -> Self {
-        Self {
-            mood: AvatarMood::Idle,
-            activity: CompanionActivity::Idle,
-            tool_name: None,
-            swarm_done: None,
-            swarm_total: None,
-            waiting_count: None,
-        }
-    }
-
-    pub const fn offline() -> Self {
-        Self {
-            mood: AvatarMood::Idle,
-            activity: CompanionActivity::Offline,
-            tool_name: None,
-            swarm_done: None,
-            swarm_total: None,
-            waiting_count: None,
-        }
-    }
-
-    pub const fn connecting() -> Self {
-        Self {
-            mood: AvatarMood::Thinking,
-            activity: CompanionActivity::Connecting,
-            tool_name: None,
-            swarm_done: None,
-            swarm_total: None,
-            waiting_count: None,
-        }
-    }
-}
-
-/// Flat serializable input accepted by [`derive_companion_state`] from Rust projections
-/// or thin UI bridges.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct CompanionInput {
-    pub link: CompanionLinkState,
-    pub session_status: Option<SessionStatus>,
-    pub pending_approvals_count: usize,
-    pub pending_questions_count: usize,
-    pub running_swarm_done: Option<usize>,
-    pub running_swarm_total: Option<usize>,
-    pub active_tool_name: Option<String>,
-    pub has_in_flight_thinking: bool,
-    pub has_in_flight_text: bool,
-    pub session_error: Option<String>,
-    pub last_stop_reason: Option<String>,
-    pub recently_completed: bool,
-}
 
 /// Optional UI-side signals that live outside [`ClientSessionProjection`].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -121,135 +17,6 @@ pub struct CompanionExtras {
     pub running_swarm_total: Option<usize>,
     pub session_error: Option<String>,
     pub recently_completed: bool,
-}
-
-/// Single authoritative state-machine projection for companion mood and activity.
-///
-/// Priority order:
-/// 1. Disconnected (`Offline`) -> calm `Idle` mood with `Offline` activity (muted indicator, never green or error).
-/// 2. Reconnecting (`Connecting`) -> `Thinking` mood with `Connecting` activity.
-/// 3. Pending approvals or user questions -> `WaitingApproval`.
-/// 4. Busy session -> `Working` (Swarm / active tool / responding text) or `Thinking`.
-/// 5. Session error -> `Error`.
-/// 6. Clean turn completion window (excluding cancelled turns) -> `Done`.
-/// 7. Online and ready -> `Idle`.
-pub fn derive_companion_state(input: &CompanionInput) -> CompanionState {
-    match input.link {
-        CompanionLinkState::Offline => return CompanionState::offline(),
-        CompanionLinkState::Connecting => return CompanionState::connecting(),
-        CompanionLinkState::Online => {}
-    }
-
-    let waiting_total = input
-        .pending_approvals_count
-        .saturating_add(input.pending_questions_count);
-    if waiting_total > 0 {
-        return CompanionState {
-            mood: AvatarMood::WaitingApproval,
-            activity: if input.pending_questions_count > 0 && input.pending_approvals_count == 0 {
-                CompanionActivity::Question
-            } else {
-                CompanionActivity::Approval
-            },
-            tool_name: None,
-            swarm_done: None,
-            swarm_total: None,
-            waiting_count: Some(waiting_total),
-        };
-    }
-
-    let is_busy = matches!(
-        input.session_status,
-        Some(SessionStatus::Busy | SessionStatus::Aborting)
-    );
-    if is_busy {
-        if input.running_swarm_total.is_some() || input.running_swarm_done.is_some() {
-            return CompanionState {
-                mood: AvatarMood::Working,
-                activity: CompanionActivity::Swarm,
-                tool_name: None,
-                swarm_done: Some(input.running_swarm_done.unwrap_or(0)),
-                swarm_total: Some(input.running_swarm_total.unwrap_or(0)),
-                waiting_count: None,
-            };
-        }
-
-        if let Some(tool) = input
-            .active_tool_name
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
-            return CompanionState {
-                mood: AvatarMood::Working,
-                activity: CompanionActivity::Tool,
-                tool_name: Some(tool.to_owned()),
-                swarm_done: None,
-                swarm_total: None,
-                waiting_count: None,
-            };
-        }
-
-        if input.has_in_flight_thinking && !input.has_in_flight_text {
-            return CompanionState {
-                mood: AvatarMood::Thinking,
-                activity: CompanionActivity::Thinking,
-                tool_name: None,
-                swarm_done: None,
-                swarm_total: None,
-                waiting_count: None,
-            };
-        }
-
-        if input.has_in_flight_text {
-            return CompanionState {
-                mood: AvatarMood::Working,
-                activity: CompanionActivity::Responding,
-                tool_name: None,
-                swarm_done: None,
-                swarm_total: None,
-                waiting_count: None,
-            };
-        }
-
-        return CompanionState {
-            mood: AvatarMood::Thinking,
-            activity: CompanionActivity::Thinking,
-            tool_name: None,
-            swarm_done: None,
-            swarm_total: None,
-            waiting_count: None,
-        };
-    }
-
-    let has_error = input
-        .session_error
-        .as_deref()
-        .is_some_and(|s| !s.trim().is_empty())
-        || input.last_stop_reason.as_deref() == Some("error");
-    if has_error {
-        return CompanionState {
-            mood: AvatarMood::Error,
-            activity: CompanionActivity::Error,
-            tool_name: None,
-            swarm_done: None,
-            swarm_total: None,
-            waiting_count: None,
-        };
-    }
-
-    if input.recently_completed && input.last_stop_reason.as_deref() != Some("cancelled") {
-        return CompanionState {
-            mood: AvatarMood::Done,
-            activity: CompanionActivity::Done,
-            tool_name: None,
-            swarm_done: None,
-            swarm_total: None,
-            waiting_count: None,
-        };
-    }
-
-    CompanionState::idle()
 }
 
 /// Derive [`CompanionState`] directly from a live [`ClientSessionProjection`].
@@ -323,7 +90,9 @@ pub fn derive_companion_state_from_projection(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use zycode_protocol::{InFlightAssistant, PendingApproval, RunningTool, SessionMeta};
+    use zycode_protocol::{
+        AvatarMood, InFlightAssistant, PendingApproval, RunningTool, SessionMeta, SessionStatus,
+    };
 
     fn meta_with_status(status: SessionStatus) -> SessionMeta {
         SessionMeta {

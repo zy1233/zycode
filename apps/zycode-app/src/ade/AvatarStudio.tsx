@@ -2,7 +2,7 @@
 // configure the separate opt-in system prompt persona setting, and import local
 // images/GIFs/short video loops.
 
-import { linkedSignal, Scroll, signal, Text, untracked, View } from "nsh";
+import { linkedSignal, platform, Scroll, signal, Text, untracked, View } from "nsh";
 import { Button, Dialog } from "nsh/base";
 import { AvatarPortrait } from "./AvatarPortrait";
 import {
@@ -13,7 +13,7 @@ import {
   isCustomFaceId,
 } from "./avatarModel";
 import { t } from "./i18n";
-import { AppIcon } from "./icons";
+import { AppIcon, type IconName } from "./icons";
 import type { AdeStore } from "./store";
 import { ThemedInput } from "./ThemedInput";
 import { GHOST_ICON_BTN } from "./uiStyles";
@@ -33,6 +33,34 @@ function moodLabel(mood: AvatarMood): string {
     default:
       return t("avatar.mood.idle");
   }
+}
+
+function SwitchButton(props: {
+  testID: string;
+  icon: IconName;
+  on: boolean;
+  label: string;
+  onPress: () => void;
+}) {
+  return (
+    <Button
+      testID={props.testID}
+      selected={props.on}
+      onPress={props.onPress}
+      class={
+        props.on
+          ? "min-h-7 flex-row items-center gap-1.5 rounded-lg border border-primary/40 bg-primary/12 px-2.5 py-1 hover:opacity-90 focus-visible:ring-2 focus-visible:ring-ring"
+          : "min-h-7 flex-row items-center gap-1.5 rounded-lg border border-border bg-background px-2.5 py-1 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+      }
+    >
+      <AppIcon
+        name={props.icon}
+        size={12}
+        class={props.on ? "tint-primary" : "tint-muted-foreground"}
+      />
+      <Text class="text-xs font-medium text-foreground">{props.label}</Text>
+    </Button>
+  );
 }
 
 export function AvatarStudioDialog(props: { store: AdeStore }) {
@@ -119,9 +147,9 @@ export function AvatarStudioDialog(props: { store: AdeStore }) {
     }
   };
 
-  const handleToggleEnabled = () => {
+  const toggle = (key: "enabled" | "motion" | "window") => {
     clearFeedback();
-    const res = store.updateAvatarConfig({ enabled: !store.avatarConfig().enabled });
+    const res = store.updateAvatarConfig({ [key]: !store.avatarConfig()[key] });
     if (!res.ok) {
       statusError.set(res.error || t("avatar.studio.saveFailed"));
     }
@@ -217,6 +245,7 @@ export function AvatarStudioDialog(props: { store: AdeStore }) {
               mood={previewMood()}
               size={64}
               showMoodDot
+              animate
               testID="avatar-studio-preview"
             />
             <View class="flex-1 min-w-0 gap-1">
@@ -292,27 +321,35 @@ export function AvatarStudioDialog(props: { store: AdeStore }) {
               <Text class="text-xs font-medium text-foreground">{t("avatar.studio.saveName")}</Text>
             </Button>
             <View class="flex-1" />
-            <Button
+            <SwitchButton
+              testID="avatar-studio-motion-toggle"
+              icon="sparkles"
+              on={store.avatarConfig().motion}
+              label={t(
+                store.avatarConfig().motion ? "avatar.studio.motionOn" : "avatar.studio.motionOff",
+              )}
+              onPress={() => toggle("motion")}
+            />
+            <SwitchButton
+              testID="avatar-studio-window-toggle"
+              icon="monitor"
+              on={store.avatarConfig().window}
+              label={t(
+                store.avatarConfig().window ? "avatar.studio.windowOn" : "avatar.studio.windowOff",
+              )}
+              onPress={() => toggle("window")}
+            />
+            <SwitchButton
               testID="avatar-studio-enabled-toggle"
-              selected={store.avatarConfig().enabled}
-              onPress={handleToggleEnabled}
-              class={
+              icon="eye"
+              on={store.avatarConfig().enabled}
+              label={t(
                 store.avatarConfig().enabled
-                  ? "min-h-7 flex-row items-center gap-1.5 rounded-lg border border-primary/40 bg-primary/12 px-2.5 py-1 hover:opacity-90 focus-visible:ring-2 focus-visible:ring-ring"
-                  : "min-h-7 flex-row items-center gap-1.5 rounded-lg border border-border bg-background px-2.5 py-1 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
-              }
-            >
-              <AppIcon
-                name="eye"
-                size={12}
-                class={store.avatarConfig().enabled ? "tint-primary" : "tint-muted-foreground"}
-              />
-              <Text class="text-xs font-medium text-foreground">
-                {store.avatarConfig().enabled
-                  ? t("avatar.studio.shownInChat")
-                  : t("avatar.studio.hiddenInChat")}
-              </Text>
-            </Button>
+                  ? "avatar.studio.shownInChat"
+                  : "avatar.studio.hiddenInChat",
+              )}
+              onPress={() => toggle("enabled")}
+            />
           </View>
           <Text class="text-[11px] text-muted-foreground">{t("avatar.studio.displayOnlyHint")}</Text>
           {store.avatarConfig().enabled ? null : (
@@ -320,6 +357,13 @@ export function AvatarStudioDialog(props: { store: AdeStore }) {
               {t("avatar.studio.hiddenHint")}
             </Text>
           )}
+          {store.avatarConfig().window ? (
+            <Text testID="avatar-studio-window-hint" class="text-[11px] text-muted-foreground">
+              {platform.os === "linux"
+                ? `${t("avatar.studio.windowHint")} ${t("avatar.studio.windowHintLinux")}`
+                : t("avatar.studio.windowHint")}
+            </Text>
+          ) : null}
         </View>
 
         {/* Tabs */}

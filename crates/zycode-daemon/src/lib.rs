@@ -1,6 +1,7 @@
 //! Independent `zycode-daemon` background service implementing RM-1, RM-2, RM-3, and RM-7.
 
 pub mod ahp;
+mod companion_file;
 pub mod engine;
 pub mod keychain;
 pub mod lifecycle;
@@ -299,6 +300,16 @@ impl DaemonState {
             .await
             .get(session_id)
             .map(|s| Arc::clone(&s.bus))
+    }
+
+    /// Every open session with its id.
+    async fn session_buses(&self) -> Vec<(String, Arc<SessionBus>)> {
+        self.sessions
+            .lock()
+            .await
+            .iter()
+            .map(|(id, session)| (id.clone(), Arc::clone(&session.bus)))
+            .collect()
     }
 
     pub async fn list_sessions(&self) -> Vec<SessionMeta> {
@@ -1299,6 +1310,8 @@ impl DaemonServer {
             idle_timeout = None;
             tasks.push(tokio::spawn(relay::run(Arc::clone(&state), relay)));
         }
+
+        tasks.push(tokio::spawn(companion_file::run(Arc::clone(&state))));
 
         // RM-2 decoupled idle exit task: never exits while active turns, pending approvals, or attached clients exist.
         if let Some(idle_timeout) = idle_timeout {

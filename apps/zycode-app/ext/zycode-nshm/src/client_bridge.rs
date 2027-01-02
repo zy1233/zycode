@@ -19,8 +19,9 @@ use serde_json::{Value, json};
 use tokio::runtime::Runtime;
 use tokio::sync::oneshot;
 use zycode_client::{
-    ClientError, ClientSessionProjection, CompanionInput, ConnectOptions, ENGINE_ENV, ZycodeClient,
-    app_engine, derive_companion_state, discover_or_spawn, session_engine, stop_daemon,
+    ClientError, ClientSessionProjection, CompanionInput, CompanionLinkState, CompanionSession,
+    ConnectOptions, ENGINE_ENV, ZycodeClient, app_engine, derive_companion_overview,
+    derive_companion_state, discover_or_spawn, session_engine, stop_daemon,
 };
 use zycode_protocol::{
     AgentConfigUpdateRequest, ApprovalRespondRequest, AttachRequest, AvatarConfigPatch, AvatarMood,
@@ -663,6 +664,20 @@ impl ZycodeEnv {
             .map_err(|e| JsError::Error(format!("invalid companion state input JSON: {e}")))?;
         let state = derive_companion_state(&input);
         serde_json::to_string(&state).map_err(|e| JsError::Error(e.to_string()))
+    }
+
+    /// What all sessions together do (`zycode_client::derive_companion_overview`), for the companion
+    /// window. `link`: `"offline"`, `"connecting"` or `"online"`.
+    pub fn derive_companion_overview(
+        link: String,
+        sessions_json: String,
+    ) -> Result<String, JsError> {
+        let link: CompanionLinkState = serde_json::from_value(Value::String(link))
+            .map_err(|e| JsError::Error(format!("invalid companion link: {e}")))?;
+        let sessions: Vec<CompanionSession> = serde_json::from_str(&sessions_json)
+            .map_err(|e| JsError::Error(format!("invalid companion sessions JSON: {e}")))?;
+        serde_json::to_string(&derive_companion_overview(link, &sessions))
+            .map_err(|e| JsError::Error(e.to_string()))
     }
 
     /// Changes the given fields of `[avatar]` in `<home>/agent.toml` (the others stay as the file has
