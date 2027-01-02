@@ -23,15 +23,15 @@ use zycode_client::{
     app_engine, derive_companion_state, discover_or_spawn, session_engine, stop_daemon,
 };
 use zycode_protocol::{
-    AgentConfigUpdateRequest, ApprovalRespondRequest, AttachRequest, AvatarConfig, AvatarMood,
+    AgentConfigUpdateRequest, ApprovalRespondRequest, AttachRequest, AvatarConfigPatch, AvatarMood,
     BtwRequest, ClientCapabilitiesRequest, ComputerUseConfigRequest, CreateSessionRequest,
     DaemonStatusResponse, EventEnvelope, HandoffOpenRequest, InitialConfigRequest,
     McpAppOpenRequest, McpServerConfig, PromptAttachment, QuestionRespondRequest,
     SkillsConfigSummary, SteerRequest, WorkspaceCreatePrRequest, WorkspaceRevertRequest,
     daemon_discovery_path, daemon_ipc_endpoint, delete_avatar_face, import_avatar_media_file,
     inspect_agent_config, inspect_avatar_config, list_avatar_faces, migrate_legacy_home,
-    read_agent_engine, read_avatar_resolved_media, resolve_home, save_avatar_config,
-    save_computer_use_config, save_initial_agent_config, trust_store_path,
+    read_agent_engine, read_avatar_resolved_media, resolve_home, save_computer_use_config,
+    save_initial_agent_config, trust_store_path, update_avatar_config,
 };
 
 /// Shared multi-threaded Tokio runtime driving `zycode_client` Local IPC sockets off the UI thread.
@@ -665,19 +665,20 @@ impl ZycodeEnv {
         serde_json::to_string(&state).map_err(|e| JsError::Error(e.to_string()))
     }
 
-    /// Persists `[avatar]` config into `<home>/agent.toml` and returns refreshed avatar state JSON.
-    pub fn save_avatar_config(
-        config_json: String,
+    /// Changes the given fields of `[avatar]` in `<home>/agent.toml` (the others stay as the file has
+    /// them) and returns refreshed avatar state JSON.
+    pub fn update_avatar_config(
+        patch_json: String,
         home_override: Option<String>,
     ) -> Result<String, JsError> {
         let home = resolve_env_home_dir(home_override.as_deref(), true)?;
-        let cfg: AvatarConfig = serde_json::from_str(&config_json)
+        let patch: AvatarConfigPatch = serde_json::from_str(&patch_json)
             .map_err(|e| JsError::Error(format!("invalid avatar config JSON: {e}")))?;
-        save_avatar_config(&home, &cfg).map_err(JsError::Error)?;
+        update_avatar_config(&home, &patch).map_err(JsError::Error)?;
         Ok(avatar_state_json(&home).to_string())
     }
 
-    /// Reads resolved image `data:` URI or video `file://` URL for `(face_id, mood)` (falls back to `idle`).
+    /// Finds the image or clip (a `file://` URL) for `(face_id, mood)` (falls back to `idle`).
     pub fn avatar_media_for_mood(
         face_id: String,
         mood: String,
@@ -712,7 +713,6 @@ impl ZycodeEnv {
         target_face_id: Option<String>,
         mood: Option<String>,
         display_name: Option<String>,
-        activate: Option<bool>,
         home_override: Option<String>,
     ) -> Result<String, JsError> {
         let home = resolve_env_home_dir(home_override.as_deref(), true)?;
@@ -734,12 +734,6 @@ impl ZycodeEnv {
             display_name.as_deref(),
         )
         .map_err(JsError::Error)?;
-
-        if activate.unwrap_or(target_id.is_none()) {
-            let mut cfg = inspect_avatar_config(&home);
-            cfg.active_id = face.id.clone();
-            save_avatar_config(&home, &cfg).map_err(JsError::Error)?;
-        }
 
         Ok(json!({
             "face": face,

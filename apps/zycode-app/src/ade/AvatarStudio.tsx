@@ -2,7 +2,7 @@
 // configure the separate opt-in system prompt persona setting, and import local
 // images/GIFs/short video loops.
 
-import { linkedSignal, Scroll, signal, Text, View } from "nsh";
+import { linkedSignal, Scroll, signal, Text, untracked, View } from "nsh";
 import { Button, Dialog } from "nsh/base";
 import { AvatarPortrait } from "./AvatarPortrait";
 import {
@@ -44,14 +44,21 @@ export function AvatarStudioDialog(props: { store: AdeStore }) {
   });
   const previewMood = signal<AvatarMood>("idle");
 
-  // Display name & separate opt-in persona drafts follow active config cleanly via linkedSignal
+  // The drafts start from the saved values each time the Studio opens. They do not follow the
+  // config after that: a change of look would throw away a persona that is typed but not saved.
+  const savedName = () => store.avatarConfig().name || "Pipi";
   const nameDraft = linkedSignal<string>(() => {
     void store.avatarStudioRequestSeq();
-    return store.avatarConfig().name || "Pipi";
+    return untracked(savedName);
   });
   const personaDraft = linkedSignal<string>(() => {
     void store.avatarStudioRequestSeq();
-    return store.avatarConfig().persona || "";
+    return untracked(() => store.avatarConfig().persona || "");
+  });
+  /** The avatar whose deletion waits for a second press. */
+  const deletingFaceId = linkedSignal<string | null>(() => {
+    void store.avatarStudioRequestSeq();
+    return null;
   });
 
   // Import tab state
@@ -67,7 +74,8 @@ export function AvatarStudioDialog(props: { store: AdeStore }) {
   });
   const statusError = linkedSignal<string | null>(() => {
     void store.avatarStudioRequestSeq();
-    return null;
+    const argument = store.avatarStudioUnknownArgument();
+    return argument ? t("avatar.studio.unknownArgument", { argument }) : null;
   });
 
   const clearFeedback = () => {
@@ -75,17 +83,34 @@ export function AvatarStudioDialog(props: { store: AdeStore }) {
     statusError.set(null);
   };
 
-  const syncFromConfig = () => {
-    const cfg = store.avatarConfig();
-    nameDraft.set(cfg.name || "Pipi");
-    personaDraft.set(cfg.persona || "");
+  /** Changes the look. The name field follows, unless it holds a name that is not saved yet. */
+  const chooseLook = (activeId: string) => {
+    clearFeedback();
+    const nameIsSaved = nameDraft() === savedName();
+    const res = store.selectAvatarId(activeId);
+    if (!res.ok) {
+      statusError.set(res.error || t("avatar.studio.saveFailed"));
+    } else if (nameIsSaved) {
+      nameDraft.set(savedName());
+    }
+  };
+
+  const deleteFace = (faceId: string) => {
+    clearFeedback();
+    deletingFaceId.set(null);
+    const nameIsSaved = nameDraft() === savedName();
+    const res = store.deleteAvatarFace(faceId);
+    if (!res.ok) {
+      statusError.set(res.error || t("avatar.custom.deleteFailed"));
+    } else if (nameIsSaved) {
+      nameDraft.set(savedName());
+    }
   };
 
   const handleSaveName = () => {
     clearFeedback();
-    const cur = store.avatarConfig();
     const cleaned = nameDraft().trim() || "Pipi";
-    const res = store.saveAvatarConfig({ ...cur, name: cleaned });
+    const res = store.updateAvatarConfig({ name: cleaned });
     if (res.ok) {
       nameDraft.set(cleaned);
       statusNotice.set(t("avatar.studio.savedNotice"));
@@ -96,8 +121,7 @@ export function AvatarStudioDialog(props: { store: AdeStore }) {
 
   const handleToggleEnabled = () => {
     clearFeedback();
-    const cur = store.avatarConfig();
-    const res = store.saveAvatarConfig({ ...cur, enabled: !cur.enabled });
+    const res = store.updateAvatarConfig({ enabled: !store.avatarConfig().enabled });
     if (!res.ok) {
       statusError.set(res.error || t("avatar.studio.saveFailed"));
     }
@@ -105,13 +129,13 @@ export function AvatarStudioDialog(props: { store: AdeStore }) {
 
   const handleTogglePersonaEnabled = () => {
     clearFeedback();
-    const cur = store.avatarConfig();
-    const nextEnabled = !cur.persona_enabled;
-    const res = store.saveAvatarConfig({
-      ...cur,
-      persona_enabled: nextEnabled,
-      persona: personaDraft().trim(),
-    });
+    const nextEnabled = !store.avatarConfig().persona_enabled;
+    const persona = personaDraft().trim();
+    if (nextEnabled && !persona) {
+      statusError.set(t("avatar.persona.textRequired"));
+      return;
+    }
+    const res = store.updateAvatarConfig({ persona_enabled: nextEnabled, persona });
     if (res.ok) {
       statusNotice.set(
         nextEnabled ? t("avatar.persona.enabledNotice") : t("avatar.persona.disabledNotice"),
@@ -123,11 +147,7 @@ export function AvatarStudioDialog(props: { store: AdeStore }) {
 
   const handleSavePersona = () => {
     clearFeedback();
-    const cur = store.avatarConfig();
-    const res = store.saveAvatarConfig({
-      ...cur,
-      persona: personaDraft().trim(),
-    });
+    const res = store.updateAvatarConfig({ persona: personaDraft().trim() });
     if (res.ok) {
       statusNotice.set(t("avatar.persona.savedNotice"));
     } else {
@@ -148,10 +168,11 @@ export function AvatarStudioDialog(props: { store: AdeStore }) {
     const res = store.importAvatarMedia(path, {
       targetFaceId,
       mood: targetFaceId ? importMood() : "idle",
-      displayName: importName().trim() || null,
-      activate: true,
+      // The name field belongs to a new avatar. It is hidden for a mood of an avatar that exists.
+      displayName: targetFaceId ? null : importName().trim() || null,
     });
     if (res.ok && res.face) {
+      nameDraft.set(savedName());
       importPath.set("");
       importName.set("");
       previewMood.set(targetFaceId ? importMood() : "idle");
@@ -294,6 +315,11 @@ export function AvatarStudioDialog(props: { store: AdeStore }) {
             </Button>
           </View>
           <Text class="text-[11px] text-muted-foreground">{t("avatar.studio.displayOnlyHint")}</Text>
+          {store.avatarConfig().enabled ? null : (
+            <Text testID="avatar-studio-hidden-hint" class="text-[11px] font-medium text-foreground">
+              {t("avatar.studio.hiddenHint")}
+            </Text>
+          )}
         </View>
 
         {/* Tabs */}
@@ -373,15 +399,7 @@ export function AvatarStudioDialog(props: { store: AdeStore }) {
                     <Button
                       testID={`avatar-preset-card-${preset.id}`}
                       selected={selected()}
-                      onPress={() => {
-                        clearFeedback();
-                        const res = store.selectAvatarId(preset.activeId);
-                        if (res.ok) {
-                          syncFromConfig();
-                        } else {
-                          statusError.set(res.error || t("avatar.studio.saveFailed"));
-                        }
-                      }}
+                      onPress={() => chooseLook(preset.activeId)}
                       class={
                         selected()
                           ? "flex-1 min-w-44 flex-row items-center gap-3 rounded-xl border border-primary bg-primary/10 p-3 focus-visible:ring-2 focus-visible:ring-ring"
@@ -475,10 +493,7 @@ export function AvatarStudioDialog(props: { store: AdeStore }) {
                           {!selected() ? (
                             <Button
                               testID={`avatar-face-activate-${face.id}`}
-                              onPress={() => {
-                                clearFeedback();
-                                store.selectAvatarId(face.id);
-                              }}
+                              onPress={() => chooseLook(face.id)}
                               class="min-h-7 rounded-lg bg-primary px-2.5 py-1 hover:opacity-90 focus-visible:ring-2 focus-visible:ring-ring"
                             >
                               <Text class="text-xs font-medium text-primary-foreground">
@@ -492,20 +507,43 @@ export function AvatarStudioDialog(props: { store: AdeStore }) {
                               </Text>
                             </View>
                           )}
-                          <Button
-                            testID={`avatar-face-delete-${face.id}`}
-                            accessibilityLabel={t("avatar.custom.deleteA11y", { name: face.name })}
-                            onPress={() => {
-                              clearFeedback();
-                              const res = store.deleteAvatarFace(face.id);
-                              if (!res.ok) {
-                                statusError.set(res.error || t("avatar.custom.deleteFailed"));
-                              }
-                            }}
-                            class="min-h-7 min-w-7 items-center justify-center rounded-lg border border-border bg-background px-2 py-1 hover:bg-destructive/15 focus-visible:ring-2 focus-visible:ring-ring"
-                          >
-                            <AppIcon name="trash-2" size={12} class="tint-destructive" />
-                          </Button>
+                          {deletingFaceId() === face.id ? (
+                            <>
+                              <Button
+                                testID={`avatar-face-delete-confirm-${face.id}`}
+                                accessibilityLabel={t("avatar.custom.deleteA11y", {
+                                  name: face.name,
+                                })}
+                                onPress={() => deleteFace(face.id)}
+                                class="min-h-7 items-center justify-center rounded-lg bg-destructive px-2.5 py-1 hover:opacity-90 focus-visible:ring-2 focus-visible:ring-ring"
+                              >
+                                <Text class="text-xs font-medium text-destructive-foreground">
+                                  {t("common.delete")}
+                                </Text>
+                              </Button>
+                              <Button
+                                testID={`avatar-face-delete-cancel-${face.id}`}
+                                onPress={() => deletingFaceId.set(null)}
+                                class="min-h-7 items-center justify-center rounded-lg border border-border bg-background px-2.5 py-1 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+                              >
+                                <Text class="text-xs text-foreground">{t("common.cancel")}</Text>
+                              </Button>
+                            </>
+                          ) : (
+                            <Button
+                              testID={`avatar-face-delete-${face.id}`}
+                              accessibilityLabel={t("avatar.custom.deleteA11y", {
+                                name: face.name,
+                              })}
+                              onPress={() => {
+                                clearFeedback();
+                                deletingFaceId.set(face.id);
+                              }}
+                              class="min-h-7 min-w-7 items-center justify-center rounded-lg border border-border bg-background px-2 py-1 hover:bg-destructive/15 focus-visible:ring-2 focus-visible:ring-ring"
+                            >
+                              <AppIcon name="trash-2" size={12} class="tint-destructive" />
+                            </Button>
+                          )}
                         </View>
                       </View>
                     );

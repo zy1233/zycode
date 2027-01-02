@@ -174,9 +174,8 @@ pub fn validate_active_avatar_id(raw: &str) -> Result<String, String> {
     validate_face_id(trimmed)
 }
 
-/// Validate non-secret `[avatar]` config fields before persisting to `<home>/agent.toml`.
-pub fn validate_avatar_config(cfg: &AvatarConfig) -> Result<(), String> {
-    let name = cfg.name.trim();
+fn validate_avatar_name(raw: &str) -> Result<(), String> {
+    let name = raw.trim();
     if name.is_empty()
         || name.chars().count() > MAX_AVATAR_NAME_CHARS
         || has_control_or_newline(name)
@@ -185,20 +184,27 @@ pub fn validate_avatar_config(cfg: &AvatarConfig) -> Result<(), String> {
             "avatar name must be a single-line string of 1..={MAX_AVATAR_NAME_CHARS} characters"
         ));
     }
-    if cfg.persona.chars().count() > MAX_AVATAR_PERSONA_CHARS {
+    Ok(())
+}
+
+fn validate_avatar_persona(persona: &str) -> Result<(), String> {
+    if persona.chars().count() > MAX_AVATAR_PERSONA_CHARS {
         return Err(format!(
             "avatar persona must be at most {MAX_AVATAR_PERSONA_CHARS} characters"
         ));
     }
-    if cfg
-        .persona
+    if persona
         .chars()
         .any(|c| c.is_control() && c != '\n' && c != '\r' && c != '\t')
     {
         return Err("avatar persona must not contain control characters".to_owned());
     }
-    validate_active_avatar_id(&cfg.active_id)?;
     Ok(())
+}
+
+/// Validate non-secret `[avatar]` config fields before persisting to `<home>/agent.toml`.
+pub fn validate_avatar_config(cfg: &AvatarConfig) -> Result<(), String> {
+    validate_avatar_patch(&AvatarConfigPatch::from(cfg))
 }
 
 /// Parse `[avatar]` from an already-parsed `agent.toml` table.
@@ -236,8 +242,48 @@ pub fn parse_avatar_config(value: Option<&toml::Value>) -> AvatarConfig {
     cfg
 }
 
-/// Write `[avatar]` fields into a `toml_edit` document table while preserving unrelated comments/keys.
-pub(crate) fn write_avatar_config_into_doc(doc: &mut toml_edit::DocumentMut, cfg: &AvatarConfig) {
+/// The fields of `[avatar]` to change. A field that is `None` keeps what the file has.
+///
+/// A program sends only what the user changed in it, so its older copy of the other fields cannot
+/// undo an edit that the user or another program made to `agent.toml` in the meantime.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields)]
+pub struct AvatarConfigPatch {
+    pub enabled: Option<bool>,
+    pub name: Option<String>,
+    pub persona_enabled: Option<bool>,
+    pub persona: Option<String>,
+    pub active_id: Option<String>,
+}
+
+impl From<&AvatarConfig> for AvatarConfigPatch {
+    fn from(cfg: &AvatarConfig) -> Self {
+        Self {
+            enabled: Some(cfg.enabled),
+            name: Some(cfg.name.clone()),
+            persona_enabled: Some(cfg.persona_enabled),
+            persona: Some(cfg.persona.clone()),
+            active_id: Some(cfg.active_id.clone()),
+        }
+    }
+}
+
+/// Validate the fields that a patch changes.
+pub fn validate_avatar_patch(patch: &AvatarConfigPatch) -> Result<(), String> {
+    if let Some(name) = &patch.name {
+        validate_avatar_name(name)?;
+    }
+    if let Some(persona) = &patch.persona {
+        validate_avatar_persona(persona)?;
+    }
+    if let Some(active_id) = &patch.active_id {
+        validate_active_avatar_id(active_id)?;
+    }
+    Ok(())
+}
+
+/// Write the fields of `patch` into the `[avatar]` table, and keep comments and other keys.
+fn write_avatar_patch_into_doc(doc: &mut toml_edit::DocumentMut, patch: &AvatarConfigPatch) {
     if !doc
         .get("avatar")
         .is_some_and(toml_edit::Item::is_table_like)
@@ -247,29 +293,37 @@ pub(crate) fn write_avatar_config_into_doc(doc: &mut toml_edit::DocumentMut, cfg
     let Some(tbl) = doc["avatar"].as_table_like_mut() else {
         return;
     };
-    let set_str = |t: &mut dyn toml_edit::TableLike, key: &str, val: &str| {
-        if let Some(existing) = t.get_mut(key) {
-            *existing = toml_edit::value(val);
+    let mut set = |key: &str, item: toml_edit::Item| {
+        if let Some(existing) = tbl.get_mut(key) {
+            *existing = item;
         } else {
-            t.insert(key, toml_edit::value(val));
+            tbl.insert(key, item);
         }
     };
-    let set_bool = |t: &mut dyn toml_edit::TableLike, key: &str, val: bool| {
-        if let Some(existing) = t.get_mut(key) {
-            *existing = toml_edit::value(val);
-        } else {
-            t.insert(key, toml_edit::value(val));
-        }
-    };
-    set_bool(tbl, "enabled", cfg.enabled);
-    set_str(tbl, "name", cfg.name.trim());
-    set_bool(tbl, "persona_enabled", cfg.persona_enabled);
-    if cfg.persona.trim().is_empty() {
-        tbl.remove("persona");
-    } else {
-        set_str(tbl, "persona", cfg.persona.trim());
+    if let Some(enabled) = patch.enabled {
+        set("enabled", toml_edit::value(enabled));
     }
-    set_str(tbl, "active_id", cfg.active_id.trim());
+    if let Some(name) = &patch.name {
+        set("name", toml_edit::value(name.trim()));
+    }
+    if let Some(persona_enabled) = patch.persona_enabled {
+        set("persona_enabled", toml_edit::value(persona_enabled));
+    }
+    if let Some(active_id) = &patch.active_id {
+        set("active_id", toml_edit::value(active_id.trim()));
+    }
+    match patch.persona.as_deref().map(str::trim) {
+        Some("") => {
+            tbl.remove("persona");
+        }
+        Some(persona) => set("persona", toml_edit::value(persona)),
+        None => {}
+    }
+}
+
+/// Write the whole `[avatar]` config into a `toml_edit` document table.
+pub(crate) fn write_avatar_config_into_doc(doc: &mut toml_edit::DocumentMut, cfg: &AvatarConfig) {
+    write_avatar_patch_into_doc(doc, &AvatarConfigPatch::from(cfg));
 }
 
 /// Inspect `[avatar]` from `<home>/agent.toml`, returning defaults when absent.
@@ -284,9 +338,18 @@ pub fn inspect_avatar_config(home_dir: &Path) -> AvatarConfig {
     parse_avatar_config(table.get("avatar"))
 }
 
-/// Atomically persist `[avatar]` into `<home>/agent.toml` while preserving comments and other sections.
+/// Atomically persist the whole `[avatar]` table into `<home>/agent.toml`.
 pub fn save_avatar_config(home_dir: &Path, cfg: &AvatarConfig) -> Result<AvatarConfig, String> {
-    validate_avatar_config(cfg)?;
+    update_avatar_config(home_dir, &AvatarConfigPatch::from(cfg))
+}
+
+/// Atomically change some fields of `[avatar]` in `<home>/agent.toml`, and keep comments, other
+/// sections and the other fields as they are in the file now.
+pub fn update_avatar_config(
+    home_dir: &Path,
+    patch: &AvatarConfigPatch,
+) -> Result<AvatarConfig, String> {
+    validate_avatar_patch(patch)?;
     std::fs::create_dir_all(home_dir).map_err(|e| format!("create home dir: {e}"))?;
     let _ = set_owner_only_dir(home_dir);
 
@@ -302,7 +365,7 @@ pub fn save_avatar_config(home_dir: &Path, cfg: &AvatarConfig) -> Result<AvatarC
             .map_err(|e| format!("init agent.toml: {e}"))?
     };
 
-    write_avatar_config_into_doc(&mut doc, cfg);
+    write_avatar_patch_into_doc(&mut doc, patch);
 
     let final_toml = doc.to_string();
     toml::from_str::<toml::Table>(&final_toml)
@@ -320,6 +383,16 @@ pub enum AvatarMediaKind {
     Video,
 }
 
+impl AvatarMediaKind {
+    /// The largest file of this kind that an avatar can have.
+    pub fn byte_limit(self) -> u64 {
+        match self {
+            Self::Image => MAX_AVATAR_IMAGE_BYTES,
+            Self::Video => MAX_AVATAR_VIDEO_BYTES,
+        }
+    }
+}
+
 /// Metadata for one mood file stored inside `<home>/avatars/<face_id>/`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct AvatarMoodAsset {
@@ -332,6 +405,9 @@ pub struct AvatarMoodAsset {
 /// Persisted manifest `<home>/avatars/<face_id>/manifest.json`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct AvatarFaceManifest {
+    /// Format of this file ([`AVATAR_MANIFEST_VERSION`]). A file without it is version 1.
+    #[serde(default = "default_manifest_version")]
+    pub version: u32,
     pub id: String,
     pub name: String,
     #[serde(default)]
@@ -351,6 +427,13 @@ pub struct AvatarFaceManifest {
     pub moods: BTreeMap<String, AvatarMoodAsset>,
 }
 
+/// Format of `manifest.json` that this build writes.
+pub const AVATAR_MANIFEST_VERSION: u32 = 1;
+
+fn default_manifest_version() -> u32 {
+    1
+}
+
 fn default_avatar_source() -> String {
     "imported".to_owned()
 }
@@ -363,10 +446,8 @@ pub struct AvatarResolvedMedia {
     pub resolved_mood: AvatarMood,
     pub media_kind: AvatarMediaKind,
     pub mime_type: String,
-    /// Inline `data:<mime>;base64,...` URI for images (omitted for videos to avoid memory bloat).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub data_uri: Option<String>,
-    /// Local `file://...` URI suitable for native `<Video>` playback or diagnostics.
+    /// Local `file://...` URL for the native `<Image>` and `<Video>`, which read and decode it off
+    /// the main thread.
     pub file_url: String,
 }
 
@@ -479,18 +560,28 @@ pub fn save_avatar_face_manifest(
     Ok(manifest.clone())
 }
 
-/// Delete a custom avatar face directory. If it was active in `[avatar]`, resets to default preset.
+/// Delete a custom avatar face directory. If it was active in `[avatar]`, the default preset takes
+/// its place, and a companion that had the name of the deleted avatar takes the preset's name.
 pub fn delete_avatar_face(home_dir: &Path, face_id: &str) -> Result<bool, String> {
     let clean = validate_face_id(face_id)?;
     let dir = avatar_face_dir(home_dir, &clean)?;
     let existed = dir.is_dir();
+    let face_name = load_avatar_face(home_dir, &clean)
+        .ok()
+        .flatten()
+        .map(|face| face.name);
     if existed {
         std::fs::remove_dir_all(&dir).map_err(|e| format!("remove {}: {e}", dir.display()))?;
     }
-    let mut cfg = inspect_avatar_config(home_dir);
+    let cfg = inspect_avatar_config(home_dir);
     if cfg.active_id == clean {
-        cfg.active_id = DEFAULT_AVATAR_ACTIVE_ID.to_owned();
-        let _ = save_avatar_config(home_dir, &cfg);
+        let patch = AvatarConfigPatch {
+            active_id: Some(DEFAULT_AVATAR_ACTIVE_ID.to_owned()),
+            name: (face_name.as_deref().map(str::trim) == Some(cfg.name.trim()))
+                .then(|| DEFAULT_AVATAR_NAME.to_owned()),
+            ..AvatarConfigPatch::default()
+        };
+        update_avatar_config(home_dir, &patch)?;
     }
     Ok(existed)
 }
@@ -563,64 +654,67 @@ pub fn validate_media_magic_bytes(mime: &str, bytes: &[u8]) -> Result<(), String
     Ok(())
 }
 
-/// Write raw image/video bytes for one mood into `<home>/avatars/<face_id>/<mood>.<ext>`,
-/// replacing any stale file for that mood with another extension.
-pub fn write_avatar_mood_bytes(
+/// Write `bytes` as the picture or clip of `mood`, save the manifest, and only then remove the
+/// file that it replaces. When a step fails, the old picture and the old manifest stay.
+///
+/// Each write gets a file name of its own: the UI caches a picture by its URL, so the same name
+/// would go on showing the old one.
+pub fn replace_mood_media(
     home_dir: &Path,
-    face_id: &str,
+    manifest: &mut AvatarFaceManifest,
     mood: AvatarMood,
     mime_type: &str,
     bytes: &[u8],
-) -> Result<AvatarMoodAsset, String> {
+) -> Result<(), String> {
     let (ext, media_kind) = classify_avatar_mime(mime_type)
         .ok_or_else(|| format!("unsupported avatar media MIME type '{mime_type}'"))?;
-    let limit = match media_kind {
-        AvatarMediaKind::Image => MAX_AVATAR_IMAGE_BYTES,
-        AvatarMediaKind::Video => MAX_AVATAR_VIDEO_BYTES,
-    };
+    let limit = media_kind.byte_limit();
     if (bytes.len() as u64) > limit {
         return Err(format!(
             "avatar media exceeds {} MiB limit",
             limit / (1024 * 1024)
         ));
     }
-    let canonical_mime = match ext {
-        "png" => "image/png",
-        "jpg" => "image/jpeg",
-        "webp" => "image/webp",
-        "gif" => "image/gif",
-        "mp4" => "video/mp4",
-        "mov" => "video/quicktime",
-        "webm" => "video/webm",
-        _ => mime_type,
-    };
+    let canonical_mime = classify_avatar_media_ext(ext).map_or(mime_type, |(mime, ..)| mime);
     validate_media_magic_bytes(canonical_mime, bytes)?;
 
-    let dir = avatar_face_dir(home_dir, face_id)?;
+    let dir = avatar_face_dir(home_dir, &manifest.id)?;
     std::fs::create_dir_all(&dir).map_err(|e| format!("create {}: {e}", dir.display()))?;
     let _ = set_owner_only_dir(&avatars_dir(home_dir));
     let _ = set_owner_only_dir(&dir);
 
-    let file_name = format!("{}.{ext}", mood.as_str());
+    let file_name = format!("{}.{ext}", generate_face_id(mood.as_str()));
     let dest = dir.join(&file_name);
-
-    // Clean up any previous file for the same mood with a different extension.
-    for old_ext in ["png", "jpg", "jpeg", "webp", "gif", "mp4", "mov", "webm"] {
-        if old_ext != ext {
-            let stale = dir.join(format!("{}.{old_ext}", mood.as_str()));
-            if stale.is_file() {
-                let _ = std::fs::remove_file(&stale);
-            }
-        }
-    }
-
     atomic_write_file(&dest, bytes, false).map_err(|e| format!("write {}: {e}", dest.display()))?;
-    Ok(AvatarMoodAsset {
-        file_name,
-        mime_type: canonical_mime.to_owned(),
-        media_kind,
-        byte_size: bytes.len() as u64,
-    })
+
+    let mut next = manifest.clone();
+    let replaced = next.moods.insert(
+        mood.as_str().to_owned(),
+        AvatarMoodAsset {
+            file_name,
+            mime_type: canonical_mime.to_owned(),
+            media_kind,
+            byte_size: bytes.len() as u64,
+        },
+    );
+    if let Err(e) = save_avatar_face_manifest(home_dir, &next) {
+        let _ = std::fs::remove_file(&dest);
+        return Err(e);
+    }
+    if let Some(old) = replaced.and_then(|asset| asset_path(&dir, &asset)) {
+        let _ = std::fs::remove_file(old);
+    }
+    *manifest = next;
+    Ok(())
+}
+
+/// The file of `asset` in `dir`. `None` when its name is not one plain file name.
+fn asset_path(dir: &Path, asset: &AvatarMoodAsset) -> Option<PathBuf> {
+    let mut parts = Path::new(&asset.file_name).components();
+    match (parts.next(), parts.next()) {
+        (Some(std::path::Component::Normal(name)), None) => Some(dir.join(name)),
+        _ => None,
+    }
 }
 
 /// Import a user-chosen local image, GIF, or short video clip into `<home>/avatars/<face_id>/`.
@@ -651,10 +745,7 @@ pub fn import_avatar_media_file(
     if !meta.is_file() {
         return Err(format!("{} is not a regular file", source_path.display()));
     }
-    let limit = match media_kind {
-        AvatarMediaKind::Image => MAX_AVATAR_IMAGE_BYTES,
-        AvatarMediaKind::Video => MAX_AVATAR_VIDEO_BYTES,
-    };
+    let limit = media_kind.byte_limit();
     if meta.len() > limit {
         return Err(format!(
             "file exceeds {} MiB limit for {} avatar assets",
@@ -673,7 +764,11 @@ pub fn import_avatar_media_file(
         None => generate_face_id("custom"),
     };
 
-    let mut manifest = load_avatar_face(home_dir, &face_id)?.unwrap_or_else(|| {
+    let existing = load_avatar_face(home_dir, &face_id)?;
+    if target_face_id.is_some() && existing.is_none() {
+        return Err(format!("avatar '{face_id}' does not exist any more"));
+    }
+    let mut manifest = existing.unwrap_or_else(|| {
         let fallback_name = source_path
             .file_stem()
             .and_then(|s| s.to_str())
@@ -688,6 +783,7 @@ pub fn import_avatar_media_file(
             .take(MAX_AVATAR_NAME_CHARS)
             .collect();
         AvatarFaceManifest {
+            version: AVATAR_MANIFEST_VERSION,
             id: face_id.clone(),
             name,
             description: String::new(),
@@ -704,9 +800,8 @@ pub fn import_avatar_media_file(
         manifest.name = name.chars().take(MAX_AVATAR_NAME_CHARS).collect();
     }
 
-    let asset = write_avatar_mood_bytes(home_dir, &face_id, mood, mime_type, &bytes)?;
-    manifest.moods.insert(mood.as_str().to_owned(), asset);
-    save_avatar_face_manifest(home_dir, &manifest)
+    replace_mood_media(home_dir, &mut manifest, mood, mime_type, &bytes)?;
+    Ok(manifest)
 }
 
 /// Resolve the on-disk asset path for `(face_id, mood)`, falling back to `idle` if that mood is missing.
@@ -726,17 +821,9 @@ pub fn resolve_avatar_asset_path(
     };
     for candidate in candidates {
         if let Some(asset) = manifest.moods.get(candidate.as_str()) {
-            // Ensure file_name has no path traversal components.
-            let rel = Path::new(&asset.file_name);
-            if rel.components().count() != 1
-                || !matches!(
-                    rel.components().next(),
-                    Some(std::path::Component::Normal(_))
-                )
-            {
+            let Some(full) = asset_path(&dir, asset) else {
                 continue;
-            }
-            let full = dir.join(rel);
+            };
             if full.is_file() {
                 return Ok(Some((full, candidate, asset.clone())));
             }
@@ -745,7 +832,7 @@ pub fn resolve_avatar_asset_path(
     Ok(None)
 }
 
-/// Read an avatar mood asset into a UI-ready payload (`data:` URI for images, `file://` URL for video).
+/// Where the UI finds the picture or clip of `mood` (or of `idle` when that mood has none).
 pub fn read_avatar_resolved_media(
     home_dir: &Path,
     face_id: &str,
@@ -756,23 +843,12 @@ pub fn read_avatar_resolved_media(
         return Ok(None);
     };
     let file_url = path_to_file_url(&path);
-    let data_uri = if asset.media_kind == AvatarMediaKind::Image {
-        let bytes = std::fs::read(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
-        Some(format!(
-            "data:{};base64,{}",
-            asset.mime_type,
-            encode_base64(&bytes)
-        ))
-    } else {
-        None
-    };
     Ok(Some(AvatarResolvedMedia {
         face_id: face_id.to_owned(),
         requested_mood: mood,
         resolved_mood,
         media_kind: asset.media_kind,
         mime_type: asset.mime_type,
-        data_uri,
         file_url,
     }))
 }
@@ -780,53 +856,28 @@ pub fn read_avatar_resolved_media(
 /// Convert an absolute filesystem path into a properly escaped `file://` URL.
 pub fn path_to_file_url(path: &Path) -> String {
     let canon = dunce::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    let raw = canon.to_string_lossy().replace('\\', "/");
+    file_url_of_text(&canon.to_string_lossy().replace('\\', "/"))
+}
+
+fn file_url_of_text(raw: &str) -> String {
     let mut encoded = String::with_capacity(raw.len() + 16);
-    if raw.starts_with('/') {
-        encoded.push_str("file://");
+    encoded.push_str(if raw.starts_with("//") {
+        // A Windows share: its first part is the host.
+        "file:"
+    } else if raw.starts_with('/') {
+        "file://"
     } else {
-        encoded.push_str("file:///");
-    }
+        "file:///"
+    });
     for byte in raw.bytes() {
         match byte {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'/' | b'-' | b'_' | b'.' | b'~' | b':' => {
                 encoded.push(byte as char)
             }
-            other => {
-                encoded.push('%');
-                let hi = b"0123456789ABCDEF"[(other >> 4) as usize] as char;
-                let lo = b"0123456789ABCDEF"[(other & 0x0F) as usize] as char;
-                encoded.push(hi);
-                encoded.push(lo);
-            }
+            other => encoded.push_str(&format!("%{other:02X}")),
         }
     }
     encoded
-}
-
-/// Standard RFC 4648 base64 encoder (keeps `zycode-protocol` dependency-free).
-pub fn encode_base64(input: &[u8]) -> String {
-    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
-    for chunk in input.chunks(3) {
-        let b0 = chunk[0];
-        let b1 = chunk.get(1).copied().unwrap_or(0);
-        let b2 = chunk.get(2).copied().unwrap_or(0);
-        let n = ((b0 as u32) << 16) | ((b1 as u32) << 8) | (b2 as u32);
-        out.push(TABLE[((n >> 18) & 0x3f) as usize] as char);
-        out.push(TABLE[((n >> 12) & 0x3f) as usize] as char);
-        out.push(if chunk.len() > 1 {
-            TABLE[((n >> 6) & 0x3f) as usize] as char
-        } else {
-            '='
-        });
-        out.push(if chunk.len() > 2 {
-            TABLE[(n & 0x3f) as usize] as char
-        } else {
-            '='
-        });
-    }
-    out
 }
 
 #[cfg(test)]
@@ -984,13 +1035,7 @@ mod tests {
             .unwrap();
         assert_eq!(resolved.resolved_mood, AvatarMood::Idle);
         assert_eq!(resolved.media_kind, AvatarMediaKind::Image);
-        assert!(
-            resolved
-                .data_uri
-                .as_deref()
-                .unwrap()
-                .starts_with("data:image/png;base64,")
-        );
+        assert!(resolved.file_url.starts_with("file://"));
 
         // Import an MP4 clip specifically for the `working` mood.
         let src_mp4 = dir.path().join("typing.mp4");
@@ -1010,7 +1055,6 @@ mod tests {
             .unwrap();
         assert_eq!(working_media.resolved_mood, AvatarMood::Working);
         assert_eq!(working_media.media_kind, AvatarMediaKind::Video);
-        assert!(working_media.data_uri.is_none());
         assert!(working_media.file_url.starts_with("file://"));
 
         // Activate face, then delete it and confirm active_id resets to default preset.
@@ -1018,11 +1062,17 @@ mod tests {
             dir.path(),
             &AvatarConfig {
                 active_id: face.id.clone(),
+                name: face.name.clone(),
                 ..AvatarConfig::default()
             },
         )
         .unwrap();
         assert!(delete_avatar_face(dir.path(), &face.id).unwrap());
+        assert_eq!(
+            inspect_avatar_config(dir.path()).name,
+            DEFAULT_AVATAR_NAME,
+            "the name of the deleted avatar goes with it"
+        );
         assert_eq!(
             inspect_avatar_config(dir.path()).active_id,
             DEFAULT_AVATAR_ACTIVE_ID
@@ -1038,5 +1088,163 @@ mod tests {
         let err =
             import_avatar_media_file(dir.path(), &fake, None, AvatarMood::Idle, None).unwrap_err();
         assert!(err.contains("image/png"), "unexpected error: {err}");
+    }
+
+    /// Bytes that `atomic_write_file` cannot put at a path where a directory stands.
+    fn block_writes_of(dir: &Path, name_start: &str) {
+        std::fs::create_dir_all(dir.join(format!("{name_start}.png"))).unwrap();
+    }
+
+    #[test]
+    fn a_change_of_one_field_keeps_what_another_program_wrote_to_the_others() {
+        let dir = tempfile::tempdir().unwrap();
+        save_avatar_config(dir.path(), &AvatarConfig::default()).unwrap();
+        // The user edits the file by hand while the app is open.
+        let path = dir.path().join("agent.toml");
+        let raw = std::fs::read_to_string(&path).unwrap();
+        std::fs::write(
+            &path,
+            raw.replace("persona_enabled = false", "persona_enabled = true")
+                + "persona = \"Written by hand.\"\n",
+        )
+        .unwrap();
+
+        let patch = AvatarConfigPatch {
+            enabled: Some(true),
+            ..AvatarConfigPatch::default()
+        };
+        let after = update_avatar_config(dir.path(), &patch).unwrap();
+        assert!(after.enabled);
+        assert!(after.persona_enabled, "set by hand");
+        assert_eq!(after.persona, "Written by hand.");
+    }
+
+    #[test]
+    fn a_value_out_of_limits_in_the_file_does_not_block_the_change_of_another_field() {
+        let dir = tempfile::tempdir().unwrap();
+        let long = "x".repeat(MAX_AVATAR_NAME_CHARS + 1);
+        std::fs::write(
+            dir.path().join("agent.toml"),
+            format!("[avatar]\nname = \"{long}\"\n"),
+        )
+        .unwrap();
+        let on = AvatarConfigPatch {
+            enabled: Some(true),
+            ..AvatarConfigPatch::default()
+        };
+        assert!(update_avatar_config(dir.path(), &on).unwrap().enabled);
+
+        // The field itself is still checked.
+        let bad = AvatarConfigPatch {
+            name: Some(long),
+            ..AvatarConfigPatch::default()
+        };
+        assert!(update_avatar_config(dir.path(), &bad).is_err());
+    }
+
+    #[test]
+    fn a_failed_import_keeps_the_old_picture_of_the_mood() {
+        let dir = tempfile::tempdir().unwrap();
+        let png = dir.path().join("cat.png");
+        std::fs::write(&png, sample_png()).unwrap();
+        let face =
+            import_avatar_media_file(dir.path(), &png, None, AvatarMood::Idle, None).unwrap();
+        let before = read_avatar_resolved_media(dir.path(), &face.id, AvatarMood::Idle)
+            .unwrap()
+            .unwrap();
+
+        // The manifest cannot be replaced: a directory stands at its place.
+        let face_dir = avatar_face_dir(dir.path(), &face.id).unwrap();
+        let manifest = face_dir.join("manifest.json");
+        let saved = std::fs::read(&manifest).unwrap();
+        std::fs::remove_file(&manifest).unwrap();
+        block_writes_of(&manifest, "busy");
+        let mp4 = dir.path().join("clip.mp4");
+        std::fs::write(&mp4, sample_mp4()).unwrap();
+        let mut broken = face.clone();
+        assert!(
+            replace_mood_media(
+                dir.path(),
+                &mut broken,
+                AvatarMood::Idle,
+                "video/mp4",
+                &sample_mp4()
+            )
+            .is_err()
+        );
+
+        std::fs::remove_dir_all(&manifest).unwrap();
+        std::fs::write(&manifest, saved).unwrap();
+        let after = read_avatar_resolved_media(dir.path(), &face.id, AvatarMood::Idle)
+            .unwrap()
+            .expect("the old picture is still there");
+        assert_eq!(after, before);
+        let files = std::fs::read_dir(&face_dir).unwrap().count();
+        assert_eq!(files, 2, "no left-over file of the failed import");
+    }
+
+    #[test]
+    fn a_new_picture_of_a_mood_gets_a_new_url_and_the_old_file_goes() {
+        let dir = tempfile::tempdir().unwrap();
+        let png = dir.path().join("cat.png");
+        std::fs::write(&png, sample_png()).unwrap();
+        let face =
+            import_avatar_media_file(dir.path(), &png, None, AvatarMood::Idle, None).unwrap();
+        let first = read_avatar_resolved_media(dir.path(), &face.id, AvatarMood::Idle)
+            .unwrap()
+            .unwrap();
+        import_avatar_media_file(dir.path(), &png, Some(&face.id), AvatarMood::Idle, None).unwrap();
+        let second = read_avatar_resolved_media(dir.path(), &face.id, AvatarMood::Idle)
+            .unwrap()
+            .unwrap();
+        // The UI caches a picture by its URL.
+        assert_ne!(first.file_url, second.file_url);
+        let face_dir = avatar_face_dir(dir.path(), &face.id).unwrap();
+        assert_eq!(std::fs::read_dir(&face_dir).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn an_import_into_an_avatar_that_is_gone_is_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let png = dir.path().join("cat.png");
+        std::fs::write(&png, sample_png()).unwrap();
+        let err = import_avatar_media_file(
+            dir.path(),
+            &png,
+            Some("custom-gone"),
+            AvatarMood::Done,
+            None,
+        )
+        .unwrap_err();
+        assert!(err.contains("custom-gone"), "{err}");
+        assert!(list_avatar_faces(dir.path()).is_empty());
+    }
+
+    #[test]
+    fn a_manifest_says_its_version_and_one_without_it_still_loads() {
+        let dir = tempfile::tempdir().unwrap();
+        let png = dir.path().join("cat.png");
+        std::fs::write(&png, sample_png()).unwrap();
+        let face =
+            import_avatar_media_file(dir.path(), &png, None, AvatarMood::Idle, None).unwrap();
+        let path = avatar_face_dir(dir.path(), &face.id)
+            .unwrap()
+            .join("manifest.json");
+        let mut json: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(json["version"], 1);
+        json.as_object_mut().unwrap().remove("version");
+        std::fs::write(&path, json.to_string()).unwrap();
+        assert_eq!(list_avatar_faces(dir.path())[0].version, 1);
+    }
+
+    #[test]
+    fn a_path_on_a_windows_share_becomes_a_url_with_its_host() {
+        assert_eq!(
+            file_url_of_text("//nas/home/a b.png"),
+            "file://nas/home/a%20b.png"
+        );
+        assert_eq!(file_url_of_text("C:/me/a.png"), "file:///C:/me/a.png");
+        assert_eq!(file_url_of_text("/home/me/a.png"), "file:///home/me/a.png");
     }
 }

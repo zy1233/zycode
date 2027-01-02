@@ -72,6 +72,9 @@ export interface AvatarConfig {
   active_id: string;
 }
 
+/** The fields to change; the others stay as `agent.toml` has them. */
+export type AvatarConfigPatch = Partial<AvatarConfig>;
+
 /** The companion is off until the user turns it on (the same default as in Rust). */
 export const DEFAULT_AVATAR_CONFIG: AvatarConfig = {
   enabled: false,
@@ -91,6 +94,7 @@ export interface AvatarMoodAsset {
 }
 
 export interface AvatarFaceManifest {
+  version: number;
   id: string;
   name: string;
   description: string;
@@ -106,7 +110,6 @@ export interface AvatarResolvedMedia {
   resolved_mood: AvatarMood;
   media_kind: AvatarMediaKind;
   mime_type: string;
-  data_uri?: string | null;
   file_url: string;
 }
 
@@ -119,6 +122,8 @@ export type AvatarStudioTab = "presets" | "import";
 
 export interface AvatarStudioLaunchOptions {
   tab?: AvatarStudioTab;
+  /** Text after `/avatar` that is not one of its options. */
+  unknownArgument?: string;
 }
 
 export function presetIdFromActiveId(activeId: string): AvatarPresetId | null {
@@ -207,6 +212,29 @@ export function deriveCompanionState(input: CompanionDerivationInput): Companion
 }
 
 /**
+ * The display name after a change of look. The name follows the look until the user gives the
+ * companion a name of their own.
+ */
+export function nameForLook(
+  config: AvatarConfig,
+  nextActiveId: string,
+  faces: readonly AvatarFaceManifest[],
+): string {
+  const faceName = (id: string) => faces.find((f) => f.id === id)?.name.trim() || null;
+  const current = config.name.trim();
+  const follows =
+    !current ||
+    BUILTIN_AVATAR_PRESETS.some((p) => p.defaultName === current) ||
+    current === faceName(config.active_id);
+  if (!follows) return current;
+  const preset = presetIdFromActiveId(nextActiveId);
+  const next = preset
+    ? BUILTIN_AVATAR_PRESETS.find((p) => p.id === preset)?.defaultName
+    : faceName(nextActiveId);
+  return next || current || DEFAULT_AVATAR_CONFIG.name;
+}
+
+/**
  * Parses ONLY the explicit `/avatar` slash command (`/avatar`, `/avatar presets`,
  * `/avatar import`). Ordinary chat text is never intercepted.
  */
@@ -217,11 +245,11 @@ export function parseChatAvatarIntent(rawText: string): AvatarStudioLaunchOption
   const slashMatch = /^\/avatar(?:\s+([\s\S]*))?$/i.exec(trimmed);
   if (!slashMatch) return null;
 
-  const arg = (slashMatch[1] ?? "").trim().toLowerCase();
-  if (arg === "import") {
-    return { tab: "import" };
-  }
-  return { tab: "presets" };
+  const arg = (slashMatch[1] ?? "").trim();
+  const option = arg.toLowerCase();
+  if (option === "import") return { tab: "import" };
+  if (!option || option === "presets") return { tab: "presets" };
+  return { tab: "presets", unknownArgument: arg };
 }
 
 /** Semantic Tailwind border ring class matching each mood & connection activity. */

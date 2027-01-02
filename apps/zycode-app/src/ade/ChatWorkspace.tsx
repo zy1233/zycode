@@ -823,9 +823,10 @@ export function ChatWorkspace(props: { store: AdeStore }) {
     void store.activeSessionId();
     return false;
   });
+  // Back to false for another session, and when a turn starts.
   const recentlyCompleted = linkedSignal<boolean>(() => {
     void store.activeSessionId();
-    if (isBusy()) return false;
+    void isBusy();
     return false;
   });
   let doneTimer: ReturnType<typeof setTimeout> | null = null;
@@ -843,7 +844,9 @@ export function ChatWorkspace(props: { store: AdeStore }) {
   effect(() => {
     const sid = store.activeSessionId();
     const curSnap = snap();
-    const busyNow = curSnap?.session_meta.status === "busy";
+    // A turn that the user stops is `aborting` for a moment: it is not over yet.
+    const turnStatus = curSnap?.session_meta.status ?? "idle";
+    const busyNow = turnStatus !== "idle";
     const stopReason = curSnap?.session_meta.last_stop_reason ?? null;
     const hasErr = Boolean(store.sessionError()?.trim() || curSnap?.session_meta.last_error?.trim());
 
@@ -932,6 +935,15 @@ export function ChatWorkspace(props: { store: AdeStore }) {
   };
 
   const companionName = () => store.avatarConfig().name.trim() || "Pipi";
+  /** The active custom avatar, and then the newest ones: two in all. */
+  const quickFaces = () => {
+    const activeId = store.avatarConfig().active_id;
+    const faces = store.avatarFaces();
+    return [...faces.filter((f) => f.id === activeId), ...faces.filter((f) => f.id !== activeId)].slice(
+      0,
+      2,
+    );
+  };
   const dirtyFileCount = () => {
     const gs = store.gitStatus();
     if (!gs) return 0;
@@ -1716,15 +1728,14 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                       </View>
                     </View>
 
-                    <If when={companionState().mood === "waiting_approval"}>
+                    {/* A question has its card above the composer of this same page. */}
+                    <If when={companionState().activity === "approval"}>
                       <Button
                         testID="chat-avatar-jump-approvals"
                         onPress={() => {
                           avatarPopoverOpen.set(false);
-                          if (pendingApprovals().length > 0) {
-                            store.setupWizardOpen.set(false);
-                            store.activeTab.set("approvals");
-                          }
+                          store.setupWizardOpen.set(false);
+                          store.activeTab.set("approvals");
                         }}
                         class="min-h-7 w-full flex-row items-center justify-center gap-1.5 rounded-lg border border-warn/50 bg-warn/15 px-2.5 py-1 hover:opacity-90 focus-visible:ring-2 focus-visible:ring-ring"
                       >
@@ -1784,9 +1795,7 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                             </Button>
                           );
                         })}
-                        {store
-                          .avatarFaces()
-                          .slice(0, 2)
+                        {quickFaces()
                           .map((face) => {
                             const selected = () => store.avatarConfig().active_id === face.id;
                             return (
@@ -1851,7 +1860,8 @@ export function ChatWorkspace(props: { store: AdeStore }) {
               </If>
               <View class="flex-1 min-w-0 gap-0.5">
                 <View class="flex-row items-center gap-2 min-w-0">
-                  <If when={isBusy()}>
+                  {/* The companion has a status dot of its own, and it also shows "offline". */}
+                  <If when={isBusy() && !store.avatarConfig().enabled}>
                     <LivePulseDot
                       running={() => true}
                       activeClass="shrink-0 text-xs font-semibold text-primary"
@@ -1859,7 +1869,7 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                       glyph="●"
                     />
                   </If>
-                  <If when={!isBusy()}>
+                  <If when={!isBusy() && !store.avatarConfig().enabled}>
                     <View
                       class={
                         hasSnap()

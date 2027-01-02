@@ -1296,7 +1296,9 @@
       "hiddenInChat": "채팅에서 숨김",
       "savedNotice": "아바타 설정을 저장했습니다.",
       "saveFailed": "아바타 설정을 저장할 수 없습니다.",
-      "displayOnlyHint": "표시 이름과 아바타 외형은 화면 표시 전용이며 시스템 프롬프트를 변경하지 않습니다."
+      "displayOnlyHint": "표시 이름과 아바타 외형은 화면 표시 전용이며 시스템 프롬프트를 변경하지 않습니다.",
+      "unknownArgument": "\"/avatar\"에는 \"%{argument}\" 옵션이 없습니다. 이 창을 열기만 하고 그림을 만들지는 않습니다.",
+      "hiddenHint": "컴패니언이 숨겨져 있습니다. \"채팅에서 숨김\"을 누르면 표시됩니다."
     },
     "tabs": {
       "presets": "동반자 및 페르소나",
@@ -1319,11 +1321,12 @@
       "placeholder": "예: 숙련된 페어 프로그래밍 파트너처럼 따뜻하고 간결하게 답해 주세요.",
       "hint": "기본적으로 꺼져 있습니다. agent.toml의 [avatar]에 저장되며 표시 이름은 포함되지 않습니다.",
       "saveBtn": "페르소나 저장",
-      "savedNotice": "어시스턴트 페르소나를 저장했습니다.",
+      "savedNotice": "페르소나를 저장했습니다. 새 세션부터 적용됩니다.",
       "enableToggleOn": "시스템 프롬프트: 켜짐",
       "enableToggleOff": "시스템 프롬프트: 꺼짐",
-      "enabledNotice": "커스텀 페르소나를 켰습니다.",
-      "disabledNotice": "커스텀 페르소나를 껐습니다. 기본 시스템 프롬프트가 유지됩니다."
+      "enabledNotice": "페르소나를 켰습니다. 새 세션부터 적용되며 열려 있는 세션은 그대로입니다.",
+      "disabledNotice": "페르소나를 껐습니다. 새 세션부터 적용되며 열려 있는 세션은 그대로입니다.",
+      "textRequired": "먼저 페르소나를 입력하세요."
     },
     "import": {
       "title": "로컬 이미지, GIF 또는 짧은 동영상 가져오기",

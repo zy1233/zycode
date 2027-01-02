@@ -1296,7 +1296,9 @@
       "hiddenInChat": "Hidden in Chat",
       "savedNotice": "Avatar settings saved.",
       "saveFailed": "Could not save avatar settings.",
-      "displayOnlyHint": "Display name and companion appearance are visual only and never change the system prompt."
+      "displayOnlyHint": "Display name and companion appearance are visual only and never change the system prompt.",
+      "unknownArgument": "“/avatar” has no option “%{argument}”. It only opens this window; it does not create pictures.",
+      "hiddenHint": "The companion is hidden. Press “Hidden in Chat” to show it."
     },
     "tabs": {
       "presets": "Companions & Persona",
@@ -1319,11 +1321,12 @@
       "placeholder": "Example: Speak warmly and concisely like a seasoned pair-programming partner.",
       "hint": "Off by default. Stored in agent.toml under [avatar]. Never includes the display name.",
       "saveBtn": "Save Persona",
-      "savedNotice": "Assistant persona saved.",
+      "savedNotice": "Assistant persona saved. It applies to new sessions.",
       "enableToggleOn": "System Prompt: On",
       "enableToggleOff": "System Prompt: Off",
-      "enabledNotice": "Custom persona enabled for new turns.",
-      "disabledNotice": "Custom persona disabled. System prompt stays default."
+      "enabledNotice": "Custom persona enabled for new sessions. Open sessions keep their system prompt.",
+      "disabledNotice": "Custom persona disabled for new sessions. Open sessions keep their system prompt.",
+      "textRequired": "Write the persona first."
     },
     "import": {
       "title": "Import Local Image, GIF, or Short Video",

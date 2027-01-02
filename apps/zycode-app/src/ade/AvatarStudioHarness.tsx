@@ -15,7 +15,7 @@ import { ChatWorkspace } from "./ChatWorkspace";
 import { type AvatarEnvBridge, createAdeStore } from "./store";
 import type { SessionStateSnapshot } from "./types";
 
-const SAMPLE_PNG_URI =
+const SAMPLE_PNG_URL =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
 
 export interface AvatarHarnessParams {
@@ -23,6 +23,8 @@ export interface AvatarHarnessParams {
   useRealEnv?: boolean;
   /** Start with the shipped defaults (companion off), not with the companion turned on. */
   shippedDefaults?: boolean;
+  /** The file that the file picker gives (default: a PNG). */
+  pickedFile?: string;
 }
 
 function makeSnapshot(
@@ -74,9 +76,8 @@ function Harness() {
 
   const mockAvatarEnv: Partial<AvatarEnvBridge> = {
     avatarState: () => JSON.stringify(currentState()),
-    saveAvatarConfig: (json) => {
-      const next = JSON.parse(json) as AvatarConfig;
-      memConfig = { ...DEFAULT_AVATAR_CONFIG, ...next };
+    updateAvatarConfig: (json) => {
+      memConfig = { ...memConfig, ...(JSON.parse(json) as Partial<AvatarConfig>) };
       note(
         `save:${memConfig.active_id}:${memConfig.name}:${memConfig.enabled}:persona=${memConfig.persona_enabled ? "1" : "0"}`,
       );
@@ -95,8 +96,10 @@ function Harness() {
         resolved_mood: resolved,
         media_kind: asset.media_kind,
         mime_type: asset.mime_type,
-        data_uri: SAMPLE_PNG_URI,
-        file_url: `file:///tmp/avatars/${faceId}/${asset.file_name}`,
+        file_url:
+          asset.media_kind === "image"
+            ? SAMPLE_PNG_URL
+            : `file:///tmp/avatars/${faceId}/${asset.file_name}`,
       });
     },
     deleteAvatarFace: (faceId) => {
@@ -107,12 +110,13 @@ function Harness() {
       note(`delete:${faceId}`);
       return JSON.stringify(currentState());
     },
-    importAvatarMedia: (path, targetFaceId, mood, displayName, activate) => {
+    importAvatarMedia: (path, targetFaceId, mood, displayName) => {
       const targetMood = (mood || "idle") as AvatarMood;
       const id = targetFaceId || `imported-${memFaces.length + 1}`;
       let existing = memFaces.find((f) => f.id === id);
       if (!existing) {
         existing = {
+          version: 1,
           id,
           name: displayName?.trim() || "Imported Mascot",
           description: path,
@@ -122,20 +126,20 @@ function Harness() {
           moods: {},
         };
         memFaces = [existing, ...memFaces];
+      } else if (displayName?.trim()) {
+        existing.name = displayName.trim();
       }
+      const video = path.endsWith(".mp4");
       existing.moods[targetMood] = {
-        file_name: `${targetMood}.png`,
-        mime_type: "image/png",
-        media_kind: "image",
+        file_name: `${targetMood}.${video ? "mp4" : "png"}`,
+        mime_type: video ? "video/mp4" : "image/png",
+        media_kind: video ? "video" : "image",
         byte_size: 68,
       };
-      if (activate !== false) {
-        memConfig = { ...memConfig, active_id: existing.id };
-      }
       note(`import:${existing.id}:${targetMood}:${path}`);
       return JSON.stringify({ face: existing, state: currentState() });
     },
-    pickAvatarMedia: async () => "/tmp/picked-mascot.png",
+    pickAvatarMedia: async () => params.pickedFile ?? "/tmp/picked-mascot.png",
   };
 
   const store = createAdeStore({

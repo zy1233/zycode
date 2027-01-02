@@ -16,16 +16,16 @@ import { AlertDialog } from "nsh/base";
 import { ZycodeEnv, type ZycodeEnvModule, ZycodeNativeClient } from "zycode-nshm";
 import {
   type AvatarConfig,
+  type AvatarConfigPatch,
   type AvatarFaceManifest,
   type AvatarMood,
   type AvatarResolvedMedia,
   type AvatarStateSnapshot,
   type AvatarStudioLaunchOptions,
   type AvatarStudioTab,
-  BUILTIN_AVATAR_PRESETS,
   DEFAULT_AVATAR_CONFIG,
+  nameForLook,
   parseChatAvatarIntent,
-  presetIdFromActiveId,
 } from "./avatarModel";
 import {
   buildContextCard,
@@ -175,7 +175,7 @@ export interface ContextCardState {
 export type AvatarEnvBridge = Pick<
   ZycodeEnvModule,
   | "avatarState"
-  | "saveAvatarConfig"
+  | "updateAvatarConfig"
   | "avatarMediaForMood"
   | "deleteAvatarFace"
   | "importAvatarMedia"
@@ -195,10 +195,10 @@ export function createAdeStore(deps?: AdeStoreDeps) {
   const avatarEnv: AvatarEnvBridge = {
     avatarState: (home) =>
       deps?.avatarEnv?.avatarState ? deps.avatarEnv.avatarState(home) : ZycodeEnv.avatarState(home),
-    saveAvatarConfig: (json, home) =>
-      deps?.avatarEnv?.saveAvatarConfig
-        ? deps.avatarEnv.saveAvatarConfig(json, home)
-        : ZycodeEnv.saveAvatarConfig(json, home),
+    updateAvatarConfig: (json, home) =>
+      deps?.avatarEnv?.updateAvatarConfig
+        ? deps.avatarEnv.updateAvatarConfig(json, home)
+        : ZycodeEnv.updateAvatarConfig(json, home),
     avatarMediaForMood: (faceId, mood, home) =>
       deps?.avatarEnv?.avatarMediaForMood
         ? deps.avatarEnv.avatarMediaForMood(faceId, mood, home)
@@ -207,10 +207,10 @@ export function createAdeStore(deps?: AdeStoreDeps) {
       deps?.avatarEnv?.deleteAvatarFace
         ? deps.avatarEnv.deleteAvatarFace(faceId, home)
         : ZycodeEnv.deleteAvatarFace(faceId, home),
-    importAvatarMedia: (path, targetFaceId, mood, displayName, activate, home) =>
+    importAvatarMedia: (path, targetFaceId, mood, displayName, home) =>
       deps?.avatarEnv?.importAvatarMedia
-        ? deps.avatarEnv.importAvatarMedia(path, targetFaceId, mood, displayName, activate, home)
-        : ZycodeEnv.importAvatarMedia(path, targetFaceId, mood, displayName, activate, home),
+        ? deps.avatarEnv.importAvatarMedia(path, targetFaceId, mood, displayName, home)
+        : ZycodeEnv.importAvatarMedia(path, targetFaceId, mood, displayName, home),
     pickAvatarMedia: () =>
       deps?.avatarEnv?.pickAvatarMedia
         ? deps.avatarEnv.pickAvatarMedia()
@@ -263,6 +263,7 @@ export function createAdeStore(deps?: AdeStoreDeps) {
   const avatarStudioOpen = signal(false);
   const avatarStudioTab = signal<AvatarStudioTab>("presets");
   const avatarStudioRequestSeq = signal(0);
+  const avatarStudioUnknownArgument = signal<string | null>(null);
   const avatarMediaCache = new Map<string, AvatarResolvedMedia | null>();
 
   const fullConfig = signal<AgentConfigDocument | null>(null);
@@ -635,9 +636,10 @@ export function createAdeStore(deps?: AdeStoreDeps) {
     }
   };
 
-  const saveAvatarConfig = (next: AvatarConfig): { ok: boolean; error?: string } => {
+  /** Saves only the given fields: the copy of the others in this app can be older than the file. */
+  const updateAvatarConfig = (patch: AvatarConfigPatch): { ok: boolean; error?: string } => {
     try {
-      const raw = avatarEnv.saveAvatarConfig(JSON.stringify(next), homeOverride() || null);
+      const raw = avatarEnv.updateAvatarConfig(JSON.stringify(patch), homeOverride() || null);
       const parsed = JSON.parse(raw) as AvatarStateSnapshot;
       applyAvatarStateSnapshot(parsed);
       return { ok: true };
@@ -648,29 +650,11 @@ export function createAdeStore(deps?: AdeStoreDeps) {
     }
   };
 
-  const selectAvatarId = (activeId: string): { ok: boolean; error?: string } => {
-    const cur = avatarConfig();
-    const nextPreset = presetIdFromActiveId(activeId);
-    const curPreset = presetIdFromActiveId(cur.active_id);
-    const defaultPresetNames = new Set(BUILTIN_AVATAR_PRESETS.map((p) => p.defaultName));
-    let nextName = cur.name;
-    if (nextPreset) {
-      const presetMeta = BUILTIN_AVATAR_PRESETS.find((p) => p.id === nextPreset);
-      if (presetMeta && (!cur.name.trim() || defaultPresetNames.has(cur.name.trim()))) {
-        nextName = presetMeta.defaultName;
-      }
-    } else if (curPreset && defaultPresetNames.has(cur.name.trim())) {
-      const face = avatarFaces().find((f) => f.id === activeId);
-      if (face?.name.trim()) {
-        nextName = face.name.trim();
-      }
-    }
-    return saveAvatarConfig({
-      ...cur,
+  const selectAvatarId = (activeId: string): { ok: boolean; error?: string } =>
+    updateAvatarConfig({
       active_id: activeId,
-      name: nextName,
+      name: nameForLook(avatarConfig(), activeId, avatarFaces()),
     });
-  };
 
   const deleteAvatarFace = (faceId: string): { ok: boolean; error?: string } => {
     try {
@@ -713,7 +697,6 @@ export function createAdeStore(deps?: AdeStoreDeps) {
       targetFaceId?: string | null;
       mood?: AvatarMood | null;
       displayName?: string | null;
-      activate?: boolean;
     },
   ): { ok: boolean; face?: AvatarFaceManifest; error?: string } => {
     try {
@@ -722,7 +705,6 @@ export function createAdeStore(deps?: AdeStoreDeps) {
         opts?.targetFaceId ?? null,
         opts?.mood ?? "idle",
         opts?.displayName ?? null,
-        opts?.activate ?? true,
         homeOverride() || null,
       );
       const parsed = JSON.parse(raw) as {
@@ -731,6 +713,10 @@ export function createAdeStore(deps?: AdeStoreDeps) {
       };
       bumpAvatarMediaVersion();
       applyAvatarStateSnapshot(parsed.state);
+      if (avatarConfig().active_id !== parsed.face.id) {
+        const selected = selectAvatarId(parsed.face.id);
+        if (!selected.ok) return { ...selected, face: parsed.face };
+      }
       return { ok: true, face: parsed.face };
     } catch (err) {
       const msg = errorMessage(err);
@@ -753,6 +739,7 @@ export function createAdeStore(deps?: AdeStoreDeps) {
     refreshAvatarState();
     batch(() => {
       avatarStudioTab.set(opts?.tab ?? "presets");
+      avatarStudioUnknownArgument.set(opts?.unknownArgument ?? null);
       avatarStudioRequestSeq.update((n) => n + 1);
       avatarStudioOpen.set(true);
     });
@@ -2709,8 +2696,9 @@ export function createAdeStore(deps?: AdeStoreDeps) {
     avatarStudioOpen,
     avatarStudioTab,
     avatarStudioRequestSeq,
+    avatarStudioUnknownArgument,
     refreshAvatarState,
-    saveAvatarConfig,
+    updateAvatarConfig,
     selectAvatarId,
     deleteAvatarFace,
     resolveAvatarMedia,

@@ -1,8 +1,8 @@
 // Reusable stateful agent portrait renderer supporting built-in 6-mood SVG mascots,
-// custom imported images (`data:` URI), and short looping video clips (`<Video>`).
+// custom imported images, and short looping video clips (`<Video>`).
 // Never destructure `props` so NSH preserves fine-grained reactive signal tracking.
 
-import { Image, reduceMotion, Video, View } from "nsh";
+import { Image, reduceMotion, signal, Video, View } from "nsh";
 import {
   type AvatarMood,
   type AvatarResolvedMedia,
@@ -13,6 +13,9 @@ import {
   presetSvgUri,
 } from "./avatarModel";
 import type { AdeStore } from "./store";
+
+/** From this size (in points) on, a clip plays. The portrait in the chat header is 36. */
+const MIN_PLAYING_SIZE = 32;
 
 export interface AvatarPortraitProps {
   store: AdeStore;
@@ -31,6 +34,8 @@ export function AvatarPortrait(props: AvatarPortraitProps) {
   const effectiveMood = () => props.mood;
   const effectiveActivity = () => props.activity;
 
+  const failedClip = signal<string | null>(null);
+
   const resolvedMedia = (): AvatarResolvedMedia | null => {
     const id = effectiveActiveId();
     if (!id || id.startsWith("preset:")) return null;
@@ -39,37 +44,23 @@ export function AvatarPortrait(props: AvatarPortraitProps) {
     return props.store.resolveAvatarMedia(id, effectiveMood());
   };
 
-  const canPlayVideo = () => {
+  const clip = () => {
     const media = resolvedMedia();
-    if (!media || media.media_kind !== "video") return false;
-    let reduced = false;
-    try {
-      reduced = reduceMotion();
-    } catch {
-      reduced = false;
-    }
-    return effectiveSize() >= 40 && !reduced;
+    return media?.media_kind === "video" && media.file_url !== failedClip() ? media : null;
   };
+
+  // A small icon, or a user who asked for less motion, gets the first frame of the clip.
+  const clipPaused = () => effectiveSize() < MIN_PLAYING_SIZE || reduceMotion();
 
   const imageSrc = (): string => {
     const id = effectiveActiveId();
-    const mood = effectiveMood();
     const preset = presetIdFromActiveId(id);
-    if (preset) {
-      return presetSvgUri(preset, mood);
-    }
+    if (preset) return presetSvgUri(preset, effectiveMood());
     const media = resolvedMedia();
-    if (media && media.media_kind === "image" && media.data_uri) {
-      return media.data_uri;
-    }
-    if (media && media.media_kind === "video") {
-      // Compact badge or reduced-motion fallback: prefer idle still image if present.
-      const fallbackIdle = props.store.resolveAvatarMedia(id, "idle");
-      if (fallbackIdle && fallbackIdle.media_kind === "image" && fallbackIdle.data_uri) {
-        return fallbackIdle.data_uri;
-      }
-    }
-    return presetSvgUri("pipi", mood);
+    if (media?.media_kind === "image") return media.file_url;
+    // A clip that this system cannot play: the still picture of the avatar, or a built-in one.
+    const still = media ? props.store.resolveAvatarMedia(id, "idle") : null;
+    return still?.media_kind === "image" ? still.file_url : presetSvgUri("pipi", effectiveMood());
   };
 
   const showRing = () => props.showRing !== false;
@@ -87,13 +78,14 @@ export function AvatarPortrait(props: AvatarPortraitProps) {
           : `relative shrink-0 items-center justify-center overflow-hidden ${frameRadius()}`
       }
     >
-      {canPlayVideo() ? (
+      {clip() ? (
         <Video
-          src={resolvedMedia()!.file_url}
+          src={clip()!.file_url}
           muted
           repeat
           controls={false}
-          paused={false}
+          paused={clipPaused()}
+          onError={() => failedClip.set(clip()?.file_url ?? null)}
           style={{
             width: Math.max(16, effectiveSize() - (showRing() ? 4 : 0)),
             height: Math.max(16, effectiveSize() - (showRing() ? 4 : 0)),

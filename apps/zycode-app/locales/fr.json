@@ -1296,7 +1296,9 @@
       "hiddenInChat": "Masqué dans le chat",
       "savedNotice": "Paramètres d’avatar enregistrés.",
       "saveFailed": "Impossible d’enregistrer les paramètres d’avatar.",
-      "displayOnlyHint": "Le nom affiché et l'apparence du compagnon sont purement visuels et ne modifient jamais le prompt système."
+      "displayOnlyHint": "Le nom affiché et l'apparence du compagnon sont purement visuels et ne modifient jamais le prompt système.",
+      "unknownArgument": "« /avatar » n’a pas d’option « %{argument} ». La commande ouvre cette fenêtre ; elle ne crée pas d’images.",
+      "hiddenHint": "Le compagnon est masqué. Appuyez sur « Masqué dans le chat » pour l’afficher."
     },
     "tabs": {
       "presets": "Compagnons et persona",
@@ -1319,11 +1321,12 @@
       "placeholder": "Exemple : Réponds avec chaleur et concision, comme un binôme de programmation expérimenté.",
       "hint": "Désactivé par défaut. Enregistré dans agent.toml sous [avatar], sans le nom affiché.",
       "saveBtn": "Enregistrer la persona",
-      "savedNotice": "Persona de l’assistant enregistrée.",
+      "savedNotice": "Persona enregistré. Il s’applique aux nouvelles sessions.",
       "enableToggleOn": "Prompt système : Activé",
       "enableToggleOff": "Prompt système : Désactivé",
-      "enabledNotice": "Persona personnalisé activé.",
-      "disabledNotice": "Persona personnalisé désactivé. Le prompt système reste par défaut."
+      "enabledNotice": "Persona activé pour les nouvelles sessions. Les sessions ouvertes ne changent pas.",
+      "disabledNotice": "Persona désactivé pour les nouvelles sessions. Les sessions ouvertes ne changent pas.",
+      "textRequired": "Écrivez d’abord le persona."
     },
     "import": {
       "title": "Importer une image, un GIF ou une courte vidéo locale",
