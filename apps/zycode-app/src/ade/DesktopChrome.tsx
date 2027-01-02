@@ -470,6 +470,11 @@ export function buildTrayMenu(
       },
     },
     {
+      label: t("tray.companionWindow"),
+      checked: store.avatarConfig().window,
+      onSelect: () => store.updateAvatarConfig({ window: !store.avatarConfig().window }),
+    },
+    {
       label: t("tray.setupWizard"),
       onSelect: () => {
         actions.showMainWindow();
@@ -1342,6 +1347,13 @@ export function CommandPalette(props: { store: AdeStore; actions: DesktopActions
         section: t("palette.sections.view"),
         icon: "sparkles",
         run: () => store.openAvatarStudio({ tab: "presets" }),
+      },
+      {
+        id: "view-companion-window",
+        label: t("palette.items.companionWindow"),
+        section: t("palette.sections.view"),
+        icon: "sparkles",
+        run: () => store.updateAvatarConfig({ window: !store.avatarConfig().window }),
       },
       {
         id: "appearance-light",

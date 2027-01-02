@@ -145,7 +145,8 @@
     "keepInTray": "关闭窗口时保留在托盘",
     "quit": "退出 zycode",
     "pendingApprovals": "查看待处理审批（%{count}）",
-    "pendingQuestions": "回答智能体的提问（%{count}）"
+    "pendingQuestions": "回答智能体的提问（%{count}）",
+    "companionWindow": "伙伴悬浮窗"
   },
   "titlebar": {
     "migrateBtn": "迁移 ~/.pi-python",
@@ -230,7 +231,8 @@
       "modePlan": "权限模式：规划模式 (plan)",
       "wsCursor": "在 Cursor 中打开当前工作区",
       "wsZed": "在 Zed 中打开当前工作区",
-      "avatarStudio": "打开形象工坊…"
+      "avatarStudio": "打开形象工坊…",
+      "companionWindow": "伙伴悬浮窗：显示或隐藏"
     },
     "navHint": "↑↓ 选择 · Enter 执行 · Esc 关闭"
   },
@@ -1298,7 +1300,13 @@
       "saveFailed": "无法保存形象设置。",
       "displayOnlyHint": "显示名称与搭档形象仅用于界面展示，不会修改系统提示词。",
       "unknownArgument": "“/avatar”没有“%{argument}”这个选项。它只打开这个窗口，不会生成图片。",
-      "hiddenHint": "形象现在是隐藏的。点“已在对话中隐藏”就会显示。"
+      "hiddenHint": "形象现在是隐藏的。点“已在对话中隐藏”就会显示。",
+      "motionOn": "动态",
+      "motionOff": "静止",
+      "windowOn": "悬浮窗：已开",
+      "windowOff": "悬浮窗：已关",
+      "windowHint": "悬浮窗显示所有会话的状态，zycode 在托盘里时也显示。点它会打开 zycode，它不会替你回答审批。",
+      "windowHintLinux": "在 Linux 上，由系统决定哪个窗口在最上面：请在窗口管理器的菜单或规则里设置“总在最前”。"
     },
     "tabs": {
       "presets": "内置形象与人设",
@@ -1344,6 +1352,12 @@
       "pathRequired": "请先选择或输入本地文件路径。",
       "successNotice": "已导入形象 %{name}。",
       "failed": "导入本地素材失败。"
+    },
+    "window": {
+      "title": "zycode 伙伴",
+      "open": "%{name}：%{activity} 打开 zycode。",
+      "hide": "隐藏伙伴窗口",
+      "busy": "%{count} 个在工作"
     }
   }
 }

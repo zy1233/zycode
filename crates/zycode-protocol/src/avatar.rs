@@ -114,6 +114,17 @@ pub struct AvatarConfig {
     pub persona: String,
     #[serde(default = "default_avatar_active_id")]
     pub active_id: String,
+    /// The pictures of the companion move. On by default; it has no effect while the system asks
+    /// for less motion.
+    #[serde(default = "default_avatar_motion")]
+    pub motion: bool,
+    /// A small window of the desktop app that stays above the others and shows all sessions.
+    #[serde(default)]
+    pub window: bool,
+}
+
+fn default_avatar_motion() -> bool {
+    true
 }
 
 impl Default for AvatarConfig {
@@ -124,6 +135,8 @@ impl Default for AvatarConfig {
             persona_enabled: false,
             persona: String::new(),
             active_id: DEFAULT_AVATAR_ACTIVE_ID.to_owned(),
+            motion: true,
+            window: false,
         }
     }
 }
@@ -239,6 +252,12 @@ pub fn parse_avatar_config(value: Option<&toml::Value>) -> AvatarConfig {
     {
         cfg.active_id = active_id.to_owned();
     }
+    if let Some(motion) = tbl.get("motion").and_then(toml::Value::as_bool) {
+        cfg.motion = motion;
+    }
+    if let Some(window) = tbl.get("window").and_then(toml::Value::as_bool) {
+        cfg.window = window;
+    }
     cfg
 }
 
@@ -254,6 +273,8 @@ pub struct AvatarConfigPatch {
     pub persona_enabled: Option<bool>,
     pub persona: Option<String>,
     pub active_id: Option<String>,
+    pub motion: Option<bool>,
+    pub window: Option<bool>,
 }
 
 impl From<&AvatarConfig> for AvatarConfigPatch {
@@ -264,6 +285,8 @@ impl From<&AvatarConfig> for AvatarConfigPatch {
             persona_enabled: Some(cfg.persona_enabled),
             persona: Some(cfg.persona.clone()),
             active_id: Some(cfg.active_id.clone()),
+            motion: Some(cfg.motion),
+            window: Some(cfg.window),
         }
     }
 }
@@ -311,6 +334,12 @@ fn write_avatar_patch_into_doc(doc: &mut toml_edit::DocumentMut, patch: &AvatarC
     }
     if let Some(active_id) = &patch.active_id {
         set("active_id", toml_edit::value(active_id.trim()));
+    }
+    if let Some(motion) = patch.motion {
+        set("motion", toml_edit::value(motion));
+    }
+    if let Some(window) = patch.window {
+        set("window", toml_edit::value(window));
     }
     match patch.persona.as_deref().map(str::trim) {
         Some("") => {
@@ -903,7 +932,8 @@ mod tests {
     #[test]
     fn companion_is_off_until_the_user_turns_it_on() {
         let dir = tempfile::tempdir().unwrap();
-        assert!(!inspect_avatar_config(dir.path()).enabled, "no agent.toml");
+        let fresh = inspect_avatar_config(dir.path());
+        assert!(!fresh.enabled && !fresh.window, "no agent.toml");
 
         // A table without `enabled`, in the file and as JSON.
         std::fs::write(
@@ -941,11 +971,14 @@ mod tests {
                 persona_enabled: true,
                 persona: "Warm, concise pair programmer.".to_owned(),
                 active_id: "preset:mochi".to_owned(),
+                motion: false,
+                window: true,
             },
         )
         .unwrap();
 
         assert_eq!(saved.name, "Marlo");
+        assert!(saved.window && !saved.motion);
         assert_eq!(saved.active_id, "preset:mochi");
         assert!(saved.persona_enabled);
         assert_eq!(saved.persona, "Warm, concise pair programmer.");
@@ -967,7 +1000,7 @@ mod tests {
             name: "Kuro".to_owned(),
             active_id: "preset:kuro".to_owned(),
             persona_enabled: false,
-            persona: String::new(),
+            ..AvatarConfig::default()
         };
         assert_eq!(render_avatar_persona_prompt(&preset_switch), None);
 
@@ -978,6 +1011,7 @@ mod tests {
             active_id: "preset:mochi".to_owned(),
             persona_enabled: false,
             persona: "Speak warmly and keep updates brief.".to_owned(),
+            ..AvatarConfig::default()
         };
         assert_eq!(render_avatar_persona_prompt(&opted_out), None);
 
@@ -988,6 +1022,7 @@ mod tests {
             active_id: "preset:mochi".to_owned(),
             persona_enabled: true,
             persona: "Speak warmly and keep updates brief.".to_owned(),
+            ..AvatarConfig::default()
         };
         let rendered = render_avatar_persona_prompt(&opted_in).unwrap();
         assert_eq!(

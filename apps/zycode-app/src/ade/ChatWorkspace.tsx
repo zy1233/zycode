@@ -22,6 +22,7 @@ import {
   type CompanionState,
   deriveCompanionState,
 } from "./avatarModel";
+import { companionActivityText, companionMoodLabel } from "./companionText";
 import { ThemedInput } from "./ThemedInput";
 import { ThemedTextView as TextView } from "./ThemedTextView";
 import {
@@ -885,55 +886,6 @@ export function ChatWorkspace(props: { store: AdeStore }) {
     }),
   );
 
-  const avatarMoodLabel = (state: CompanionState): string => {
-    if (state.activity === "offline") return t("avatar.mood.offline");
-    if (state.activity === "connecting") return t("avatar.mood.connecting");
-    switch (state.mood) {
-      case "thinking":
-        return t("avatar.mood.thinking");
-      case "working":
-        return t("avatar.mood.working");
-      case "waiting_approval":
-        return t("avatar.mood.waitingApproval");
-      case "done":
-        return t("avatar.mood.done");
-      case "error":
-        return t("avatar.mood.error");
-      default:
-        return t("avatar.mood.idle");
-    }
-  };
-
-  const companionActivityText = (state: CompanionState): string => {
-    switch (state.activity) {
-      case "approval":
-        return t("avatar.activity.approval", { count: state.waiting_count ?? 1 });
-      case "question":
-        return t("avatar.activity.question", { count: state.waiting_count ?? 1 });
-      case "swarm":
-        return t("avatar.activity.swarm", {
-          done: state.swarm_done ?? 0,
-          total: state.swarm_total ?? 0,
-        });
-      case "tool":
-        return t("avatar.activity.tool", { tool: state.tool_name ?? "tool" });
-      case "thinking":
-        return t("avatar.activity.thinking");
-      case "connecting":
-        return t("avatar.activity.connecting");
-      case "responding":
-        return t("avatar.activity.responding");
-      case "done":
-        return t("avatar.activity.done");
-      case "error":
-        return t("avatar.activity.error");
-      case "offline":
-        return t("avatar.activity.offline");
-      default:
-        return t("avatar.activity.idle");
-    }
-  };
-
   const companionName = () => store.avatarConfig().name.trim() || "Pipi";
   /** The active custom avatar, and then the newest ones: two in all. */
   const quickFaces = () => {
@@ -1671,7 +1623,7 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                       selected={avatarPopoverOpen()}
                       accessibilityLabel={t("avatar.headerA11y", {
                         name: companionName(),
-                        mood: avatarMoodLabel(companionState()),
+                        mood: companionMoodLabel(companionState()),
                       })}
                       tooltip={
                         <AppTooltip
@@ -1687,6 +1639,7 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                         activity={companionState().activity}
                         size={36}
                         showMoodDot
+                        animate
                         testID="chat-avatar-portrait"
                       />
                     </Button>
@@ -1700,6 +1653,7 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                         activity={companionState().activity}
                         size={52}
                         showMoodDot
+                        animate
                         testID="chat-avatar-popover-portrait"
                       />
                       <View class="flex-1 min-w-0 gap-0.5">
@@ -1715,7 +1669,7 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                               testID="chat-avatar-popover-mood"
                               class="text-[11px] font-medium text-foreground"
                             >
-                              {avatarMoodLabel(companionState())}
+                              {companionMoodLabel(companionState())}
                             </Text>
                           </View>
                         </View>
@@ -1892,7 +1846,7 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                       class="shrink-0 rounded-full border border-border/70 bg-card px-2 py-0.5"
                     >
                       <Text class="text-[11px] font-medium text-muted-foreground">
-                        {`${companionName()} · ${avatarMoodLabel(companionState())}`}
+                        {`${companionName()} · ${companionMoodLabel(companionState())}`}
                       </Text>
                     </View>
                   </If>
@@ -2301,7 +2255,8 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                       activity={companionState().activity}
                       size={64}
                       showMoodDot
-                      testID="chat-empty-avatar"
+                      animate
+                        testID="chat-empty-avatar"
                     />
                   ) : (
                     <View class="h-11 w-11 items-center justify-center rounded-2xl border border-primary/25 bg-primary/10">

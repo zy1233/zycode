@@ -145,7 +145,8 @@
     "keepInTray": "창 닫기 시 트레이에 유지",
     "quit": "zycode 종료",
     "pendingApprovals": "대기 중인 승인 보기 (%{count})",
-    "pendingQuestions": "에이전트의 질문에 답하기 (%{count})"
+    "pendingQuestions": "에이전트의 질문에 답하기 (%{count})",
+    "companionWindow": "컴패니언 창"
   },
   "titlebar": {
     "migrateBtn": "~/.pi-python 마이그레이션",
@@ -230,7 +231,8 @@
       "modePlan": "권한 모드: 계획 (plan)",
       "wsCursor": "현재 워크스페이스를 Cursor에서 열기",
       "wsZed": "현재 워크스페이스를 Zed에서 열기",
-      "avatarStudio": "아바타 스튜디오 열기…"
+      "avatarStudio": "아바타 스튜디오 열기…",
+      "companionWindow": "컴패니언 창: 표시 또는 숨기기"
     },
     "navHint": "↑↓ 이동 · Enter 실행 · Esc 닫기"
   },
@@ -1298,7 +1300,13 @@
       "saveFailed": "아바타 설정을 저장할 수 없습니다.",
       "displayOnlyHint": "표시 이름과 아바타 외형은 화면 표시 전용이며 시스템 프롬프트를 변경하지 않습니다.",
       "unknownArgument": "\"/avatar\"에는 \"%{argument}\" 옵션이 없습니다. 이 창을 열기만 하고 그림을 만들지는 않습니다.",
-      "hiddenHint": "컴패니언이 숨겨져 있습니다. \"채팅에서 숨김\"을 누르면 표시됩니다."
+      "hiddenHint": "컴패니언이 숨겨져 있습니다. \"채팅에서 숨김\"을 누르면 표시됩니다.",
+      "motionOn": "움직임",
+      "motionOff": "정지",
+      "windowOn": "작은 창: 켬",
+      "windowOff": "작은 창: 끔",
+      "windowHint": "작은 창은 모든 세션의 상태를 보여 주며, zycode가 트레이에 있을 때도 보입니다. 누르면 zycode가 열립니다. 승인에 대신 답하지 않습니다.",
+      "windowHintLinux": "Linux에서는 어떤 창이 맨 위에 있을지 시스템이 정합니다. 창 관리자의 메뉴나 규칙에서 “항상 위”를 설정하세요."
     },
     "tabs": {
       "presets": "동반자 및 페르소나",
@@ -1344,6 +1352,12 @@
       "pathRequired": "먼저 로컬 파일 경로를 선택하거나 입력하세요.",
       "successNotice": "아바타 %{name}을(를) 가져왔습니다.",
       "failed": "로컬 미디어를 가져올 수 없습니다."
+    },
+    "window": {
+      "title": "zycode 컴패니언",
+      "open": "%{name}: %{activity} zycode를 엽니다.",
+      "hide": "컴패니언 창 숨기기",
+      "busy": "%{count}개 작업 중"
     }
   }
 }

@@ -12,8 +12,9 @@ import {
   DEFAULT_AVATAR_CONFIG,
   nameForLook,
   parseChatAvatarIntent,
-  presetSvgUri,
 } from "./src/ade/avatarModel";
+import { rigFor } from "./src/ade/avatarMotion";
+import { presetParts, presetSvgUri } from "./src/ade/avatarPresets";
 import type { AvatarHarnessParams } from "./src/ade/AvatarStudioHarness";
 import type { SwarmRunView } from "./src/ade/swarmModel";
 import type { SessionStateSnapshot } from "./src/ade/types";
@@ -86,10 +87,12 @@ function stubSwarm(done: number, total: number): SwarmRunView {
   };
 }
 
-async function openHarness(params: AvatarHarnessParams = {}, height = 860) {
+/** A step of a test waits for the motions, so only the test of the motions has them. */
+async function openHarness(params: AvatarHarnessParams = {}, height = 860, reducedMotion = true) {
   const app = await open("./src/ade/AvatarStudioHarness.tsx", {
     width: 1180,
     height,
+    reducedMotion,
     platform: "linux" as const,
     host: { params: params as unknown as Record<string, unknown> },
   });
@@ -336,6 +339,34 @@ describe("avatarModel & zycode-client companion state", () => {
   });
 });
 
+describe("how a companion moves", () => {
+  test("only a turn that runs moves without a pause, and an offline one stands still", () => {
+    for (const mood of ALL_AVATAR_MOODS) {
+      expect(rigFor(mood, "offline", 56)).toBe(null);
+      const rig = rigFor(mood, "idle", 56);
+      const loops = Object.values(rig?.motions ?? {}).map((m) => m.iterations === "infinite");
+      const runs = mood === "thinking" || mood === "working";
+      expect(loops.length > 0 && loops.every((loop) => loop === runs)).toBe(true);
+      // The rest of a motion that plays once is longer than the motion.
+      expect(runs ? rig?.everyMs === null : (rig?.everyMs ?? 0) >= 3000).toBe(true);
+    }
+  });
+
+  test("the parts of a built-in companion make the whole picture", () => {
+    for (const preset of BUILTIN_AVATAR_PRESETS) {
+      for (const mood of ALL_AVATAR_MOODS) {
+        const roles = presetParts(preset.id, mood).map((part) => part.role);
+        expect(roles).toContain("body");
+        expect(roles).toContain("eyes");
+        const whole = decodeURIComponent(presetSvgUri(preset.id, mood));
+        for (const part of presetParts(preset.id, mood)) {
+          expect(whole.includes(part.svg)).toBe(true);
+        }
+      }
+    }
+  });
+});
+
 describe("ZycodeEnv native avatar persistence", () => {
   test("saves and reloads [avatar] config with separate opt-in persona_enabled flag", () => {
     const sandbox = JSON.parse(ZycodeEnv.createE2eSandbox("avatar-persist")) as {
@@ -556,6 +587,44 @@ describe("Avatar Companion & Studio headless UI", () => {
     await until("Pipi · Waiting on you");
     await app.press("id:chat-avatar-btn");
     await app.waitFor("id:chat-avatar-jump-approvals");
+  });
+
+  test("the portrait has moving parts, and one still picture when motion is off", async () => {
+    const images = (app: HarnessApp) => {
+      const count = (nodes: LayoutNodes): number =>
+        nodes.reduce(
+          (sum, node) =>
+            sum + (node.type === "image" ? 1 : 0) + count((node.children ?? []) as LayoutNodes),
+          0,
+        );
+      const find = (nodes: LayoutNodes): LayoutNodes | null => {
+        for (const node of nodes) {
+          const children = (node.children ?? []) as LayoutNodes;
+          if (node.testID === "chat-avatar-portrait") return children;
+          const found = find(children);
+          if (found) return found;
+        }
+        return null;
+      };
+      return count(find(app.layoutTree()) ?? []);
+    };
+    const { app } = await openHarness({}, 860, false);
+    await app.waitFor("id:chat-avatar-portrait");
+    expect(images(app) > 2).toBe(true);
+    await app.press("id:chat-empty-customize-avatar-btn");
+    await app.press("id:avatar-studio-motion-toggle");
+    await app.press("id:avatar-studio-close-btn");
+    await app.waitUntil(() => images(app) === 1, { timeout: 5000 });
+  });
+
+  test("the switch of the companion window is off at first and says what Linux needs", async () => {
+    const { app, until, shows } = await openHarness();
+    await app.press("id:chat-empty-customize-avatar-btn");
+    await until("Own Window: Off");
+    expect(shows("Always on top")).toBe(false);
+    await app.press("id:avatar-studio-window-toggle");
+    await until("Own Window: On");
+    await until("Always on top");
   });
 
   // The body had no height: the dialog ended below its tabs, and no avatar could be picked.

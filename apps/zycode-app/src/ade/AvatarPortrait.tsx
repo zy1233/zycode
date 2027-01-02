@@ -10,8 +10,10 @@ import {
   moodDotClass,
   moodRingClass,
   presetIdFromActiveId,
-  presetSvgUri,
+
 } from "./avatarModel";
+import { AvatarFigure } from "./AvatarFigure";
+import { presetSvgUri } from "./avatarPresets";
 import type { AdeStore } from "./store";
 
 /** From this size (in points) on, a clip plays. The portrait in the chat header is 36. */
@@ -25,6 +27,8 @@ export interface AvatarPortraitProps {
   size?: number;
   showRing?: boolean;
   showMoodDot?: boolean;
+  /** The picture moves with the mood, unless the user or the system turned motion off. */
+  animate?: boolean;
   testID?: string;
 }
 
@@ -63,6 +67,12 @@ export function AvatarPortrait(props: AvatarPortraitProps) {
     return still?.media_kind === "image" ? still.file_url : presetSvgUri("pipi", effectiveMood());
   };
 
+  const moves = () =>
+    Boolean(props.animate) && props.store.avatarConfig().motion && !reduceMotion();
+  // A GIF moves by itself.
+  const figureMoves = () => moves() && resolvedMedia()?.mime_type !== "image/gif";
+  const pictureSize = () => Math.max(16, effectiveSize() - (props.showRing !== false ? 4 : 0));
+
   const showRing = () => props.showRing !== false;
   const showDot = () => Boolean(props.showMoodDot);
   const frameRadius = () => (effectiveSize() >= 56 ? "rounded-2xl" : "rounded-xl");
@@ -86,19 +96,23 @@ export function AvatarPortrait(props: AvatarPortraitProps) {
           controls={false}
           paused={clipPaused()}
           onError={() => failedClip.set(clip()?.file_url ?? null)}
-          style={{
-            width: Math.max(16, effectiveSize() - (showRing() ? 4 : 0)),
-            height: Math.max(16, effectiveSize() - (showRing() ? 4 : 0)),
-          }}
+          style={{ width: pictureSize(), height: pictureSize() }}
           class={`pointer-events-none object-cover ${innerRadius()}`}
         />
+      ) : figureMoves() ? (
+        <View class={`overflow-hidden ${innerRadius()}`}>
+          <AvatarFigure
+            preset={presetIdFromActiveId(effectiveActiveId()) ?? (resolvedMedia() ? null : "pipi")}
+            src={imageSrc()}
+            mood={effectiveMood()}
+            activity={effectiveActivity() ?? "idle"}
+            size={pictureSize()}
+          />
+        </View>
       ) : (
         <Image
           src={imageSrc()}
-          style={{
-            width: Math.max(16, effectiveSize() - (showRing() ? 4 : 0)),
-            height: Math.max(16, effectiveSize() - (showRing() ? 4 : 0)),
-          }}
+          style={{ width: pictureSize(), height: pictureSize() }}
           class={`pointer-events-none object-cover ${innerRadius()}`}
         />
       )}
