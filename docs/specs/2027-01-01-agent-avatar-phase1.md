@@ -4,7 +4,7 @@
 
 Bring an approachable, stateful agent companion experience (inspired by Meta Muse's avatar layer) to `zycode` desktop and mobile:
 
-1. **Stateful companion presence**: a single live visual indicator of what the active session is doing right now (`idle`, `thinking`, `working`, `waiting_approval`, `done`, `error`, plus connection states `offline` and `connecting`) computed once in `crates/zycode-client/src/companion.rs` and shared by desktop and mobile — with progressive disclosure on click rather than noisy chrome.
+1. **Stateful companion presence**: a single live visual indicator of what the active session is doing right now (`idle`, `thinking`, `working`, `waiting_approval`, `done`, `error`, plus connection states `offline` and `connecting`) computed once in `crates/zycode-protocol/src/companion.rs` and shared by desktop and mobile — with progressive disclosure on click rather than noisy chrome.
 2. **Instant out-of-the-box presets**: 3 original built-in 6-mood vector characters (**Pipi**, **Mochi**, **Kuro**) matched to the Paper & Ink palette so the feature works with zero API keys configured.
 3. **Local media import**: import a user-owned image (`png`, `jpg`, `jpeg`, `webp`, `gif` up to 10 MiB) or short looping clip (`mp4`, `mov`, `webm` up to 30 MiB) as either a new custom face or a single mood slot override on the active custom face, stored locally under `<home>/avatars/<face_id>/`.
 4. **Display-only companion name & separate opt-in persona**:
@@ -12,7 +12,7 @@ Bring an approachable, stateful agent companion experience (inspired by Meta Mus
    - Custom persona instructions are controlled by a separate opt-in boolean (`persona_enabled`, default `false`) alongside `persona` in `<home>/agent.toml` (`[avatar]`). Only when `persona_enabled = true` and `persona` is non-empty do `pi-rust` and `pi-python` append `## Assistant Persona\n<persona>` (never injecting `name`).
 5. **Explicit slash command only**: `/avatar` (and `/avatar import`) opens Avatar Studio. Ordinary chat prose (such as `"换装系统的数据库表怎么设计？"`) is never intercepted and is always sent to the agent.
 
-## 2. Shared State Machine (`crates/zycode-client/src/companion.rs`)
+## 2. Shared State Machine (`crates/zycode-protocol/src/companion.rs`)
 
 Both desktop (`ZycodeEnv.deriveCompanionState`) and mobile (`zycode_client::phone::timeline::Status.companion`) evaluate companion state through a single Rust function, `derive_companion_state`.
 
@@ -71,5 +71,5 @@ The VS Code extension already has its own avatar system specified in [`docs/spec
 ## 6. Future Phases (Out of Scope for Phase 1)
 
 - **Phase 1b (BYOK AI Avatar Studio — separate PR)**: optional BYOK character generation and reference-image outfit/mood-pose editing behind a default-off `avatar-studio` Cargo feature enabled only by desktop, using current non-deprecated provider models (verified against live APIs for both generation and editing per provider), `/avatar <desc>` prefill-only (never auto-generating), explicit click-to-generate with visible request count / provider / model, and explicit user confirmation before reusing an auto-inferred chat API key.
-- **Phase 2 (Motion & Desktop Companion)**: optional BYOK image-to-video short looping mood clips, lightweight 2D mesh/rigged local animation, standalone always-on-top NSH desktop companion window, and **Omarchy Quickshell desktop overlay integration** (showing live `zycode` agent mood, active Swarm progress, and pending approval prompts directly in the Omarchy desktop shell).
+- **Phase 2 (Motion & Desktop Companion; all but the clips of a provider are in [`2027-01-02-agent-avatar-phase2.md`](2027-01-02-agent-avatar-phase2.md))**: optional BYOK image-to-video short looping mood clips, lightweight 2D mesh/rigged local animation, standalone always-on-top NSH desktop companion window, and **Omarchy Quickshell desktop overlay integration** (showing live `zycode` agent mood, active Swarm progress, and pending approval prompts directly in the Omarchy desktop shell).
 - **Phase 3 (Realtime Voice & Embodiment)**: bidirectional low-latency voice paired with local 2D mesh lip-sync or pluggable realtime avatar backends, plus cross-device avatar sync over the paired-device channel.

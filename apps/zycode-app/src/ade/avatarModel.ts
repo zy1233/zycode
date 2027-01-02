@@ -73,6 +73,8 @@ export interface AvatarConfig {
   motion: boolean;
   /** The small window above the others that shows all sessions. */
   window: boolean;
+  /** The daemon writes `companion.json` for the bar of the desktop (Omarchy). */
+  status_file: boolean;
 }
 
 /** The fields to change; the others stay as `agent.toml` has them. */
@@ -87,6 +89,7 @@ export const DEFAULT_AVATAR_CONFIG: AvatarConfig = {
   active_id: "preset:pipi",
   motion: true,
   window: false,
+  status_file: false,
 };
 
 export type AvatarMediaKind = "image" | "video";

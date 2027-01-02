@@ -62,6 +62,7 @@ async fn write_changes(state: &Arc<DaemonState>, path: &Path) {
     let mut setting = Setting::new(&state.home);
     let mut ended = EndedTurns::default();
     let mut last: Option<(Instant, String, CompanionOverview)> = None;
+    let mut failed = false;
     loop {
         let Some(name) = setting.name() else {
             if last.take().is_some() {
@@ -89,10 +90,18 @@ async fn write_changes(state: &Arc<DaemonState>, path: &Path) {
                 .and_then(|bytes| {
                     atomic_write_private(path, &bytes).map_err(|error| error.to_string())
                 });
-            if let Err(error) = written {
-                tracing::warn!(%error, "could not write companion.json");
+            match written {
+                Ok(()) => {
+                    last = Some((now, name, overview));
+                    failed = false;
+                }
+                // Try again at the next check: a reader can hold the file open on Windows.
+                Err(error) if !failed => {
+                    tracing::warn!(%error, "could not write companion.json");
+                    failed = true;
+                }
+                Err(_) => {}
             }
-            last = Some((now, name, overview));
         }
         tokio::time::sleep(CHECK).await;
     }

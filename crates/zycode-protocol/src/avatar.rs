@@ -984,6 +984,7 @@ mod tests {
                 persona: "Warm, concise pair programmer.".to_owned(),
                 active_id: "preset:mochi".to_owned(),
                 motion: false,
+                status_file: false,
                 window: true,
             },
         )
