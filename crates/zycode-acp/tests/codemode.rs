@@ -319,6 +319,25 @@ async fn the_mode_only_leaves_the_tools_to_programs() {
     assert!(text.contains("- read({ path: string;"), "{text}");
 }
 
+/// The tools go out of the model's list, but its scripts still read skills and search files.
+#[tokio::test]
+async fn the_mode_only_keeps_the_skills_and_the_search_scope_in_the_prompt() {
+    let mut prompts = Vec::new();
+    for mode in ["hybrid", "only"] {
+        let extra = format!("{ON}mode = \"{mode}\"\n");
+        let mut run = Run::start("ask", &extra, vec![text_reply("a")]).await;
+        run.prompt("go").await;
+        prompts.push(run.request(0)["messages"][0]["content"].to_string());
+    }
+    for text in [
+        "<available_skills>",
+        "Stay within the current working directory when searching files",
+    ] {
+        let found: Vec<bool> = prompts.iter().map(|p| p.contains(text)).collect();
+        assert_eq!(found, [true, true], "{text:?} in the modes hybrid and only");
+    }
+}
+
 #[tokio::test]
 async fn a_program_cannot_call_itself_or_start_agents() {
     let code = "return ALL_TOOLS.map(t => t.name).sort()";

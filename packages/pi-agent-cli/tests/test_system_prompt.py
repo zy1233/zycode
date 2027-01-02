@@ -260,3 +260,24 @@ def test_avatar_persona_block_only_injected_when_opted_in_without_name(tmp_path:
         encoding="utf-8",
     )
     assert _read_avatar_persona_block(tmp_path) is None
+
+
+def test_the_search_scope_stays_in_the_prompt_when_only_scripts_search():
+    """``/codemode only`` defers every tool, but a script still searches files with them."""
+    from pi_agent_cli.system_prompt import WORKSPACE_SCOPE_GUIDELINE
+
+    snippets = {"codemode": "Run a script", "tool_search": "Find a deferred tool"}
+
+    def prompt(deferred: list[str]) -> str:
+        return build_system_prompt(
+            BuildSystemPromptOptions(
+                cwd=_CWD,
+                selected_tools=list(snippets),
+                tool_snippets=snippets,
+                deferred_tool_names=deferred,
+            )
+        )
+
+    assert WORKSPACE_SCOPE_GUIDELINE in prompt(["bash", "find", "grep", "ls", "read"])
+    # Deferred tools that do not search files change nothing.
+    assert WORKSPACE_SCOPE_GUIDELINE not in prompt(["mcp__docs__query"])

@@ -2278,7 +2278,8 @@ impl Agent {
                 tools.extend(state.goal_and_web_tools());
                 tools.extend(self.extra_tools.iter().cloned());
                 let tool_names: Vec<&str> = tools.iter().map(|t| t.name()).collect();
-                self.build_system_prompt(state, &tool_names).await?
+                self.build_system_prompt(state, &tool_names, Vec::new())
+                    .await?
             }
         };
         let messages = convert_to_llm(&state.inner.lock().await.file.build_context().messages);
@@ -2424,7 +2425,7 @@ impl Agent {
         let system_prompt = match kept {
             Some(prompt) => prompt,
             None => self
-                .build_system_prompt(&state, &tool_names)
+                .build_system_prompt(&state, &tool_names, Vec::new())
                 .await
                 .map_err(|e| {
                     RpcError::internal(format!("could not build the system prompt: {e}"))
@@ -2919,6 +2920,7 @@ impl Agent {
         // that read the web and old sessions. Not the tools that ask the user, change the mode
         // of the session or start other agents.
         let codemode = self.codemode(&state);
+        let mut script_only_tools = Vec::new();
         if codemode != crate::codemode::Mode::Off {
             let mut callable = zycode_tools::script_tools(&state.cwd, bash);
             callable.extend(
@@ -2932,6 +2934,7 @@ impl Agent {
                 let in_programs: HashSet<String> =
                     callable.iter().map(|t| t.name().to_string()).collect();
                 tools.retain(|tool| !in_programs.contains(tool.name()));
+                script_only_tools.extend(in_programs);
             }
             let settings = crate::codemode::Settings {
                 mode: codemode,
@@ -2946,7 +2949,7 @@ impl Agent {
         // A prompt file that is there and cannot be read fails the prompt before anything is
         // written, as the exception of the prompt callback does in Python.
         let system_prompt = self
-            .system_prompt(&state, &tool_names)
+            .system_prompt(&state, &tool_names, script_only_tools)
             .await
             .map_err(|e| RpcError::internal(format!("could not build the system prompt: {e}")))?;
         // One writer per session file (X11): the turn holds the file from start to end, after it
@@ -3352,12 +3355,19 @@ impl Agent {
         true
     }
 
-    async fn system_prompt(&self, state: &SessionState, tools: &[&str]) -> Result<String, String> {
+    async fn system_prompt(
+        &self,
+        state: &SessionState,
+        tools: &[&str],
+        script_only_tools: Vec<String>,
+    ) -> Result<String, String> {
         let mut kept = state.system_prompt.lock().await;
         if let Some(prompt) = kept.as_ref() {
             return Ok(prompt.clone());
         }
-        let prompt = self.build_system_prompt(state, tools).await?;
+        let prompt = self
+            .build_system_prompt(state, tools, script_only_tools)
+            .await?;
         *kept = Some(prompt.clone());
         Ok(prompt)
     }
@@ -3367,6 +3377,7 @@ impl Agent {
         &self,
         state: &SessionState,
         tools: &[&str],
+        script_only_tools: Vec<String>,
     ) -> Result<String, String> {
         let config = self.config();
         let trusted = state.trust.trusted();
@@ -3383,6 +3394,7 @@ impl Agent {
             .map_err(|e| e.to_string())??
         };
         options.skills = state.skills().as_ref().clone();
+        options.script_only_tools = script_only_tools;
         options.agents_guideline = state
             .agents
             .lock_ignore_poison()

@@ -607,6 +607,22 @@ def test_agent_instruction_files_are_only_the_known_ones():
     )
 
 
+def test_git_ignores_the_build_folders_of_each_nsh_app():
+    """`nsh check` and `nsh test` write gigabytes there; `git add -A` must not take them."""
+    apps = sorted(p.parent for p in (REPO / "apps").glob("*/nsh.json"))
+    assert apps, "no NSH app found in apps/"
+    folders = [
+        _rel(folder) + "/x"
+        for app in apps
+        for folder in (app / "target", app / "dist", *(e / "target" for e in app.glob("ext/*")))
+    ]
+    ignored = subprocess.run(
+        ["git", "check-ignore", "--no-index", *folders], cwd=REPO, capture_output=True, text=True
+    ).stdout.splitlines()
+    missing = sorted(set(folders) - set(ignored))
+    assert not missing, f"Add a .gitignore to the app, as apps/zycode-app has: {missing}"
+
+
 def test_pyproject_lists_markdown_it_for_these_tests():
     # The bold lint needs markdown-it-py; the chat gateway installs it in CI.
     data = tomllib.loads((REPO / "packages" / "pi-chat-gateway" / "pyproject.toml").read_text())

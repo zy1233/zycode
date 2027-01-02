@@ -23,6 +23,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`/codemode only` kept no search scope in the system prompt (both engines)**: this mode takes the tools out of the model's list, and the guideline to search only in the working directory went with them, although the scripts still call `bash`, `find`, `grep` and `ls`. Now the guideline stays. It is not a sandbox: it only tells the model what to do.
+- **A script of code mode in `pi-rust` can now read exactly 10,000 results**: `find` and `grep` with no `limit` ended with "There are more than 10000 results" when there were exactly 10,000. Now only 10,001 or more is an error, as the design says and as `ls` does.
+- **VS Code: the description of `zycode.engine` said that `pi-rust` has no code mode**: it has one, off by default.
 - **Desktop app: eliminated flickering, jumping selection, and dropped clicks during live swarm streaming (`apps/zycode-app`)**: replaced unkeyed `.map()`, ternaries, and remounting IIFEs with keyed `<Each>`, `<If>`, and `computed` across `ChatSwarmPanel`, `SwarmBoard`, `SubagentTranscriptView`, `ChatWorkspace`, `Sidebar`, and `DesktopChrome`; cached unchanged `SwarmRunView` entries and active `ToolCallRecord` references across snapshots with deterministic tie-breaking; and keyed swarm approval banners by `request_id` so resolving one request cannot reuse the focused button for the next. **Tests:** `apps/zycode-app/SwarmBoard.test.tsx`. **Not verified:** a real desktop.
 
 ## [1.12.0] - 2026-12-30

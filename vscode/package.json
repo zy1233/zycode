@@ -211,7 +211,7 @@
           ],
           "enumDescriptions": [
             "zycode-agent, with everything that zycode has.",
-            "pi-rust, the default agent of zypi and of the desktop app. It has no workflows, no codemode, no computer use and no Python extensions."
+            "pi-rust, the default agent of zypi and of the desktop app. It has no workflows, no computer use and no Python extensions. Its code mode is off by default: type /codemode on."
           ],
           "default": "python",
           "scope": "machine",
