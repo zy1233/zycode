@@ -366,7 +366,7 @@ export function AvatarStudioDialog(props: { store: AdeStore }) {
       </View>
 
       {/* Scrollable Body */}
-      <Scroll class="flex-1 bg-popover" contentClass="p-5 gap-4">
+      <Scroll class="min-h-0 shrink bg-popover" contentClass="p-5 gap-4">
         {statusNotice() ? (
           <View
             testID="avatar-studio-notice"

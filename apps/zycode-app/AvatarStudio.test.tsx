@@ -86,10 +86,10 @@ function stubSwarm(done: number, total: number): SwarmRunView {
   };
 }
 
-async function openHarness(params: AvatarHarnessParams = {}) {
+async function openHarness(params: AvatarHarnessParams = {}, height = 860) {
   const app = await open("./src/ade/AvatarStudioHarness.tsx", {
     width: 1180,
-    height: 860,
+    height,
     platform: "linux" as const,
     host: { params: params as unknown as Record<string, unknown> },
   });
@@ -122,6 +122,21 @@ function typesInside(nodes: LayoutNodes, testID: string): string[] | null {
     const children = (node.children ?? []) as LayoutNodes;
     if (node.testID === testID) return children.map((child) => child.type);
     const found = typesInside(children, testID);
+    if (found) return found;
+  }
+  return null;
+}
+
+/** The frame of the innermost scroll view around the view `testID`. */
+function scrollAround(
+  nodes: LayoutNodes,
+  testID: string,
+  around: LayoutNodes[number]["frame"] | null = null,
+): LayoutNodes[number]["frame"] | null {
+  for (const node of nodes) {
+    if (node.testID === testID) return around;
+    const inner = node.type === "scroll" ? node.frame : around;
+    const found = scrollAround((node.children ?? []) as LayoutNodes, testID, inner);
     if (found) return found;
   }
   return null;
@@ -542,4 +557,16 @@ describe("Avatar Companion & Studio headless UI", () => {
     await app.press("id:chat-avatar-btn");
     await app.waitFor("id:chat-avatar-jump-approvals");
   });
+
+  // The body had no height: the dialog ended below its tabs, and no avatar could be picked.
+  for (const height of [1000, 600]) {
+    test(`the page below the tabs is visible in a window of ${height} points`, async () => {
+      const { app } = await openHarness({}, height);
+      await app.press("id:chat-empty-customize-avatar-btn");
+      await app.waitFor("id:avatar-studio-dialog");
+      expect(app.layout("id:avatar-preset-card-pipi")?.clipped).toBe(false);
+      const page = scrollAround(app.layoutTree(), "avatar-preset-card-pipi");
+      expect(page && page.height >= 120 && page.y + page.height <= height).toBe(true);
+    });
+  }
 });
